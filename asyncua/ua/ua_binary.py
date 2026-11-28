@@ -754,6 +754,8 @@ def _create_type_deserializer(uatype: Any, dataclazz: type) -> Callable[[Buffer 
         array, uatype = types_or_list_from_union(uatype)
         if not array:
             return _create_type_deserializer(uatype, uatype)
+    if type_allow_subclass(uatype):
+        return _create_uatype_deserializer(ua.VariantType.ExtensionObject)
     if type_is_list(uatype):
         utype = type_from_list(uatype)
         utype = _resolve_type_in_dataclass_context(utype, dataclazz)

@@ -1445,6 +1445,16 @@ def test_alias_category_update_with_portable_node_id_roundtrip():
     assert ua.AliasCategoryUpdateDataType().Category == ua.PortableNodeId()
 
 
+def test_list_of_subtyped_structures_roundtrip():
+    """DatagramQos is list[type[ua.QosDataType]]: each element is encoded as an ExtensionObject."""
+    obj = ua.DatagramConnectionTransport2DataType(
+        DiscoveryAddress=ua.NetworkAddressUrlDataType(NetworkInterface="eth0", Url="opc.udp://239.0.0.1:4840"),
+        DatagramQos=[ua.TransmitQosPriorityDataType(PriorityLabel="high")],
+    )
+    data = struct_to_binary(obj)
+    assert struct_from_binary(ua.DatagramConnectionTransport2DataType, ua.utils.Buffer(data)) == obj
+
+
 def test_builtin_type_variant():
     v = ua.Variant(ua.Int16(4))
     assert v.VariantType == ua.VariantType.Int16
