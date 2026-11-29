@@ -558,9 +558,21 @@ def nodeid_to_binary(nodeid: ua.NodeId) -> bytes:
     return bytes(data)
 
 
+_NODEID_TYPES = tuple(ua.NodeIdType(value) for value in range(6))
+
+
+def _nodeid_without_checks(identifier: Any, nidx: int, nidtype: ua.NodeIdType) -> ua.NodeId:
+    nodeid = ua.NodeId.__new__(ua.NodeId)
+    nodeid.Identifier = identifier
+    nodeid.NamespaceIndex = nidx
+    nodeid.NodeIdType = nidtype
+    return nodeid
+
+
 def nodeid_from_binary(data: BytesIO | Buffer) -> ua.NodeId | ua.ExpandedNodeId:
     encoding = ord(data.read(1))
-    nidtype = ua.NodeIdType(encoding & 0b00111111)
+    type_bits = encoding & 0b00111111
+    nidtype = _NODEID_TYPES[type_bits] if type_bits < 6 else ua.NodeIdType(type_bits)
     uri = None
     server_idx = None
 
@@ -590,7 +602,9 @@ def nodeid_from_binary(data: BytesIO | Buffer) -> ua.NodeId | ua.ExpandedNodeId:
 
     if uri is not None or server_idx is not None:
         return ua.ExpandedNodeId(identifier, nidx, nidtype, uri, server_idx)
-    return ua.NodeId(identifier, nidx, nidtype)
+    if identifier is None:
+        return ua.NodeId(identifier, nidx, nidtype)
+    return _nodeid_without_checks(identifier, nidx, nidtype)
 
 
 def variant_to_binary(var: ua.Variant) -> bytes:
