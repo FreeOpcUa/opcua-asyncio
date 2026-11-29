@@ -41,6 +41,8 @@ _logger = logging.getLogger(__name__)
 
 _NULL_NODEID = ua.NodeId(ua.ObjectIds.Null)
 _HAS_SUBTYPE = ua.NodeId(ua.ObjectIds.HasSubtype)
+_HAS_PROPERTY = ua.NodeId(ua.ObjectIds.HasProperty)
+_INDEXED_REFERENCES_MIN = 32
 
 
 class AttributeValue:
@@ -60,16 +62,78 @@ class AttributeValue:
     __repr__ = __str__
 
 
+class _ReferenceIndex:
+    """
+    Lookup tables over the references of one node.
+    """
+
+    __slots__ = ("by_target", "property_names")
+
+    def __init__(self, references: list[ua.ReferenceDescription]) -> None:
+        self.by_target: dict[tuple[ua.NodeId, ua.NodeId], ua.ReferenceDescription] = {}
+        self.property_names: set[str | None] = set()
+        for ref in references:
+            self.add(ref)
+
+    def add(self, ref: ua.ReferenceDescription) -> None:
+        self.by_target.setdefault((ref.ReferenceTypeId, ref.NodeId), ref)
+        if ref.ReferenceTypeId == _HAS_PROPERTY:
+            self.property_names.add(ref.BrowseName.Name)
+
+
 class NodeData:
     """
     The class is internal to asyncua and holds all the information about a Node.
     """
+
+    _reference_index: _ReferenceIndex | None = None
 
     def __init__(self, nodeid: ua.NodeId) -> None:
         self.nodeid: "ua.NodeId" = nodeid
         self.attributes: "dict[ua.AttributeIds, AttributeValue]" = {}
         self.references: "list[ua.ReferenceDescription]" = []
         self.call: "Callable[..., Any] | None" = None
+
+    def __getstate__(self) -> dict[str, Any]:
+        state = self.__dict__.copy()
+        state.pop("_reference_index", None)
+        return state
+
+    def _indexed_references(self) -> _ReferenceIndex | None:
+        """
+        Return the index of the references, or None when the node has too few to be worth one.
+        """
+        if len(self.references) < _INDEXED_REFERENCES_MIN:
+            return None
+        if self._reference_index is None:
+            self._reference_index = _ReferenceIndex(self.references)
+        return self._reference_index
+
+    def _forget_reference_index(self) -> None:
+        self._reference_index = None
+
+    def _find_reference(self, reftype: ua.NodeId, target: ua.NodeId) -> ua.ReferenceDescription | None:
+        index = self._indexed_references()
+        if index is not None:
+            return index.by_target.get((reftype, target))
+        for ref in self.references:
+            if ref.ReferenceTypeId == reftype and ref.NodeId == target:
+                return ref
+        return None
+
+    def _has_property_named(self, name: str | None) -> bool:
+        index = self._indexed_references()
+        if index is not None:
+            return name in index.property_names
+        for ref in self.references:
+            if ref.ReferenceTypeId == _HAS_PROPERTY and ref.BrowseName.Name == name:
+                return True
+        return False
+
+    def _append_reference(self, ref: ua.ReferenceDescription) -> None:
+        if self._reference_index is not None:
+            self._reference_index.add(ref)
+        self.references.append(ref)
 
     def __str__(self) -> str:
         return f"NodeData(id:{self.nodeid}, attrs:{self.attributes}, refs:{self.references})"
@@ -306,21 +370,15 @@ class NodeManagementService:
             result.StatusCode = ua.StatusCode(ua.StatusCodes.BadParentNodeIdInvalid)
             return result
 
-        if item.ParentNodeId in self._aspace:
-            # check properties
-            for ref in self._aspace[item.ParentNodeId].references:
-                if ref.ReferenceTypeId == ua.NodeId(ua.ObjectIds.HasProperty):
-                    if item.BrowseName.Name == ref.BrowseName.Name:
-                        self.logger.warning(
-                            "AddNodesItem: Requested Browsename %s"
-                            " already exists in Parent Node. ParentID:%s --- "
-                            "ItemId:%s",
-                            item.BrowseName.Name,
-                            item.ParentNodeId,
-                            item.RequestedNewNodeId,
-                        )
-                        result.StatusCode = ua.StatusCode(ua.StatusCodes.BadBrowseNameDuplicated)
-                        return result
+        if parentdata is not None and parentdata._has_property_named(item.BrowseName.Name):
+            self.logger.warning(
+                "AddNodesItem: Requested Browsename %s already exists in Parent Node. ParentID:%s --- ItemId:%s",
+                item.BrowseName.Name,
+                item.ParentNodeId,
+                item.RequestedNewNodeId,
+            )
+            result.StatusCode = ua.StatusCode(ua.StatusCodes.BadBrowseNameDuplicated)
+            return result
 
         if not item.TypeDefinition.is_null() and item.TypeDefinition not in self._aspace:
             result.StatusCode = ua.StatusCode(ua.StatusCodes.BadTypeDefinitionInvalid)
@@ -361,16 +419,14 @@ class NodeManagementService:
         self._add_nodeattributes(item.NodeAttributes, nodedata, add_timestamps)
 
     def _add_unique_reference(self, nodedata: NodeData, desc: ua.ReferenceDescription) -> ua.StatusCode:
-        for r in nodedata.references:
-            if r.ReferenceTypeId == desc.ReferenceTypeId and r.NodeId == desc.NodeId:
-                if r.IsForward != desc.IsForward:
-                    self.logger.error("Cannot add conflicting reference %s ", str(desc))
-                    return ua.StatusCode(ua.StatusCodes.BadReferenceNotAllowed)
-                break  # ref already exists
-        else:
-            nodedata.references.append(desc)
+        existing = nodedata._find_reference(desc.ReferenceTypeId, desc.NodeId)
+        if existing is None:
+            nodedata._append_reference(desc)
             if desc.ReferenceTypeId == _HAS_SUBTYPE:
                 self._aspace._forget_reference_subtypes()
+        elif existing.IsForward != desc.IsForward:
+            self.logger.error("Cannot add conflicting reference %s ", str(desc))
+            return ua.StatusCode(ua.StatusCodes.BadReferenceNotAllowed)
         return ua.StatusCode()
 
     def _add_ref_from_parent(self, nodedata: NodeData, item: ua.AddNodesItem, parentdata: NodeData) -> None:
@@ -436,6 +492,7 @@ class NodeManagementService:
                 for rdesc in self._aspace[elem].references[:]:
                     if rdesc.NodeId == item.NodeId:
                         self._aspace[elem].references.remove(rdesc)
+                        self._aspace[elem]._forget_reference_index()
 
         callbacks.extend(self._delete_node_callbacks(self._aspace[item.NodeId]))
 
@@ -519,6 +576,7 @@ class NodeManagementService:
             if rdesc.NodeId == target and rdesc.ReferenceTypeId == item.ReferenceTypeId:
                 if rdesc.IsForward == forward:
                     self._aspace[source].references.remove(rdesc)
+                    self._aspace[source]._forget_reference_index()
                     if item.ReferenceTypeId == _HAS_SUBTYPE:
                         self._aspace._forget_reference_subtypes()
                     return ua.StatusCode()
@@ -897,6 +955,7 @@ class AddressSpace:
             for back_ref in neighbor.references:
                 if back_ref.NodeId == nodeid and getattr(back_ref, field) != new_name:
                     setattr(back_ref, field, new_name)
+                    neighbor._forget_reference_index()
 
     def _is_expected_variant_type(self, value: ua.DataValue, attval: AttributeValue, node: NodeData) -> bool:
         if attval.value is None or attval.value.Value is None:

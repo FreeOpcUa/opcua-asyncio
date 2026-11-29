@@ -1116,3 +1116,33 @@ async def test_browse_with_subtypes_follows_reference_type_changes(server: Serve
     assert await related() == [target.nodeid]
     await reftype.delete()
     assert await related() == []
+
+
+async def test_duplicate_property_check_on_a_node_with_many_references(server: Server) -> None:
+    idx = await server.register_namespace("http://test.org/reference-index")
+    parent = await server.nodes.objects.add_object(idx, "ReferenceIndexParent")
+    props = [await parent.add_property(idx, f"Prop{i}", i) for i in range(40)]
+
+    async def add_duplicate(name: str) -> None:
+        with pytest.raises(ua.UaStatusCodeError) as excinfo:
+            await parent.add_property(idx, name, 0)
+        assert excinfo.value.code == ua.StatusCodes.BadBrowseNameDuplicated
+
+    await add_duplicate("Prop7")
+    await props[7].delete()
+    props[7] = await parent.add_property(idx, "Prop7", 7)
+    await add_duplicate("Prop7")
+
+    await props[8].write_attribute(
+        ua.AttributeIds.BrowseName, ua.DataValue(ua.Variant(ua.QualifiedName("Renamed", idx)))
+    )
+    await add_duplicate("Renamed")
+    await parent.add_property(idx, "Prop8", 8)
+
+    await parent.add_reference(props[0], ua.ObjectIds.HasComponent)
+    await parent.add_reference(props[0], ua.ObjectIds.HasComponent)
+    assert (
+        len(await parent.get_references(ua.ObjectIds.HasComponent, ua.BrowseDirection.Forward, includesubtypes=False))
+        == 1
+    )
+    assert len(await parent.get_properties()) == 41
