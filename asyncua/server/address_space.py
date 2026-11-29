@@ -42,7 +42,37 @@ _logger = logging.getLogger(__name__)
 _NULL_NODEID = ua.NodeId(ua.ObjectIds.Null)
 _HAS_SUBTYPE = ua.NodeId(ua.ObjectIds.HasSubtype)
 _HAS_PROPERTY = ua.NodeId(ua.ObjectIds.HasProperty)
+_HAS_TYPE_DEFINITION = ua.NodeId(ua.ObjectIds.HasTypeDefinition)
 _INDEXED_REFERENCES_MIN = 32
+
+_NODE_ATTRIBUTE_TABLE = tuple(
+    (name, int(ua.NodeAttributesMask[name]), ua.AttributeIds[name], vtype, is_array)
+    for name, vtype, is_array in (
+        ("AccessLevel", ua.VariantType.Byte, False),
+        ("ArrayDimensions", ua.VariantType.UInt32, True),
+        ("BrowseName", ua.VariantType.QualifiedName, False),
+        ("ContainsNoLoops", ua.VariantType.Boolean, False),
+        ("DataType", ua.VariantType.NodeId, False),
+        ("Description", ua.VariantType.LocalizedText, False),
+        ("DisplayName", ua.VariantType.LocalizedText, False),
+        ("EventNotifier", ua.VariantType.Byte, False),
+        ("Executable", ua.VariantType.Boolean, False),
+        ("Historizing", ua.VariantType.Boolean, False),
+        ("InverseName", ua.VariantType.LocalizedText, False),
+        ("IsAbstract", ua.VariantType.Boolean, False),
+        ("MinimumSamplingInterval", ua.VariantType.Double, False),
+        ("NodeClass", ua.VariantType.Int32, False),
+        ("NodeId", ua.VariantType.NodeId, False),
+        ("Symmetric", ua.VariantType.Boolean, False),
+        ("UserAccessLevel", ua.VariantType.Byte, False),
+        ("UserExecutable", ua.VariantType.Boolean, False),
+        ("ValueRank", ua.VariantType.Int32, False),
+        ("WriteMask", ua.VariantType.UInt32, False),
+        ("UserWriteMask", ua.VariantType.UInt32, False),
+        ("DataTypeDefinition", ua.VariantType.ExtensionObject, False),
+        ("Value", None, False),
+    )
+)
 
 
 class AttributeValue:
@@ -50,11 +80,37 @@ class AttributeValue:
     The class holds the value(s) of an attribute and callbacks.
     """
 
+    __slots__ = ("_datachange_callbacks", "value", "value_callback", "value_setter")
+
     def __init__(self, value: ua.DataValue) -> None:
         self.value: "ua.DataValue | None" = value
         self.value_callback: "Callable[[ua.NodeId, ua.AttributeIds], ua.DataValue] | None" = None
         self.value_setter: "Callable[[NodeData, ua.AttributeIds, ua.DataValue], None] | None" = None
-        self.datachange_callbacks: dict[int, "Callable[..., Any]"] = {}
+        self._datachange_callbacks: dict[int, "Callable[..., Any]"] | None = None
+
+    @property
+    def datachange_callbacks(self) -> dict[int, "Callable[..., Any]"]:
+        if self._datachange_callbacks is None:
+            self._datachange_callbacks = {}
+        return self._datachange_callbacks
+
+    @datachange_callbacks.setter
+    def datachange_callbacks(self, callbacks: dict[int, "Callable[..., Any]"]) -> None:
+        self._datachange_callbacks = callbacks
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {
+            "value": self.value,
+            "value_callback": self.value_callback,
+            "value_setter": self.value_setter,
+            "datachange_callbacks": self._datachange_callbacks or {},
+        }
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.value = state["value"]
+        self.value_callback = state["value_callback"]
+        self.value_setter = state["value_setter"]
+        self._datachange_callbacks = state["datachange_callbacks"] or None
 
     def __str__(self) -> str:
         return f"AttributeValue({self.value})" if not self.value_callback else f"AttributeValue({self.value_callback})"
@@ -430,35 +486,38 @@ class NodeManagementService:
         return ua.StatusCode()
 
     def _add_ref_from_parent(self, nodedata: NodeData, item: ua.AddNodesItem, parentdata: NodeData) -> None:
-        desc = ua.ReferenceDescription()
-        desc.ReferenceTypeId = item.ReferenceTypeId
-        desc.NodeId = nodedata.nodeid
-        desc.NodeClass = item.NodeClass
-        desc.BrowseName = item.BrowseName
-        desc.DisplayName = item.NodeAttributes.DisplayName
-        desc.TypeDefinition = item.TypeDefinition
-        desc.IsForward = True  # FIXME in uaprotocol_auto.py
+        desc = ua.ReferenceDescription(
+            ReferenceTypeId=item.ReferenceTypeId,
+            IsForward=True,
+            NodeId=nodedata.nodeid,
+            BrowseName=item.BrowseName,
+            DisplayName=item.NodeAttributes.DisplayName,
+            NodeClass=item.NodeClass,
+            TypeDefinition=item.TypeDefinition,
+        )
         self._add_unique_reference(parentdata, desc)  # FIXME return StatusCode is not evaluated
 
     def _add_ref_to_parent(self, nodedata: NodeData, item: ua.AddNodesItem, parentdata: NodeData) -> None:
-        addref = ua.AddReferencesItem()
-        addref.ReferenceTypeId = item.ReferenceTypeId
-        addref.SourceNodeId = nodedata.nodeid
-        addref.TargetNodeId = item.ParentNodeId
         nodeclass_attr = parentdata.attributes[ua.AttributeIds.NodeClass].value
         if nodeclass_attr is None or nodeclass_attr.Value is None:
             return
-        addref.TargetNodeClass = nodeclass_attr.Value.Value
-        addref.IsForward = False  # FIXME in uaprotocol_auto.py
+        addref = ua.AddReferencesItem(
+            SourceNodeId=nodedata.nodeid,
+            ReferenceTypeId=item.ReferenceTypeId,
+            IsForward=False,
+            TargetNodeId=item.ParentNodeId,
+            TargetNodeClass=nodeclass_attr.Value.Value,
+        )
         self._add_reference_no_check(nodedata, addref)  # FIXME return StatusCode is not evaluated
 
     def _add_type_definition(self, nodedata: NodeData, item: ua.AddNodesItem) -> None:
-        addref = ua.AddReferencesItem()
-        addref.SourceNodeId = nodedata.nodeid
-        addref.IsForward = True  # FIXME in uaprotocol_auto.py
-        addref.ReferenceTypeId = ua.NodeId(ua.ObjectIds.HasTypeDefinition)
-        addref.TargetNodeId = item.TypeDefinition
-        addref.TargetNodeClass = ua.NodeClass.Unspecified
+        addref = ua.AddReferencesItem(
+            SourceNodeId=nodedata.nodeid,
+            ReferenceTypeId=ua.NodeId(ua.ObjectIds.HasTypeDefinition),
+            IsForward=True,
+            TargetNodeId=item.TypeDefinition,
+            TargetNodeClass=ua.NodeClass.Unspecified,
+        )
         self._add_reference_no_check(nodedata, addref)  # FIXME return StatusCode is not evaluated
 
     async def delete_nodes(
@@ -532,32 +591,33 @@ class NodeManagementService:
         return self._add_reference_no_check(sourcedata, addref)
 
     def _add_reference_no_check(self, sourcedata: NodeData, addref: ua.AddReferencesItem) -> ua.StatusCode:
-        rdesc = ua.ReferenceDescription()
-        rdesc.ReferenceTypeId = addref.ReferenceTypeId
-        rdesc.IsForward = addref.IsForward
-        rdesc.NodeId = addref.TargetNodeId
-        if addref.TargetNodeClass == ua.NodeClass.Unspecified:
+        nodeclass = addref.TargetNodeClass
+        if nodeclass == ua.NodeClass.Unspecified:
             nodeclass_dv = self._aspace.read_attribute_value(addref.TargetNodeId, ua.AttributeIds.NodeClass)
             if nodeclass_dv.Value is not None:
-                rdesc.NodeClass = nodeclass_dv.Value.Value
-        else:
-            rdesc.NodeClass = addref.TargetNodeClass
+                nodeclass = nodeclass_dv.Value.Value
+        fields: dict[str, Any] = {
+            "ReferenceTypeId": addref.ReferenceTypeId,
+            "IsForward": addref.IsForward,
+            "NodeId": addref.TargetNodeId,
+            "NodeClass": nodeclass,
+        }
         bname_dv = self._aspace.read_attribute_value(addref.TargetNodeId, ua.AttributeIds.BrowseName)
         bname = bname_dv.Value.Value if bname_dv.Value is not None else None
         if bname:
-            rdesc.BrowseName = bname
+            fields["BrowseName"] = bname
         dname_dv = self._aspace.read_attribute_value(addref.TargetNodeId, ua.AttributeIds.DisplayName)
         dname = dname_dv.Value.Value if dname_dv.Value is not None else None
         if dname:
-            rdesc.DisplayName = dname
-        if rdesc.NodeClass in (ua.NodeClass.Object, ua.NodeClass.Variable):
+            fields["DisplayName"] = dname
+        if nodeclass in (ua.NodeClass.Object, ua.NodeClass.Variable):
             targetdata = self._aspace.get(addref.TargetNodeId)
             if targetdata is not None:
                 for target_ref in targetdata.references:
-                    if target_ref.IsForward and target_ref.ReferenceTypeId == ua.NodeId(ua.ObjectIds.HasTypeDefinition):
-                        rdesc.TypeDefinition = target_ref.NodeId
+                    if target_ref.IsForward and target_ref.ReferenceTypeId == _HAS_TYPE_DEFINITION:
+                        fields["TypeDefinition"] = target_ref.NodeId
                         break
-        return self._add_unique_reference(sourcedata, rdesc)
+        return self._add_unique_reference(sourcedata, ua.ReferenceDescription(**fields))
 
     def delete_references(
         self, refs: list[ua.DeleteReferencesItem], user: User = User(role=UserRole.Admin)
@@ -596,54 +656,27 @@ class NodeManagementService:
             self._delete_unique_reference(item, True)
         return self._delete_unique_reference(item)
 
-    def _add_node_attr(
-        self,
-        attributes: "__TYPE_ATTRIBUTES",
-        nodedata: NodeData,
-        name: str,
-        vtype: ua.VariantType | None = None,
-        add_timestamps: bool = False,
-        is_array: bool = False,
+    def _add_nodeattributes(
+        self, node_attributes: "__TYPE_ATTRIBUTES", nodedata: NodeData, add_timestamps: bool
     ) -> None:
-        if attributes.SpecifiedAttributes & getattr(ua.NodeAttributesMask, name):
-            value = getattr(attributes, name)
+        specified = node_attributes.SpecifiedAttributes
+        for name, mask, attribute_id, vtype, is_array in _NODE_ATTRIBUTE_TABLE:
+            if not specified & mask:
+                continue
+            value = getattr(node_attributes, name)
             if name == "DataTypeDefinition" and not isinstance(value, ua.DataTypeDefinition):
                 variant = ua.Variant(None, ua.VariantType.Null)
             else:
                 variant = ua.Variant(value, vtype, is_array=is_array)
-            dv = ua.DataValue(
-                variant,
-                SourceTimestamp=datetime.now(UTC) if add_timestamps else None,
-                ServerTimestamp=datetime.now(UTC) if add_timestamps and self._aspace.force_server_timestamp else None,
-            )
-            nodedata.attributes[getattr(ua.AttributeIds, name)] = AttributeValue(dv)
-
-    def _add_nodeattributes(
-        self, node_attributes: "__TYPE_ATTRIBUTES", nodedata: NodeData, add_timestamps: bool
-    ) -> None:
-        self._add_node_attr(node_attributes, nodedata, "AccessLevel", ua.VariantType.Byte)
-        self._add_node_attr(node_attributes, nodedata, "ArrayDimensions", ua.VariantType.UInt32, is_array=True)
-        self._add_node_attr(node_attributes, nodedata, "BrowseName", ua.VariantType.QualifiedName)
-        self._add_node_attr(node_attributes, nodedata, "ContainsNoLoops", ua.VariantType.Boolean)
-        self._add_node_attr(node_attributes, nodedata, "DataType", ua.VariantType.NodeId)
-        self._add_node_attr(node_attributes, nodedata, "Description", ua.VariantType.LocalizedText)
-        self._add_node_attr(node_attributes, nodedata, "DisplayName", ua.VariantType.LocalizedText)
-        self._add_node_attr(node_attributes, nodedata, "EventNotifier", ua.VariantType.Byte)
-        self._add_node_attr(node_attributes, nodedata, "Executable", ua.VariantType.Boolean)
-        self._add_node_attr(node_attributes, nodedata, "Historizing", ua.VariantType.Boolean)
-        self._add_node_attr(node_attributes, nodedata, "InverseName", ua.VariantType.LocalizedText)
-        self._add_node_attr(node_attributes, nodedata, "IsAbstract", ua.VariantType.Boolean)
-        self._add_node_attr(node_attributes, nodedata, "MinimumSamplingInterval", ua.VariantType.Double)
-        self._add_node_attr(node_attributes, nodedata, "NodeClass", ua.VariantType.Int32)
-        self._add_node_attr(node_attributes, nodedata, "NodeId", ua.VariantType.NodeId)
-        self._add_node_attr(node_attributes, nodedata, "Symmetric", ua.VariantType.Boolean)
-        self._add_node_attr(node_attributes, nodedata, "UserAccessLevel", ua.VariantType.Byte)
-        self._add_node_attr(node_attributes, nodedata, "UserExecutable", ua.VariantType.Boolean)
-        self._add_node_attr(node_attributes, nodedata, "ValueRank", ua.VariantType.Int32)
-        self._add_node_attr(node_attributes, nodedata, "WriteMask", ua.VariantType.UInt32)
-        self._add_node_attr(node_attributes, nodedata, "UserWriteMask", ua.VariantType.UInt32)
-        self._add_node_attr(node_attributes, nodedata, "DataTypeDefinition", ua.VariantType.ExtensionObject)
-        self._add_node_attr(node_attributes, nodedata, "Value", add_timestamps=add_timestamps)
+            if name == "Value" and add_timestamps:
+                dv = ua.DataValue(
+                    variant,
+                    SourceTimestamp=datetime.now(UTC),
+                    ServerTimestamp=datetime.now(UTC) if self._aspace.force_server_timestamp else None,
+                )
+            else:
+                dv = ua.DataValue(variant)
+            nodedata.attributes[attribute_id] = AttributeValue(dv)
 
 
 class MethodService:
@@ -931,11 +964,12 @@ class AddressSpace:
         if attr in (ua.AttributeIds.BrowseName, ua.AttributeIds.DisplayName):
             self._sync_reference_names(nodeid, node, attr, value)
 
-        for k, v in attval.datachange_callbacks.items():
-            try:
-                await v(k, value)
-            except Exception as ex:
-                self.logger.exception("Error calling datachange callback %s, %s, %s", k, v, ex)
+        if attval._datachange_callbacks:
+            for k, v in attval._datachange_callbacks.items():
+                try:
+                    await v(k, value)
+                except Exception as ex:
+                    self.logger.exception("Error calling datachange callback %s, %s, %s", k, v, ex)
 
         return ua.StatusCode()
 
