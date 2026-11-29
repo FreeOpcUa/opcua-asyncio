@@ -39,6 +39,9 @@ from asyncua.crypto.permission_rules import User, UserRole
 
 _logger = logging.getLogger(__name__)
 
+_NULL_NODEID = ua.NodeId(ua.ObjectIds.Null)
+_HAS_SUBTYPE = ua.NodeId(ua.ObjectIds.HasSubtype)
+
 
 class AttributeValue:
     """
@@ -162,23 +165,15 @@ class ViewService:
         return True
 
     def _suitable_reftype(self, ref1: ua.NodeId, ref2: ua.NodeId, subtypes: bool) -> bool:
-        if ref1 == ua.NodeId(ua.ObjectIds.Null):
+        if ref1 == _NULL_NODEID:
             # If ReferenceTypeId is not specified in the BrowseDescription,
             # all References are returned and includeSubtypes is ignored.
             return True
         if ref1 == ref2:
             return True
-        if subtypes and ref2 in self._get_sub_ref(ref1):
+        if subtypes and ref2 in self._aspace._reference_subtypes_of(ref1):
             return True
         return False
-
-    def _get_sub_ref(self, ref: ua.NodeId) -> Generator[ua.NodeId, None, None]:
-        nodedata = self._aspace.get(ref)
-        if nodedata is not None:
-            for ref_desc in nodedata.references:
-                if ref_desc.ReferenceTypeId == ua.NodeId(ua.ObjectIds.HasSubtype) and ref_desc.IsForward:
-                    yield ref_desc.NodeId
-                    yield from self._get_sub_ref(ref_desc.NodeId)
 
     def _suitable_direction(self, direction: ua.BrowseDirection, isforward: bool) -> bool:
         if direction == ua.BrowseDirection.Both:
@@ -374,6 +369,8 @@ class NodeManagementService:
                 break  # ref already exists
         else:
             nodedata.references.append(desc)
+            if desc.ReferenceTypeId == _HAS_SUBTYPE:
+                self._aspace._forget_reference_subtypes()
         return ua.StatusCode()
 
     def _add_ref_from_parent(self, nodedata: NodeData, item: ua.AddNodesItem, parentdata: NodeData) -> None:
@@ -522,6 +519,8 @@ class NodeManagementService:
             if rdesc.NodeId == target and rdesc.ReferenceTypeId == item.ReferenceTypeId:
                 if rdesc.IsForward == forward:
                     self._aspace[source].references.remove(rdesc)
+                    if item.ReferenceTypeId == _HAS_SUBTYPE:
+                        self._aspace._forget_reference_subtypes()
                     return ua.StatusCode()
         return ua.StatusCode(ua.StatusCodes.BadNotFound)
 
@@ -663,6 +662,7 @@ class AddressSpace:
         self._handle_to_attribute_map: dict[int, tuple[ua.NodeId, ua.AttributeIds]] = {}
         self._default_idx = 2
         self._nodeid_counter = {0: 20000, 1: 2000}
+        self._reference_subtypes: dict[tuple[int, Any], frozenset[ua.NodeId]] = {}
 
     def __getitem__(self, nodeid: ua.NodeId) -> NodeData:
         return self._nodes.__getitem__(nodeid)
@@ -673,13 +673,43 @@ class AddressSpace:
         )  # Fixme This is another behaviour than __getitem__ where an KeyError exception is thrown, right?
 
     def __setitem__(self, nodeid: ua.NodeId, value: NodeData) -> None:
+        self._forget_reference_subtypes()
         return self._nodes.__setitem__(nodeid, value)
 
     def __contains__(self, nodeid: ua.NodeId) -> bool:
         return self._nodes.__contains__(nodeid)
 
     def __delitem__(self, nodeid: ua.NodeId) -> None:
+        self._forget_reference_subtypes()
         self._nodes.__delitem__(nodeid)
+
+    def _reference_subtypes_of(self, reftype: ua.NodeId) -> frozenset[ua.NodeId]:
+        """
+        Return all direct and indirect subtypes of a reference type.
+        """
+        key = (reftype.NamespaceIndex, reftype.Identifier)
+        subtypes = self._reference_subtypes.get(key)
+        if subtypes is None:
+            subtypes = frozenset(self._walk_reference_subtypes(reftype))
+            if reftype in self._nodes:
+                self._reference_subtypes[key] = subtypes
+        return subtypes
+
+    def _walk_reference_subtypes(self, reftype: ua.NodeId) -> set[ua.NodeId]:
+        found: set[ua.NodeId] = set()
+        pending = [reftype]
+        while pending:
+            nodedata = self._nodes.get(pending.pop())
+            if nodedata is None:
+                continue
+            for ref in nodedata.references:
+                if ref.IsForward and ref.ReferenceTypeId == _HAS_SUBTYPE and ref.NodeId not in found:
+                    found.add(ref.NodeId)
+                    pending.append(ref.NodeId)
+        return found
+
+    def _forget_reference_subtypes(self) -> None:
+        self._reference_subtypes.clear()
 
     def generate_nodeid(self, idx: int | None = None) -> ua.NodeId:
         if idx is None:
@@ -712,6 +742,7 @@ class AddressSpace:
 
     def clear(self) -> None:
         """Delete all nodes in address space"""
+        self._forget_reference_subtypes()
         self._nodes.clear()
 
     def dump(self, path: str | Path) -> None:
@@ -740,6 +771,7 @@ class AddressSpace:
         """
         with open(path, "rb") as f:
             self._nodes = pickle.load(f)
+        self._forget_reference_subtypes()
 
     def make_aspace_shelf(self, path: Path) -> None:
         """
@@ -796,6 +828,7 @@ class AddressSpace:
                 return len(self.cache)
 
         self._nodes = LazyLoadingDict(shelve.open(str(path), "r"))
+        self._forget_reference_subtypes()
 
     def read_attribute_value(self, nodeid: ua.NodeId, attr: ua.AttributeIds) -> ua.DataValue:
         node = self._nodes.get(nodeid)
