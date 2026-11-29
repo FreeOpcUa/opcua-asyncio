@@ -77,13 +77,20 @@ class ThreadLoop(Thread):
         self.stop()
 
 
+_PRIMITIVE_TYPES = frozenset({type(None), bool, int, float, str, bytes, datetime})
+
+
+def _holds_only_primitives(items: tuple[Any, ...] | list[Any]) -> bool:
+    return _PRIMITIVE_TYPES.issuperset(map(type, items))
+
+
 def _to_async(args: tuple[Any, ...] | list[Any], kwargs: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
-    args = list(args)  # FIXME: might be very inefficient...
+    args = list(args)
     for idx, arg in enumerate(args):
-        if isinstance(arg, SyncNode | Client | Server):
+        if isinstance(arg, (SyncNode, Client, Server)):
             args[idx] = arg.aio_obj
-        elif isinstance(arg, list | tuple):
-            args[idx] = _to_async(arg, {})[0]
+        elif isinstance(arg, (list, tuple)):
+            args[idx] = list(arg) if _holds_only_primitives(arg) else _to_async(arg, {})[0]
     for k, v in kwargs.items():
         if isinstance(v, SyncNode):
             kwargs[k] = v.aio_obj
@@ -93,7 +100,9 @@ def _to_async(args: tuple[Any, ...] | list[Any], kwargs: dict[str, Any]) -> tupl
 def _to_sync(tloop: ThreadLoop, result: Any) -> Any:
     if isinstance(result, node.Node):
         return SyncNode(tloop, result)
-    if isinstance(result, list | tuple):
+    if isinstance(result, (list, tuple)):
+        if _holds_only_primitives(result):
+            return list(result)
         return [_to_sync(tloop, item) for item in result]
     if isinstance(result, server.event_generator.EventGenerator):
         return EventGenerator(tloop, result)
