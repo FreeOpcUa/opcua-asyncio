@@ -18,6 +18,8 @@ from asyncua.sync import (
     SyncRCServer,
     ThreadLoop,
     XmlExporter,
+    _to_async,
+    _to_sync,
     call_method_full,
     new_enum,
     new_struct,
@@ -460,3 +462,19 @@ def test_sync_rc_server_create_client_delivers_connection():
             assert rc.server_endpoint == "opc.tcp://127.0.0.1:4840"
         finally:
             t.join()
+
+
+def test_sync_argument_and_result_conversion(server):
+    node = server.nodes.objects
+    primitives = [1, 2.5, "a", None, True, b"x"]
+
+    args, _ = _to_async((primitives, (1, 2), [node, 3], [[node], (4,)]), {})
+    assert args == [primitives, [1, 2], [node.aio_obj, 3], [[node.aio_obj], [4]]]
+    assert args[0] is not primitives
+
+    result = _to_sync(server.tloop, (1, 2))
+    assert result == [1, 2]
+    assert _to_sync(server.tloop, primitives) is not primitives
+    mixed = _to_sync(server.tloop, [node.aio_obj, 5, [node.aio_obj]])
+    assert mixed == [node, 5, [node]]
+    assert isinstance(mixed[0], SyncNode) and isinstance(mixed[2][0], SyncNode)
