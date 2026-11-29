@@ -1093,3 +1093,26 @@ async def test_server_closes_the_connection_on_a_hello_below_the_minimum_buffer_
 
     async with Client(url) as client:
         assert await client.nodes.server_state.read_value() is not None
+
+
+async def test_browse_with_subtypes_follows_reference_type_changes(server: Server) -> None:
+    idx = await server.register_namespace("http://test.org/subtype-cache")
+    parent = await server.nodes.objects.add_object(idx, "SubtypeCacheParent")
+    target = await server.nodes.objects.add_object(idx, "SubtypeCacheTarget")
+    reftype = await server.get_node(ua.ObjectIds.NonHierarchicalReferences).add_reference_type(idx, "SubtypeCacheRef")
+    has_child = server.get_node(ua.ObjectIds.HasChild)
+    await parent.add_reference(target, reftype)
+
+    async def related() -> list[ua.NodeId]:
+        nodes = await parent.get_referenced_nodes(ua.ObjectIds.HasChild, ua.BrowseDirection.Forward)
+        return [node.nodeid for node in nodes]
+
+    assert await related() == []
+    await has_child.add_reference(reftype, ua.ObjectIds.HasSubtype)
+    assert await related() == [target.nodeid]
+    await has_child.delete_reference(reftype, ua.ObjectIds.HasSubtype)
+    assert await related() == []
+    await has_child.add_reference(reftype, ua.ObjectIds.HasSubtype)
+    assert await related() == [target.nodeid]
+    await reftype.delete()
+    assert await related() == []
