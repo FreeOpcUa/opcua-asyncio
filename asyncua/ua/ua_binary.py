@@ -643,12 +643,24 @@ def variant_to_binary(var: ua.Variant) -> bytes:
     return Primitives.Byte.pack(encoding) + body
 
 
+_VARIANT_TYPES = tuple(ua.VariantType(value) for value in range(26))
+
+
+def _scalar_variant_without_checks(value: Any, vtype: ua.VariantType | ua.VariantTypeCustom) -> ua.Variant:
+    variant = ua.Variant.__new__(ua.Variant)
+    variant.Value = value
+    variant.VariantType = vtype
+    variant.Dimensions = None
+    variant.is_array = False
+    return variant
+
+
 def variant_from_binary(data: Buffer | IO) -> ua.Variant:
     dimensions = None
     array = False
     encoding = ord(data.read(1))
     int_type = encoding & 0b00111111
-    vtype = ua.datatype_to_varianttype(int_type)
+    vtype = _VARIANT_TYPES[int_type] if int_type <= 25 else ua.datatype_to_varianttype(int_type)
     if test_bit(encoding, 7):
         value = unpack_uatype_array(vtype, data)
         array = True
@@ -658,7 +670,9 @@ def variant_from_binary(data: Buffer | IO) -> ua.Variant:
         dimensions = unpack_uatype_array(ua.VariantType.Int32, data)
         if value is not None:
             value = _reshape(value, dimensions)
-    return ua.Variant(value, vtype, dimensions, is_array=array)
+    if array or dimensions is not None or value is None or isinstance(value, (list, tuple, ua.Variant)):
+        return ua.Variant(value, vtype, dimensions, is_array=array)
+    return _scalar_variant_without_checks(value, vtype)
 
 
 MAX_RESHAPE_ELEMENTS: int = 1_000_000
