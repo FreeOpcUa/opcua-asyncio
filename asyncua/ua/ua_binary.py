@@ -164,12 +164,14 @@ class _Primitive1:
         st = struct.Struct(fmt.format(1))
         self.size = st.size
         self.format = st.format
+        self.pack: Callable[[Any], bytes] = st.pack
+        size = st.size
+        unpack = st.unpack
 
-    def pack(self, data: Any) -> bytes:
-        return struct.pack(self.format, data)
+        def unpack_one(data: Buffer | IO) -> Any:
+            return unpack(data.read(size))[0]
 
-    def unpack(self, data: Buffer | IO) -> Any:
-        return struct.unpack(self.format, data.read(self.size))[0]
+        self.unpack: Callable[[Buffer | IO], Any] = unpack_one
 
     def pack_array(self, data: Sequence[Any] | None) -> bytes:
         if data is None:
@@ -516,25 +518,30 @@ def list_to_binary(uatype: type, val: Sequence[Any] | None) -> bytes:
     return create_list_serializer(uatype)(val)
 
 
+_pack_twobyte_nodeid = struct.Struct("<BB").pack
+_pack_fourbyte_nodeid = struct.Struct("<BBH").pack
+_pack_numeric_nodeid = struct.Struct("<BHI").pack
+_pack_nodeid_namespace = struct.Struct("<BH").pack
+_unpack_fourbyte_nodeid = struct.Struct("<BH").unpack
+_unpack_numeric_nodeid = struct.Struct("<HI").unpack
+
+
 def nodeid_to_binary(nodeid: ua.NodeId) -> bytes:
-    if nodeid.NodeIdType == ua.NodeIdType.TwoByte:
-        packed = struct.pack("<BB", nodeid.NodeIdType.value, nodeid.Identifier)
-    elif nodeid.NodeIdType == ua.NodeIdType.FourByte:
-        packed = struct.pack("<BBH", nodeid.NodeIdType.value, nodeid.NamespaceIndex, nodeid.Identifier)
-    elif nodeid.NodeIdType == ua.NodeIdType.Numeric:
-        packed = struct.pack("<BHI", nodeid.NodeIdType.value, nodeid.NamespaceIndex, nodeid.Identifier)
-    elif nodeid.NodeIdType == ua.NodeIdType.String:
-        packed = struct.pack("<BH", nodeid.NodeIdType.value, nodeid.NamespaceIndex) + Primitives.String.pack(
+    nidtype = nodeid.NodeIdType
+    if nidtype == ua.NodeIdType.TwoByte:
+        packed = _pack_twobyte_nodeid(nidtype.value, nodeid.Identifier)
+    elif nidtype == ua.NodeIdType.FourByte:
+        packed = _pack_fourbyte_nodeid(nidtype.value, nodeid.NamespaceIndex, nodeid.Identifier)
+    elif nidtype == ua.NodeIdType.Numeric:
+        packed = _pack_numeric_nodeid(nidtype.value, nodeid.NamespaceIndex, nodeid.Identifier)
+    elif nidtype == ua.NodeIdType.String:
+        packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.String.pack(
             nodeid.Identifier
         )
-    elif nodeid.NodeIdType == ua.NodeIdType.ByteString:
-        packed = struct.pack("<BH", nodeid.NodeIdType.value, nodeid.NamespaceIndex) + Primitives.Bytes.pack(
-            nodeid.Identifier
-        )
-    elif nodeid.NodeIdType == ua.NodeIdType.Guid:
-        packed = struct.pack("<BH", nodeid.NodeIdType.value, nodeid.NamespaceIndex) + Primitives.Guid.pack(
-            nodeid.Identifier
-        )
+    elif nidtype == ua.NodeIdType.ByteString:
+        packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.Bytes.pack(nodeid.Identifier)
+    elif nidtype == ua.NodeIdType.Guid:
+        packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.Guid.pack(nodeid.Identifier)
     else:
         raise UaError(f"Unknown NodeIdType: {nodeid.NodeIdType} for NodeId: {nodeid}")
     if not isinstance(nodeid, ua.ExpandedNodeId):
@@ -561,9 +568,9 @@ def nodeid_from_binary(data: BytesIO | Buffer) -> ua.NodeId | ua.ExpandedNodeId:
         identifier = ord(data.read(1))
         nidx = 0
     elif nidtype == ua.NodeIdType.FourByte:
-        nidx, identifier = struct.unpack("<BH", data.read(3))
+        nidx, identifier = _unpack_fourbyte_nodeid(data.read(3))
     elif nidtype == ua.NodeIdType.Numeric:
-        nidx, identifier = struct.unpack("<HI", data.read(6))
+        nidx, identifier = _unpack_numeric_nodeid(data.read(6))
     elif nidtype == ua.NodeIdType.String:
         nidx = Primitives.UInt16.unpack(data)
         identifier = Primitives.String.unpack(data)
