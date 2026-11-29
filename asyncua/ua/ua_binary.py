@@ -407,29 +407,43 @@ def create_dataclass_serializer(dataclazz: type) -> Callable[[Any], bytes]:
         (field.name, 1 << enc_count)
         for enc_count, field in enumerate(filter(lambda f: type_is_optional(resolved_fieldtypes[f.name]), data_fields))
     ]
-
-    def enc_value(obj: Any) -> int:
-        enc = 0
-        for name, enc_val in option_fields_encodings:
-            if getattr(obj, name) is not None:
-                enc |= enc_val
-        return enc
-
     encoding_functions = [
         (f.name, field_serializer(*resolve_uatype(resolved_fieldtypes[f.name]), dataclazz)) for f in data_fields
     ]
     has_encoding_mask = _has_encoding_mask(data_fields, bool(option_fields_encodings))
+    return _generate_struct_serializer(dataclazz, encoding_functions, option_fields_encodings, has_encoding_mask)
 
-    def serialize(obj: Any) -> bytes:
-        parts: list[bytes] = []
-        for name, serializer in encoding_functions:
-            if has_encoding_mask and name == "Encoding":
-                parts.append(serializer(enc_value(obj)))
-            else:
-                parts.append(serializer(getattr(obj, name)))
-        return b"".join(parts)
 
-    return serialize
+def _compile_function(name: str, lines: list[str], namespace: dict[str, Any], objtype: type) -> Callable[..., Any]:
+    exec(compile("\n".join(lines), f"<asyncua {name} {objtype.__name__}>", "exec"), namespace)
+    return namespace[name]
+
+
+def _generate_struct_serializer(
+    objtype: type,
+    encoding_functions: list[tuple[str, Callable[[Any], bytes]]],
+    option_fields_encodings: list[tuple[str, int]],
+    has_encoding_mask: bool,
+) -> Callable[[Any], bytes]:
+    """
+    Build a serializer that packs each field in order, with one statement per field instead of a loop.
+    """
+    namespace: dict[str, Any] = {"_join": b"".join}
+    lines = ["def serialize(obj):"]
+    if has_encoding_mask:
+        lines.append("    enc = 0")
+        for name, enc_val in option_fields_encodings:
+            lines.append(f"    if obj.{name} is not None:")
+            lines.append(f"        enc |= {enc_val}")
+    parts = []
+    for index, (name, serializer) in enumerate(encoding_functions):
+        namespace[f"_s{index}"] = serializer
+        if has_encoding_mask and name == "Encoding":
+            parts.append(f"_s{index}(enc),")
+        else:
+            parts.append(f"_s{index}(obj.{name}),")
+    lines.append(f"    return _join(({' '.join(parts)}))")
+    return _compile_function("serialize", lines, namespace, objtype)
 
 
 def struct_to_binary(obj: Any) -> bytes:
@@ -839,7 +853,7 @@ def _create_dataclass_deserializer(objtype: type | str) -> Callable[[Buffer | IO
 
         return decode_union
     enc_count = 0
-    dc_field_deserializers: list[tuple[Field[Any], int, Callable[[Buffer | IO], Any]]] = []
+    dc_field_deserializers: _FieldDeserializers = []
     resolved_fieldtypes = get_safe_type_hints(objtype, {"ua": ua})
     for field in fields(objtype):
         optional_enc_bit = 0
@@ -856,18 +870,57 @@ def _create_dataclass_deserializer(objtype: type | str) -> Callable[[Buffer | IO
             deserialize_field = _create_type_deserializer(field_type, objtype)
         dc_field_deserializers.append((field, optional_enc_bit, deserialize_field))
     has_encoding_mask = _has_encoding_mask(fields(objtype), enc_count > 0)
+    return _generate_struct_deserializer(objtype, dc_field_deserializers, has_encoding_mask)
 
-    def decode(data: Buffer | IO) -> Any:
-        kwargs: dict[str, Any] = {}
-        enc: int = 0
-        for field, optional_enc_bit, deserialize_field in dc_field_deserializers:
-            if has_encoding_mask and field.name == "Encoding":
-                enc = deserialize_field(data)
-            elif optional_enc_bit == 0 or enc & optional_enc_bit:
-                kwargs[field.name] = deserialize_field(data)
-        return objtype(**kwargs)
 
-    return decode
+_FieldDeserializers = list[tuple[Field[Any], int, Callable[[Buffer | IO], Any]]]
+
+
+def _generate_struct_deserializer(
+    objtype: type, dc_field_deserializers: _FieldDeserializers, has_encoding_mask: bool
+) -> Callable[[Buffer | IO], Any]:
+    """
+    Build a deserializer that reads each field in order, with one statement per field instead of a loop.
+    """
+    namespace: dict[str, Any] = {"_objtype": objtype}
+    for index, (_, _, deserialize_field) in enumerate(dc_field_deserializers):
+        namespace[f"_d{index}"] = deserialize_field
+    if any(optional_enc_bit for _, optional_enc_bit, _ in dc_field_deserializers):
+        lines = _decode_lines_with_optional_fields(dc_field_deserializers, has_encoding_mask)
+    else:
+        lines = _decode_lines_without_optional_fields(dc_field_deserializers, has_encoding_mask)
+    return _compile_function("decode", lines, namespace, objtype)
+
+
+def _decode_lines_without_optional_fields(
+    dc_field_deserializers: _FieldDeserializers, has_encoding_mask: bool
+) -> list[str]:
+    lines = ["def decode(data):"]
+    arguments = []
+    for index, (field, _, _) in enumerate(dc_field_deserializers):
+        if has_encoding_mask and field.name == "Encoding":
+            lines.append(f"    _d{index}(data)")
+        else:
+            lines.append(f"    _v{index} = _d{index}(data)")
+            arguments.append(f"{field.name}=_v{index},")
+    lines.append(f"    return _objtype({' '.join(arguments)})")
+    return lines
+
+
+def _decode_lines_with_optional_fields(
+    dc_field_deserializers: _FieldDeserializers, has_encoding_mask: bool
+) -> list[str]:
+    lines = ["def decode(data):", "    kwargs = {}", "    enc = 0"]
+    for index, (field, optional_enc_bit, _) in enumerate(dc_field_deserializers):
+        if has_encoding_mask and field.name == "Encoding":
+            lines.append(f"    enc = _d{index}(data)")
+        elif optional_enc_bit == 0:
+            lines.append(f"    kwargs[{field.name!r}] = _d{index}(data)")
+        else:
+            lines.append(f"    if enc & {optional_enc_bit}:")
+            lines.append(f"        kwargs[{field.name!r}] = _d{index}(data)")
+    lines.append("    return _objtype(**kwargs)")
+    return lines
 
 
 def struct_from_binary(objtype: type[T] | str, data: IO | Buffer) -> T:
