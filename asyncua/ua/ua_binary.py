@@ -176,7 +176,7 @@ class _Primitive1:
     def pack_array(self, data: Sequence[Any] | None) -> bytes:
         if data is None:
             return Primitives.Int32.pack(-1)
-        if not isinstance(data, tuple | list):
+        if not isinstance(data, (tuple, list)):
             _logger.warning('ua_binary.py > _Primitive1 > pack_array > data: %s is not a instance of "list"!', data)
             return Primitives.Int32.pack(-1)  # to prevent crashing while runtime
         size_data = Primitives.Int32.pack(len(data))
@@ -624,7 +624,7 @@ def nodeid_from_binary(data: BytesIO | Buffer) -> ua.NodeId | ua.ExpandedNodeId:
 def variant_to_binary(var: ua.Variant) -> bytes:
     encoding = var.VariantType.value & 0b0011_1111
     try:
-        if var.is_array or isinstance(var.Value, list | tuple):
+        if var.is_array or isinstance(var.Value, (list, tuple)):
             body = pack_uatype_array(var.VariantType, ua.flatten(var.Value))
             if var.Dimensions is None:
                 encoding |= 0b1000_0000

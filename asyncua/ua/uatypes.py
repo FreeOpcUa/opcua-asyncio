@@ -713,7 +713,7 @@ class QualifiedName:
             # originally the order or argument was inversed, try to support it
             _logger.warning("QualifiedName are str, int, while int, str is expected, switching")
 
-        if not isinstance(self.NamespaceIndex, int) or not isinstance(self.Name, str | type(None)):
+        if not isinstance(self.NamespaceIndex, int) or not isinstance(self.Name, (str, type(None))):
             raise ValueError(f"QualifiedName constructor args have wrong types, {self}")
 
     def to_string(self) -> str:
@@ -958,7 +958,7 @@ class Variant:
 
     def __post_init__(self) -> None:
         if self.is_array is None:
-            if isinstance(self.Value, list | tuple) or self.Dimensions:
+            if isinstance(self.Value, (list, tuple)) or self.Dimensions:
                 object.__setattr__(self, "is_array", True)
             else:
                 object.__setattr__(self, "is_array", False)
@@ -967,7 +967,7 @@ class Variant:
             object.__setattr__(self, "VariantType", self.Value.VariantType)
             object.__setattr__(self, "Value", self.Value.Value)
 
-        if not isinstance(self.VariantType, VariantType | VariantTypeCustom):
+        if not isinstance(self.VariantType, (VariantType, VariantTypeCustom)):
             if self.VariantType is None:
                 object.__setattr__(self, "VariantType", self._guess_type(self.Value))
             else:
@@ -990,7 +990,7 @@ class Variant:
             ):
                 raise UaError(f"Non array Variant of type {self.VariantType} cannot have value None")
 
-        if self.Dimensions is None and isinstance(self.Value, list | tuple):
+        if self.Dimensions is None and isinstance(self.Value, (list, tuple)):
             dims = get_shape(self.Value)
             if len(dims) > 1:
                 object.__setattr__(self, "Dimensions", dims)
@@ -1005,9 +1005,9 @@ class Variant:
 
     def _guess_type(self, val: Any) -> _VariantTypeUnion:
         error_val = None
-        if isinstance(val, list | tuple):
+        if isinstance(val, (list, tuple)):
             error_val = val
-        while isinstance(val, list | tuple):
+        while isinstance(val, (list, tuple)):
             if len(val) == 0:
                 raise UaError(f"could not guess UA type of variable {error_val}")
             val = val[0]
@@ -1044,7 +1044,7 @@ class Variant:
 
 def flatten_and_get_shape(mylist: list[Any]) -> tuple[list[Any], list[int]]:
     dims = [len(mylist)]
-    while isinstance(mylist[0], list | tuple):
+    while isinstance(mylist[0], (list, tuple)):
         dims.append(len(mylist[0]))
         mylist = [item for sublist in mylist for item in sublist]
         if len(mylist) == 0:
@@ -1057,7 +1057,7 @@ def flatten(mylist: list[Any] | None) -> list[Any] | None:
         return None
     if len(mylist) == 0:
         return mylist
-    while isinstance(mylist[0], list | tuple):
+    while isinstance(mylist[0], (list, tuple)):
         mylist = [item for sublist in mylist for item in sublist]
         if len(mylist) == 0:
             break
@@ -1066,7 +1066,7 @@ def flatten(mylist: list[Any] | None) -> list[Any] | None:
 
 def get_shape(mylist: Any) -> list[int]:
     dims: list[int] = []
-    while isinstance(mylist, list | tuple):
+    while isinstance(mylist, (list, tuple)):
         dims.append(len(mylist))
         if len(mylist) == 0:
             break
