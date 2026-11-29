@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -64,8 +65,8 @@ class InternalSubscription:
         self.monitored_item_srv = MonitoredItemService(self, aspace)
         self.delete_callback: DeleteCallback | None = delete_callback
         self.session_id: ua.NodeId = session_id
-        self._triggered_datachanges: dict[int, list[ua.MonitoredItemNotification]] = {}
-        self._triggered_events: dict[int, list[ua.EventFieldList]] = {}
+        self._triggered_datachanges: dict[int, deque[ua.MonitoredItemNotification]] = {}
+        self._triggered_events: dict[int, deque[ua.EventFieldList]] = {}
         self._triggered_statuschanges: list[ua.StatusCode] = []
         self._notification_seq = 1
         self._no_acks_limit = no_acks_limit
@@ -228,17 +229,17 @@ class InternalSubscription:
         return result
 
     @staticmethod
-    def _pop_notifications(queues: dict[int, list[NotificationT]], limit: int | None) -> list[NotificationT]:
+    def _pop_notifications(queues: dict[int, deque[NotificationT]], limit: int | None) -> list[NotificationT]:
         items: list[NotificationT] = []
         while queues and (limit is None or len(items) < limit):
             mid = next(iter(queues))
             queue = queues[mid]
             count = len(queue) if limit is None else min(len(queue), limit - len(items))
-            items.extend(queue[:count])
             if count == len(queue):
+                items.extend(queue)
                 del queues[mid]
             else:
-                del queue[:count]
+                items.extend(queue.popleft() for _ in range(count))
         return items
 
     def _pop_triggered_datachanges(self, result: ua.PublishResult, limit: int | None = None) -> int:
@@ -312,15 +313,15 @@ class InternalSubscription:
         mid: int,
         eventdata: ua.MonitoredItemNotification | ua.EventFieldList,
         size: int,
-        queue: dict[int, list[Any]],
+        queue: dict[int, deque[Any]],
     ) -> None:
         if mid not in queue:
             # New Monitored Item Id
-            queue[mid] = [eventdata]
+            queue[mid] = deque([eventdata])
             await self._trigger_publish()
             return
         if size != 0:
             # Limit queue size
             if len(queue[mid]) >= size:
-                queue[mid].pop(0)
+                queue[mid].popleft()
         queue[mid].append(eventdata)

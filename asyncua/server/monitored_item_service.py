@@ -117,17 +117,16 @@ class MonitoredItemService:
         await self.datachange_callback(handle, dv)
 
     def _modify_monitored_item(self, params: ua.MonitoredItemModifyRequest) -> ua.MonitoredItemModifyResult:
-        for mdata in self._monitored_items.values():
-            result = ua.MonitoredItemModifyResult()
-            if mdata.monitored_item_id == params.MonitoredItemId:
-                result.RevisedSamplingInterval = params.RequestedParameters.SamplingInterval
-                result.RevisedQueueSize = params.RequestedParameters.QueueSize
-                if params.RequestedParameters.Filter is not None:
-                    mdata.filter = params.RequestedParameters.Filter
-                mdata.queue_size = params.RequestedParameters.QueueSize
-                return result
         result = ua.MonitoredItemModifyResult()
-        result.StatusCode = ua.StatusCode(ua.StatusCodes.BadMonitoredItemIdInvalid)
+        mdata = self._monitored_items.get(params.MonitoredItemId)
+        if mdata is None:
+            result.StatusCode = ua.StatusCode(ua.StatusCodes.BadMonitoredItemIdInvalid)
+            return result
+        result.RevisedSamplingInterval = params.RequestedParameters.SamplingInterval
+        result.RevisedQueueSize = params.RequestedParameters.QueueSize
+        if params.RequestedParameters.Filter is not None:
+            mdata.filter = params.RequestedParameters.Filter
+        mdata.queue_size = params.RequestedParameters.QueueSize
         return result
 
     def _commit_monitored_item(self, result: ua.MonitoredItemCreateResult, mdata: MonitoredItemData) -> None:
@@ -238,21 +237,26 @@ class MonitoredItemService:
         return results
 
     def _delete_monitored_items(self, mid: int) -> ua.StatusCode:
-        if mid not in self._monitored_items:
+        mdata = self._monitored_items.get(mid)
+        if mdata is None:
             return ua.StatusCode(ua.StatusCodes.BadMonitoredItemIdInvalid)
-        for node_key, mid_list in self._monitored_events.items():
-            if mid in mid_list:
-                mid_list.remove(mid)
-                if not mid_list:
-                    self._monitored_events.pop(node_key)
-                break
-        for handle, owner_mid in self._monitored_datachange.items():
-            if owner_mid == mid:
-                self.aspace.delete_datachange_callback(handle)
-                self._monitored_datachange.pop(handle)
-                break
+        self._forget_monitored_event(mid, mdata)
+        handle = mdata.callback_handle
+        if handle is not None and self._monitored_datachange.get(handle) == mid:
+            self.aspace.delete_datachange_callback(handle)
+            self._monitored_datachange.pop(handle)
         self._monitored_items.pop(mid)
         return ua.StatusCode()
+
+    def _forget_monitored_event(self, mid: int, mdata: MonitoredItemData) -> None:
+        if mdata.read_value_id is None:
+            return
+        node_key = mdata.read_value_id.NodeId
+        mid_list = self._monitored_events.get(node_key)
+        if mid_list is not None and mid in mid_list:
+            mid_list.remove(mid)
+            if not mid_list:
+                self._monitored_events.pop(node_key)
 
     @staticmethod
     def _is_data_changed(values: MonitoredItemValues, trg: ua.DataChangeTrigger) -> bool:
