@@ -245,7 +245,7 @@ class Subscription:
         """
         Handle a `PublishResult` from the publish loop.
         """
-        self.logger.info("Publish callback called with result: %s", publish_result)
+        self.logger.debug("Publish callback called with result: %s", publish_result)
         self.last_publish_at = time.monotonic()
         if publish_result.NotificationMessage.NotificationData is None:
             return
