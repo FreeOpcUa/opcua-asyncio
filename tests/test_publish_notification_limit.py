@@ -1,4 +1,5 @@
 import asyncio
+from collections import deque
 from typing import Any
 
 import pytest
@@ -25,10 +26,10 @@ async def test_publish_notification_limit(limit: int) -> None:
     result = await service.create_subscription(params, _callback, ua.NodeId(1))
     sub = service.subscriptions[result.SubscriptionId]
     sub._triggered_datachanges = {
-        1: [ua.MonitoredItemNotification(ClientHandle=i) for i in range(7)],
-        2: [ua.MonitoredItemNotification(ClientHandle=i) for i in range(7, 12)],
+        1: deque(ua.MonitoredItemNotification(ClientHandle=i) for i in range(7)),
+        2: deque(ua.MonitoredItemNotification(ClientHandle=i) for i in range(7, 12)),
     }
-    sub._triggered_events = {3: [ua.EventFieldList(ClientHandle=i) for i in range(12, 15)]}
+    sub._triggered_events = {3: deque(ua.EventFieldList(ClientHandle=i) for i in range(12, 15))}
     received = []
     for _ in range(16):
         response = sub._pop_publish_result()
@@ -54,7 +55,7 @@ async def test_modify_limit_and_disabled_publishing() -> None:
     params = ua.CreateSubscriptionParameters(PublishingEnabled=False, MaxNotificationsPerPublish=1)
     result = await service.create_subscription(params, _callback, ua.NodeId(1))
     sub = service.subscriptions[result.SubscriptionId]
-    sub._triggered_events = {1: [ua.EventFieldList(ClientHandle=i) for i in range(3)]}
+    sub._triggered_events = {1: deque(ua.EventFieldList(ClientHandle=i) for i in range(3))}
     sub._triggered_statuschanges = [ua.StatusCode()]
     response = sub._pop_publish_result()
     assert not response.MoreNotifications
@@ -97,7 +98,7 @@ async def test_publish_drains_available_requests(with_requests: bool) -> None:
         params, callback, ua.NodeId(1), request_callback if with_requests else None
     )
     sub = service.subscriptions[result.SubscriptionId]
-    sub._triggered_datachanges = {1: [ua.MonitoredItemNotification(ClientHandle=i) for i in range(5)]}
+    sub._triggered_datachanges = {1: deque(ua.MonitoredItemNotification(ClientHandle=i) for i in range(5))}
     assert await sub.publish_results()
     if with_requests:
         assert len(responses) == 2
