@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import copy
 import logging
+import uuid
+from datetime import datetime
 from logging import Logger
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +17,29 @@ from .address_space import AddressSpace
 
 if TYPE_CHECKING:
     from .internal_subscription import InternalSubscription
+
+
+_IMMUTABLE_TYPES = frozenset({bool, int, float, str, bytes, datetime, uuid.UUID})
+
+
+def _snapshot_datavalue(dv: ua.DataValue) -> ua.DataValue:
+    """
+    Return a copy of a DataValue that later changes to the original cannot reach.
+    """
+    variant = dv.Value
+    if type(variant) is not ua.Variant or type(variant.Value) not in _IMMUTABLE_TYPES or variant.Dimensions is not None:
+        return copy.deepcopy(dv)
+    status = dv.StatusCode
+    snapshot = ua.DataValue(
+        ua.Variant(variant.Value, variant.VariantType, None, variant.is_array),
+        None if status is None else ua.StatusCode(status.value),
+        dv.SourceTimestamp,
+        dv.ServerTimestamp,
+        dv.SourcePicoseconds,
+        dv.ServerPicoseconds,
+    )
+    snapshot.Encoding = dv.Encoding
+    return snapshot
 
 
 class MonitoredItemData:
@@ -36,7 +61,7 @@ class MonitoredItemValues:
         self.old_dvalue: ua.DataValue | None = None
 
     def set_current_datavalue(self, cur_val: ua.DataValue) -> None:
-        self.current_dvalue = copy.deepcopy(cur_val)
+        self.current_dvalue = _snapshot_datavalue(cur_val)
 
     def mark_current_as_reported(self) -> None:
         self.old_dvalue = self.current_dvalue
@@ -267,7 +292,6 @@ class MonitoredItemService:
             event = ua.MonitoredItemNotification(ClientHandle=mdata.client_handle, Value=ua.DataValue(StatusCode=error))
             await self.isub.enqueue_datachange_event(mid, event, mdata.queue_size)
         else:
-            event = ua.MonitoredItemNotification()
             mid = self._monitored_datachange[handle]
             mdata = self._monitored_items[mid]
             if mdata.mode == ua.MonitoringMode.Disabled:
@@ -281,6 +305,7 @@ class MonitoredItemService:
                 deadband_flag_pass = self._is_data_changed(mdata.mvalue, ua.DataChangeTrigger.StatusValue)
 
             if deadband_flag_pass:
+                event = ua.MonitoredItemNotification()
                 event.ClientHandle = mdata.client_handle
                 event.Value = value
                 await self.isub.enqueue_datachange_event(mid, event, mdata.queue_size)

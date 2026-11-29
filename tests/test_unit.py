@@ -22,7 +22,12 @@ from asyncua.common.structures import StructGenerator
 from asyncua.common.structures104 import clean_name, make_enum, make_structure
 from asyncua.common.ua_utils import string_to_val, val_to_string
 from asyncua.crypto.security_policies import SecurityPolicyNone
-from asyncua.server.monitored_item_service import MonitoredItemData, MonitoredItemService, WhereClauseEvaluator
+from asyncua.server.monitored_item_service import (
+    MonitoredItemData,
+    MonitoredItemService,
+    WhereClauseEvaluator,
+    _snapshot_datavalue,
+)
 from asyncua.ua import flatten, get_shape, ua_binary
 from asyncua.ua.ua_binary import (
     _reshape,
@@ -1675,3 +1680,27 @@ async def test_absolute_deadband_compares_against_last_reported_value() -> None:
     for value in (0.0, 1.0, 2.0, 3.0, 4.0, 6.0):
         await service.datachange_callback(10, ua.DataValue(ua.Variant(value, ua.VariantType.Double)))
     assert reported == [0.0, 3.0, 6.0]
+
+
+@pytest.mark.parametrize(
+    "dv",
+    [
+        ua.DataValue(ua.Variant(1.5, ua.VariantType.Double)),
+        ua.DataValue(ua.Variant(True), SourceTimestamp=datetime.now(UTC), ServerPicoseconds=3),
+        ua.DataValue(ua.Variant("text"), StatusCode=ua.StatusCode(ua.StatusCodes.UncertainLastUsableValue)),
+        ua.DataValue(ua.Variant(None, ua.VariantType.Null), StatusCode=ua.StatusCode(ua.StatusCodes.BadNoData)),
+        ua.DataValue(ua.Variant([1, 2, 3], ua.VariantType.Int32)),
+        ua.DataValue(ua.Variant([[1, 2], [3, 4]], ua.VariantType.Int32)),
+        ua.DataValue(ua.Variant(ua.Argument(Name="a"))),
+        ua.DataValue(ua.Variant(ua.NodeId(4, 2))),
+    ],
+)
+def test_monitored_item_snapshot_is_an_independent_equal_copy(dv: ua.DataValue) -> None:
+    snapshot = _snapshot_datavalue(dv)
+    assert snapshot == dv
+    assert repr(snapshot) == repr(dv)
+    assert snapshot is not dv
+    assert snapshot.Value is not None and dv.Value is not None and snapshot.Value is not dv.Value
+    assert snapshot.StatusCode is not dv.StatusCode
+    if isinstance(dv.Value.Value, (list, ua.Argument, ua.NodeId)):
+        assert snapshot.Value.Value is not dv.Value.Value
