@@ -559,6 +559,10 @@ class XmlImporter:
                         obj2 = ua.NodeId.from_string(v2)
                     fargs[attname] = self._migrate_ns(obj2)
                     break
+        elif issubclass(atttype, uuid.UUID):  # a Guid is encoded as <String>...</String> inside the field
+            if val[0][0] != "String":
+                raise ValueError(f"Expected a String element in Guid field {attname}, got {val}")
+            fargs[attname] = uuid.UUID(val[0][1])
         elif is_dataclass(atttype):
             subargs = {}
             for attname2, v2 in val:
