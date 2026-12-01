@@ -1875,3 +1875,15 @@ def test_statuscode_from_name():
     for name in ("NoSuchStatus", "from_name", "__doc__", "value"):
         with pytest.raises(ValueError):
             ua.StatusCode.from_name(name)
+
+
+def test_to_python():
+    assert ua.Variant(3, ua.VariantType.Int32).to_python() == 3
+    assert ua.Variant([1.5, 2.5]).to_python() == [1.5, 2.5]
+    assert ua.Variant().to_python() is None
+    assert ua.DataValue(ua.Variant("a")).to_python() == "a"
+    assert ua.DataValue(5).to_python() == 5
+    assert ua.DataValue().to_python() is None
+    empty = ua.DataValue()
+    empty.Value = None
+    assert empty.to_python() is None
