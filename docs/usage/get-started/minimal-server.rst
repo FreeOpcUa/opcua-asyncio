@@ -115,13 +115,13 @@ a description, pass :class:`~asyncua.ua.Argument` instances instead:
 
     value_arg = ua.Argument(
         Name="value",
-        DataType=ua.NodeId(ua.ObjectIds.Int64),
+        DataType=ua.NodeIds.Int64,
         ValueRank=-1,
         Description=ua.LocalizedText("Value to double"),
     )
     result_arg = ua.Argument(
         Name="result",
-        DataType=ua.NodeId(ua.ObjectIds.Int64),
+        DataType=ua.NodeIds.Int64,
         ValueRank=-1,
         Description=ua.LocalizedText("Twice the input value"),
     )
