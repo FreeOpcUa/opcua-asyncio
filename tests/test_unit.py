@@ -4,6 +4,7 @@ Simple unit test that do not need to setup a server or a client
 """
 
 import builtins
+import importlib
 import io
 import logging
 import pickle
@@ -16,6 +17,7 @@ from typing import Any, cast
 
 import pytest
 
+import asyncua
 from asyncua import ua
 from asyncua.common import structures
 from asyncua.common.connection import MessageChunk, SecureConnection, TransportLimits
@@ -1975,3 +1977,21 @@ def test_class_attributes_do_not_shadow_annotation_types(cls):
     public = {name for name in dir(cls) if not name.startswith("_")} - field_names
     type_names = {name for name in vars(ua.uatypes) if not name.startswith("_")} | set(vars(builtins))
     assert public & type_names == set()
+
+
+@pytest.mark.parametrize(
+    "name, module",
+    [
+        ("Subscription", "asyncua.common.subscription"),
+        ("DataChangeNotif", "asyncua.common.subscription"),
+        ("instantiate", "asyncua.common.instantiate_util"),
+        ("new_struct", "asyncua.common.structures104"),
+        ("new_struct_field", "asyncua.common.structures104"),
+        ("new_enum", "asyncua.common.structures104"),
+        ("StateMachine", "asyncua.common.statemachine"),
+        ("XmlExporter", "asyncua.common.xmlexporter"),
+        ("CertProperties", "asyncua.crypto.uacrypto"),
+    ],
+)
+def test_top_level_reexports(name, module):
+    assert getattr(asyncua, name) is getattr(importlib.import_module(module), name)
