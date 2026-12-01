@@ -1887,3 +1887,91 @@ def test_to_python():
     empty = ua.DataValue()
     empty.Value = None
     assert empty.to_python() is None
+
+
+_NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "variant, variant_type",
+    [
+        (ua.Variant.boolean(True), ua.VariantType.Boolean),
+        (ua.Variant.sbyte(-5), ua.VariantType.SByte),
+        (ua.Variant.byte(5), ua.VariantType.Byte),
+        (ua.Variant.int16(-5), ua.VariantType.Int16),
+        (ua.Variant.uint16(5), ua.VariantType.UInt16),
+        (ua.Variant.int32(-5), ua.VariantType.Int32),
+        (ua.Variant.uint32(5), ua.VariantType.UInt32),
+        (ua.Variant.int64(-5), ua.VariantType.Int64),
+        (ua.Variant.uint64(5), ua.VariantType.UInt64),
+        (ua.Variant.float32(1.5), ua.VariantType.Float),
+        (ua.Variant.double(1.5), ua.VariantType.Double),
+        (ua.Variant.string("a"), ua.VariantType.String),
+        (ua.Variant.date_time(_NOW), ua.VariantType.DateTime),
+        (ua.Variant.guid(_GUID), ua.VariantType.Guid),
+        (ua.Variant.bytestring(b"ab"), ua.VariantType.ByteString),
+        (ua.Variant.xml_element(ua.XmlElement("<a/>")), ua.VariantType.XmlElement),
+        (ua.Variant.nodeid(ua.NodeId.string("a", 2)), ua.VariantType.NodeId),
+        (ua.Variant.expanded_nodeid(ua.ExpandedNodeId("a", 2, NamespaceUri="uri")), ua.VariantType.ExpandedNodeId),
+        (ua.Variant.status_code(ua.StatusCode.BadNodeIdUnknown), ua.VariantType.StatusCode),
+        (ua.Variant.qualified_name(ua.QualifiedName("a", 2)), ua.VariantType.QualifiedName),
+        (ua.Variant.localized_text(ua.LocalizedText("a")), ua.VariantType.LocalizedText),
+        (ua.Variant.extension_object(ua.EUInformation(NamespaceUri="uri", UnitId=5)), ua.VariantType.ExtensionObject),
+        (ua.Variant.data_value(ua.DataValue(ua.Variant.double(1.5))), ua.VariantType.DataValue),
+        (ua.Variant.null(), ua.VariantType.Null),
+    ],
+)
+def test_variant_shortcuts(variant, variant_type):
+    assert type(variant) is ua.Variant
+    assert variant.VariantType == variant_type
+    assert variant.is_array is False
+    assert variant == ua.Variant(variant.Value, variant_type)
+    decoded = variant_from_binary(ua.utils.Buffer(variant_to_binary(variant)))
+    assert decoded == variant
+    assert decoded.VariantType == variant_type
+
+
+@dataclass
+class _EveryBuiltinType:
+    Boolean: ua.Boolean = True
+    SByte: ua.SByte = -1
+    Byte: ua.Byte = 1
+    Int16: ua.Int16 = -2
+    UInt16: ua.UInt16 = 2
+    Int32: ua.Int32 = -3
+    UInt32: ua.UInt32 = 3
+    Int64: ua.Int64 = -4
+    UInt64: ua.UInt64 = 4
+    Float: ua.Float = 1.5
+    Double: ua.Double = 2.5
+    String: ua.String = "a"
+    DateTime: ua.DateTime = _NOW
+    Guid: ua.Guid = _GUID
+    ByteString: ua.ByteString = b"ab"
+    NodeId: ua.NodeId = field(default_factory=lambda: ua.NodeId.string("a", 2))
+    ExpandedNodeId: ua.ExpandedNodeId = field(default_factory=lambda: ua.ExpandedNodeId(5, 2, NamespaceUri="uri"))
+    StatusCode: ua.StatusCode = ua.StatusCode.BadNodeIdUnknown
+    QualifiedName: ua.QualifiedName = field(default_factory=lambda: ua.QualifiedName("a", 2))
+    LocalizedText: ua.LocalizedText = field(default_factory=lambda: ua.LocalizedText("a"))
+    Variant: ua.Variant = field(default_factory=lambda: ua.Variant.float32(1.5))
+    DataValue: ua.DataValue = field(default_factory=lambda: ua.DataValue(ua.Variant.date_time(_NOW)))
+    Strings: list[ua.String] = field(default_factory=lambda: [ua.String("a"), ua.String("b")])
+    Optional: ua.Guid | None = None
+
+
+def test_struct_with_every_builtin_type_roundtrips():
+    value = _EveryBuiltinType()
+    decoded = struct_from_binary(_EveryBuiltinType, ua.utils.Buffer(struct_to_binary(value)))
+    assert decoded == value
+    for name in ("Float", "DateTime", "Guid", "ByteString", "NodeId", "ExpandedNodeId", "StatusCode"):
+        assert type(getattr(decoded, name)) is type(getattr(value, name))
+    assert decoded.Variant.VariantType == ua.VariantType.Float
+    assert decoded.DataValue.Value.VariantType == ua.VariantType.DateTime
+
+
+@pytest.mark.parametrize("cls", [ua.NodeId, ua.ExpandedNodeId, ua.StatusCode, ua.Variant, ua.DataValue])
+def test_class_attributes_do_not_shadow_annotation_types(cls):
+    field_names = set(cls.__dataclass_fields__)
+    public = {name for name in dir(cls) if not name.startswith("_")} - field_names
+    type_names = {name for name in vars(ua.uatypes) if not name.startswith("_")} | set(vars(builtins))
+    assert public & type_names == set()
