@@ -575,11 +575,16 @@ def nodeid_to_binary(nodeid: ua.NodeId) -> bytes:
 _NODEID_TYPES = tuple(ua.NodeIdType(value) for value in range(6))
 
 
+_set_nodeid_identifier = ua.NodeId.__dict__["Identifier"].__set__
+_set_nodeid_namespace_index = ua.NodeId.__dict__["NamespaceIndex"].__set__
+_set_nodeid_type = ua.NodeId.__dict__["NodeIdType"].__set__
+
+
 def _nodeid_without_checks(identifier: Any, nidx: int, nidtype: ua.NodeIdType) -> ua.NodeId:
     nodeid = ua.NodeId.__new__(ua.NodeId)
-    nodeid.Identifier = identifier
-    nodeid.NamespaceIndex = nidx
-    nodeid.NodeIdType = nidtype
+    _set_nodeid_identifier(nodeid, identifier)
+    _set_nodeid_namespace_index(nodeid, nidx)
+    _set_nodeid_type(nodeid, nidtype)
     return nodeid
 
 
