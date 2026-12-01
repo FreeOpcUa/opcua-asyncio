@@ -385,9 +385,14 @@ class EventNotifier(_MaskEnum):
     HistoryWrite = 3
 
 
+_STATUS_CODE_VALUES = {
+    name: value for name, value in vars(status_codes.StatusCodes).items() if not name.startswith("_")
+}
+
+
 @_keep_slots_pickle_state
 @dataclass(slots=True, frozen=True)
-class StatusCode:
+class StatusCode(status_codes.StatusCodeConstants):
     """
     :ivar value:
     :vartype value: int
@@ -402,6 +407,12 @@ class StatusCode:
     def __post_init__(self) -> None:
         if isinstance(self.value, str):
             object.__setattr__(self, "value", getattr(status_codes.StatusCodes, self.value))
+
+    @classmethod
+    def from_name(cls, name: str) -> StatusCode:
+        if name not in _STATUS_CODE_VALUES:
+            raise ValueError(f"Unknown StatusCode name: {name}")
+        return getattr(cls, name)
 
     def check(self) -> None:
         """
@@ -449,6 +460,10 @@ class StatusCode:
     def doc(self) -> str:
         _, doc = status_codes.get_name_and_doc(self.value)
         return doc
+
+
+for _name, _value in _STATUS_CODE_VALUES.items():
+    setattr(StatusCode, _name, StatusCode(_value))
 
 
 class NodeIdType(IntEnum):

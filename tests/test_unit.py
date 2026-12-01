@@ -1838,3 +1838,40 @@ def test_node_ids_unknown_name():
 def test_node_ids_stub_declares_every_object_id():
     stub = Path(ua.node_ids.__file__).with_suffix(".pyi").read_text()
     assert re.findall(r"^    (\w+): ClassVar\[_NodeId\]", stub, re.MULTILINE) == _object_id_names()
+
+
+def _status_code_names() -> list[str]:
+    return [name for name in vars(ua.StatusCodes) if not name.startswith("_")]
+
+
+def test_statuscode_constants_match_status_codes():
+    assert ua.StatusCode.Good == ua.StatusCode(ua.StatusCodes.Good)
+    assert ua.StatusCode.BadNodeIdUnknown == ua.StatusCode(ua.StatusCodes.BadNodeIdUnknown)
+    assert ua.StatusCode.UncertainSimulatedValue == ua.StatusCode("UncertainSimulatedValue")
+    assert ua.StatusCode.BadNodeIdUnknown.name == "BadNodeIdUnknown"
+    assert ua.StatusCode.Good.is_good()
+    names = _status_code_names()
+    assert len(names) == len(ua.status_codes.code_to_name_doc)
+    for name in names:
+        constant = getattr(ua.StatusCode, name)
+        assert type(constant) is ua.StatusCode
+        assert constant.value == getattr(ua.StatusCodes, name)
+
+
+def test_statuscode_constants_are_declared_for_type_checkers():
+    source = Path(ua.status_codes.__file__).read_text()
+    assert re.findall(r"^        (\w+): ClassVar\[StatusCode\]", source, re.MULTILINE) == _status_code_names()
+
+
+def test_statuscode_constants_do_not_change_instances():
+    assert not hasattr(ua.StatusCode(), "__dict__")
+    assert ua_binary.get_safe_type_hints(ua.StatusCode, {"ua": ua}) == {"value": ua.UInt32}
+    value = ua.DataValue(ua.Variant(1.5), ua.StatusCode.BadNodeIdUnknown)
+    assert struct_from_binary(ua.DataValue, ua.utils.Buffer(struct_to_binary(value))) == value
+
+
+def test_statuscode_from_name():
+    assert ua.StatusCode.from_name("BadNodeIdUnknown") is ua.StatusCode.BadNodeIdUnknown
+    for name in ("NoSuchStatus", "from_name", "__doc__", "value"):
+        with pytest.raises(ValueError):
+            ua.StatusCode.from_name(name)
