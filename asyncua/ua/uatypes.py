@@ -560,6 +560,28 @@ class NodeId:
             return self.Identifier.int == 0
         return False
 
+    @classmethod
+    def numeric(cls, identifier: int, ns: int = 0) -> Self:
+        if not isinstance(identifier, int):
+            raise UaError(f"NodeId.numeric needs an int identifier, got {identifier!r}")
+        return cls(identifier, ns)
+
+    @classmethod
+    def string(cls, identifier: str, ns: int = 0) -> Self:
+        return cls(identifier, ns, NodeIdType.String)
+
+    @classmethod
+    def guid(cls, identifier: uuid.UUID, ns: int = 0) -> Self:
+        return cls(identifier, ns, NodeIdType.Guid)
+
+    @classmethod
+    def bytestring(cls, identifier: bytes, ns: int = 0) -> Self:
+        return cls(identifier, ns, NodeIdType.ByteString)
+
+    @classmethod
+    def null(cls) -> Self:
+        return cls()
+
     @staticmethod
     def from_string(string: str) -> NodeId:
         try:
