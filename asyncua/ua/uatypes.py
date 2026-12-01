@@ -385,7 +385,8 @@ class EventNotifier(_MaskEnum):
     HistoryWrite = 3
 
 
-@dataclass(slots=True)
+@_keep_slots_pickle_state
+@dataclass(slots=True, frozen=True)
 class StatusCode:
     """
     :ivar value:
