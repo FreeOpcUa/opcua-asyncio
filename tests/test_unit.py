@@ -1756,3 +1756,53 @@ def test_statuscode_is_frozen():
     assert pickle.loads(pickled_before_freeze) == status
     assert status.__getstate__() == (None, {"value": status.value})
     assert variant_to_binary(ua.Variant(status)) == b"\x13\x00\x00\x34\x80"
+
+
+_GUID = uuid.UUID("12345678-1234-5678-1234-567812345678")
+
+
+@pytest.mark.parametrize(
+    "named, existing",
+    [
+        (ua.NodeId.numeric(5), ua.NodeId(5)),
+        (ua.NodeId.numeric(300, 2), ua.NodeId(300, 2)),
+        (ua.NodeId.numeric(70000, 2), ua.NodeId(70000, 2)),
+        (ua.NodeId.string("a", 2), ua.NodeId("a", 2)),
+        (ua.NodeId.string("a"), ua.NodeId("a")),
+        (ua.NodeId.guid(_GUID, 3), ua.NodeId(_GUID, 3)),
+        (ua.NodeId.bytestring(b"ab", 4), ua.NodeId(b"ab", 4)),
+        (ua.NodeId.null(), ua.NodeId()),
+        (ua.ExpandedNodeId.string("a", 2), ua.ExpandedNodeId("a", 2)),
+    ],
+)
+def test_nodeid_named_constructors_match_constructor(named, existing):
+    assert type(named) is type(existing)
+    assert named == existing
+    assert hash(named) == hash(existing)
+    assert named.NodeIdType == existing.NodeIdType
+    assert nodeid_to_binary(named) == nodeid_to_binary(existing)
+
+
+def test_nodeid_named_constructors_reject_wrong_identifier_type():
+    with pytest.raises(ua.UaError):
+        ua.NodeId.numeric("a")
+    with pytest.raises(ua.UaError):
+        ua.NodeId.string(5)
+    with pytest.raises(ua.UaError):
+        ua.NodeId.guid("a")
+
+
+def test_nodeid_classmethods_do_not_shadow_annotation_types():
+    assert ua_binary.get_safe_type_hints(ua.ExpandedNodeId, {"ua": ua}) == {
+        "Identifier": ua.Int32 | ua.String | ua.Guid | ua.ByteString,
+        "NamespaceIndex": ua.Int16,
+        "NodeIdType": ua.NodeIdType,
+        "NamespaceUri": ua.String | None,
+        "ServerIndex": ua.Int32,
+    }
+    description = ua.ReferenceDescription(
+        ReferenceTypeId=ua.NodeId.numeric(31),
+        NodeId=ua.ExpandedNodeId.string("a", 2),
+        TypeDefinition=ua.ExpandedNodeId.guid(_GUID, 3),
+    )
+    assert struct_from_binary(ua.ReferenceDescription, ua.utils.Buffer(struct_to_binary(description))) == description
