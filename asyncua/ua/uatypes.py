@@ -1070,6 +1070,102 @@ class Variant:
     def to_python(self) -> Any:
         return self.Value
 
+    @classmethod
+    def boolean(cls, value: bool) -> Self:
+        return cls(value, VariantType.Boolean)
+
+    @classmethod
+    def sbyte(cls, value: int) -> Self:
+        return cls(value, VariantType.SByte)
+
+    @classmethod
+    def byte(cls, value: int) -> Self:
+        return cls(value, VariantType.Byte)
+
+    @classmethod
+    def int16(cls, value: int) -> Self:
+        return cls(value, VariantType.Int16)
+
+    @classmethod
+    def uint16(cls, value: int) -> Self:
+        return cls(value, VariantType.UInt16)
+
+    @classmethod
+    def int32(cls, value: int) -> Self:
+        return cls(value, VariantType.Int32)
+
+    @classmethod
+    def uint32(cls, value: int) -> Self:
+        return cls(value, VariantType.UInt32)
+
+    @classmethod
+    def int64(cls, value: int) -> Self:
+        return cls(value, VariantType.Int64)
+
+    @classmethod
+    def uint64(cls, value: int) -> Self:
+        return cls(value, VariantType.UInt64)
+
+    @classmethod
+    def float32(cls, value: float) -> Self:
+        return cls(value, VariantType.Float)
+
+    @classmethod
+    def double(cls, value: float) -> Self:
+        return cls(value, VariantType.Double)
+
+    @classmethod
+    def string(cls, value: str) -> Self:
+        return cls(value, VariantType.String)
+
+    @classmethod
+    def date_time(cls, value: datetime) -> Self:
+        return cls(value, VariantType.DateTime)
+
+    @classmethod
+    def guid(cls, value: uuid.UUID) -> Self:
+        return cls(value, VariantType.Guid)
+
+    @classmethod
+    def bytestring(cls, value: bytes) -> Self:
+        return cls(value, VariantType.ByteString)
+
+    @classmethod
+    def xml_element(cls, value: ua.XmlElement) -> Self:
+        return cls(value, VariantType.XmlElement)
+
+    @classmethod
+    def nodeid(cls, value: NodeId) -> Self:
+        return cls(value, VariantType.NodeId)
+
+    @classmethod
+    def expanded_nodeid(cls, value: ExpandedNodeId) -> Self:
+        return cls(value, VariantType.ExpandedNodeId)
+
+    @classmethod
+    def status_code(cls, value: StatusCode) -> Self:
+        return cls(value, VariantType.StatusCode)
+
+    @classmethod
+    def qualified_name(cls, value: QualifiedName) -> Self:
+        return cls(value, VariantType.QualifiedName)
+
+    @classmethod
+    def localized_text(cls, value: LocalizedText) -> Self:
+        return cls(value, VariantType.LocalizedText)
+
+    @classmethod
+    def extension_object(cls, value: Any) -> Self:
+        return cls(value, VariantType.ExtensionObject)
+
+    @classmethod
+    def data_value(cls, value: DataValue) -> Self:
+        return cls(value, VariantType.DataValue)
+
+    @classmethod
+    def null(cls) -> Self:
+        return cls(None, VariantType.Null)
+
     def _guess_type(self, val: Any) -> _VariantTypeUnion:
         error_val = None
         if isinstance(val, (list, tuple)):
