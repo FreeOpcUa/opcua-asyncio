@@ -137,10 +137,6 @@ class UaUnion:
     _union_types: ClassVar[list[Any]] = []
 
 
-class Number(float):
-    pass
-
-
 class SByte(int):
     pass
 
@@ -1077,6 +1073,7 @@ def get_shape(mylist: Any) -> list[int]:
 # For completeness, these datatypes are abstract!
 # If they are used in structs, abstract types are either Variant or ExtensionObjects.
 # If they only contain basic types (int16, float, double..) they are Variants
+Number = Variant
 UInteger = Variant
 Integer = Variant
 

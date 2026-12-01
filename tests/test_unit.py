@@ -1073,6 +1073,23 @@ def test_struct104_mask_bytes_without_optional_fields() -> None:
     assert struct_from_binary(cls, ua.utils.Buffer(data)).Count == 7
 
 
+def test_struct_with_number_field_roundtrip(restore_ua_registry) -> None:
+    """Fields of the abstract Number DataType are encoded as Variant, like Integer and UInteger."""
+    sdef = ua.StructureDefinition()
+    sdef.StructureType = ua.StructureType.Structure
+    value = _make_struct_field("Value", ua.NodeId(ua.ObjectIds.Number))
+    value.ValueRank = ua.ValueRank.Scalar
+    sdef.Fields = [value]
+
+    cls = make_structure(ua.NodeId(70321, 6), "WithNumber", sdef)["WithNumber"]
+
+    obj = cls(Value=ua.Variant(2.5, ua.VariantType.Double))
+    data = struct_to_binary(obj)
+    assert data == bytes.fromhex("0b 0000000000000440")
+    assert struct_from_binary(cls, ua.utils.Buffer(data)) == obj
+    assert struct_from_binary(cls, ua.utils.Buffer(struct_to_binary(cls()))) == cls()
+
+
 def test_enum_field_name_with_surrounding_whitespace() -> None:
     edef = ua.EnumDefinition()
     edef.Fields = [ua.EnumField(Name=" LessEqual ", Value=1), ua.EnumField(Name="Greater", Value=2)]
