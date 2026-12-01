@@ -1067,6 +1067,9 @@ class Variant:
     def __ne__(self, other: object) -> bool:
         return not self.__eq__(other)
 
+    def to_python(self) -> Any:
+        return self.Value
+
     def _guess_type(self, val: Any) -> _VariantTypeUnion:
         error_val = None
         if isinstance(val, (list, tuple)):
@@ -1180,6 +1183,9 @@ class DataValue:
     ) -> None:
         if not isinstance(self.Value, Variant):
             object.__setattr__(self, "Value", Variant(self.Value))
+
+    def to_python(self) -> Any:
+        return None if self.Value is None else self.Value.Value
 
 
 @dataclass(slots=True)
