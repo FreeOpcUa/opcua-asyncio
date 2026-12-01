@@ -251,6 +251,24 @@ def win_epoch_to_datetime(epch: int) -> datetime:
     return FILETIME_EPOCH_AS_UTC_DATETIME + timedelta(microseconds=epch // 10)
 
 
+def _keep_slots_pickle_state(cls: type) -> type:
+    """
+    Frozen dataclasses pickle their fields as a list; keep the (None, {field: value}) state of the
+    former non-frozen classes so that pickles are exchangeable with older versions.
+    """
+
+    def getstate(self: Any) -> tuple[None, dict[str, Any]]:
+        return None, {name: getattr(self, name) for name in self.__dataclass_fields__}
+
+    def setstate(self: Any, state: tuple[None, dict[str, Any]]) -> None:
+        for name, value in state[1].items():
+            object.__setattr__(self, name, value)
+
+    setattr(cls, "__getstate__", getstate)
+    setattr(cls, "__setstate__", setstate)
+    return cls
+
+
 class ValueRank(IntEnum):
     """
     Defines dimensions of a variable.
@@ -441,7 +459,8 @@ class NodeIdType(IntEnum):
     ByteString = 5
 
 
-@dataclass(eq=False, order=False, slots=True)
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True)
 class NodeId:
     """
     NodeId Object
@@ -626,7 +645,8 @@ class NodeId:
         return asyncua.ua.ua_binary.nodeid_to_binary(self)
 
 
-@dataclass(eq=False, order=False, slots=True)
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True)
 class TwoByteNodeId(NodeId):
     def __post_init__(self) -> None:
         object.__setattr__(self, "NodeIdType", NodeIdType.TwoByte)
@@ -638,7 +658,8 @@ class TwoByteNodeId(NodeId):
             raise ValueError(f"{self.__class__.__name__}  cannot have NamespaceIndex != 0")
 
 
-@dataclass(eq=False, order=False, slots=True)
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True)
 class FourByteNodeId(NodeId):
     def __post_init__(self) -> None:
         object.__setattr__(self, "NodeIdType", NodeIdType.FourByte)
@@ -650,7 +671,8 @@ class FourByteNodeId(NodeId):
             raise ValueError(f"{self.__class__.__name__} cannot have NamespaceIndex != 0")
 
 
-@dataclass(eq=False, order=False, slots=True)
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True)
 class NumericNodeId(NodeId):
     def __post_init__(self) -> None:
         object.__setattr__(self, "NodeIdType", NodeIdType.Numeric)
@@ -658,7 +680,8 @@ class NumericNodeId(NodeId):
             raise ValueError(f"{self.__class__.__name__} Identifier must be int")
 
 
-@dataclass(eq=False, order=False, slots=True)
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True)
 class ByteStringNodeId(NodeId):
     def __post_init__(self) -> None:
         object.__setattr__(self, "NodeIdType", NodeIdType.ByteString)
@@ -666,7 +689,8 @@ class ByteStringNodeId(NodeId):
             raise ValueError(f"{self.__class__.__name__} Identifier must be bytes")
 
 
-@dataclass(eq=False, order=False, slots=True)
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True)
 class GuidNodeId(NodeId):
     def __post_init__(self) -> None:
         object.__setattr__(self, "NodeIdType", NodeIdType.Guid)
@@ -674,7 +698,8 @@ class GuidNodeId(NodeId):
             raise ValueError(f"{self.__class__.__name__} Identifier must be uuid")
 
 
-@dataclass(eq=False, order=False, slots=True)
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True)
 class StringNodeId(NodeId):
     def __post_init__(self) -> None:
         object.__setattr__(self, "NodeIdType", NodeIdType.String)
@@ -682,7 +707,8 @@ class StringNodeId(NodeId):
             raise ValueError(f"{self.__class__.__name__} Identifier must be string")
 
 
-@dataclass(eq=False, order=False, slots=True)
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True)
 class ExpandedNodeId(NodeId):
     NamespaceUri: String | None = field(default=None, compare=True)
     ServerIndex: Int32 = field(default=0, compare=True)

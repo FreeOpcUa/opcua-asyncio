@@ -6,8 +6,9 @@ Simple unit test that do not need to setup a server or a client
 import builtins
 import io
 import logging
+import pickle
 import uuid
-from dataclasses import dataclass, field, make_dataclass
+from dataclasses import FrozenInstanceError, dataclass, field, fields, make_dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -1704,3 +1705,39 @@ def test_monitored_item_snapshot_is_an_independent_equal_copy(dv: ua.DataValue) 
     assert snapshot.StatusCode is not dv.StatusCode
     if isinstance(dv.Value.Value, (list, ua.Argument, ua.NodeId)):
         assert snapshot.Value.Value is not dv.Value.Value
+
+
+@pytest.mark.parametrize(
+    "nodeid, field_name",
+    [
+        (ua.NodeId(5), "Identifier"),
+        (ua.NodeId("a", 2), "NamespaceIndex"),
+        (ua.NodeId(5), "NodeIdType"),
+        (ua.StringNodeId("a", 2), "Identifier"),
+        (ua.ExpandedNodeId(5, 2, NamespaceUri="uri"), "NamespaceUri"),
+        (ua.ExpandedNodeId(5, 2), "ServerIndex"),
+    ],
+)
+def test_nodeid_is_frozen(nodeid, field_name):
+    with pytest.raises(FrozenInstanceError):
+        setattr(nodeid, field_name, getattr(nodeid, field_name))
+
+
+def test_frozen_nodeid_keeps_equality_hash_and_encoding():
+    assert ua.NodeId(5) == ua.NodeId(5, 0, ua.NodeIdType.Numeric)
+    assert hash(ua.NodeId(5, 2)) == hash((2, 5))
+    assert hash(ua.ExpandedNodeId("a", 2, NamespaceUri="uri")) == hash(ua.NodeId("a", 2))
+    assert nodeid_to_binary(ua.NodeId(5)) == b"\x00\x05"
+    pickled_before_freeze = (
+        b"\x80\x02casyncua.ua.uatypes\nExpandedNodeId\nq\x00)\x81q\x01N}q\x02(X\n\x00\x00\x00Identifierq\x03X\x01"
+        b"\x00\x00\x00aq\x04X\x0e\x00\x00\x00NamespaceIndexq\x05K\x02X\n\x00\x00\x00NodeIdTypeq\x06casyncua.ua.uatypes"
+        b"\nNodeIdType\nq\x07K\x03\x85q\x08Rq\tX\x0c\x00\x00\x00NamespaceUriq\nX\x03\x00\x00\x00uriq\x0bX\x0b\x00\x00"
+        b"\x00ServerIndexq\x0cK\x03u\x86q\rb."
+    )
+    expanded = ua.ExpandedNodeId("a", 2, NamespaceUri="uri", ServerIndex=3)
+    unpickled = pickle.loads(pickled_before_freeze)
+    assert unpickled == expanded
+    assert (unpickled.NodeIdType, unpickled.NamespaceUri, unpickled.ServerIndex) == (ua.NodeIdType.String, "uri", 3)
+    assert expanded.__getstate__() == (None, {f.name: getattr(expanded, f.name) for f in fields(expanded)})
+    assert nodeid_to_binary(ua.NodeId(300, 2)) == b"\x01\x02\x2c\x01"
+    assert nodeid_to_binary(ua.NodeId("a", 2)) == b"\x03\x02\x00\x01\x00\x00\x00a"
