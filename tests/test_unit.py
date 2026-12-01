@@ -1334,6 +1334,29 @@ def test_self_recursive_struct_resolves_via_self_sentinel(restore_ua_registry) -
     assert decoded.Child.Child is None  # type: ignore[attr-defined]
 
 
+def test_union_with_array_members_roundtrip(restore_ua_registry) -> None:
+    dt = ua.NodeId(70311, 6)
+    sdef = ua.StructureDefinition()
+    sdef.StructureType = ua.StructureType.Union
+    numbers = _make_struct_field("Numbers", ua.NodeId(ua.ObjectIds.Int32))
+    children = _make_struct_field("Children", dt)
+    for f in (numbers, children):
+        f.ValueRank = ua.ValueRank.OneDimension
+        f.ArrayDimensions = [0]
+    sdef.Fields = [_make_struct_field("Name", ua.NodeId(ua.ObjectIds.String)), numbers, children]
+
+    cls = make_structure(dt, "UnionWithArrays", sdef)["UnionWithArrays"]
+
+    union = cast(Any, cls())
+    union.Numbers = [1, 2]
+    data = struct_to_binary(union)
+    assert data == bytes.fromhex("02000000 02000000 01000000 02000000")
+    assert struct_from_binary(cls, ua.utils.Buffer(data)) == union
+    nested = cast(Any, cls())
+    nested.Children = [union]
+    assert struct_from_binary(cls, ua.utils.Buffer(struct_to_binary(nested))) == nested
+
+
 def test_struct_mutual_recursive_lists_roundtrip() -> None:
     root = _MutualRecursiveParent(Name="root")
     child = _MutualRecursiveChild(Name="leaf")
