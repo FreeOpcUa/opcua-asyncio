@@ -1434,6 +1434,18 @@ def test_extension_object_with_empty_body_roundtrip():
     assert extensionobject_from_binary(ua.utils.Buffer(extensionobject_to_binary(group))) == group
 
 
+def test_nested_diagnostic_info_roundtrip():
+    """InnerDiagnosticInfo is encoded as a DiagnosticInfo, not as an ExtensionObject (Part 6, 5.2.2.12)."""
+    diag = ua.DiagnosticInfo(
+        SymbolicId=1,
+        InnerStatusCode=ua.StatusCode(ua.StatusCodes.BadInternalError),
+        InnerDiagnosticInfo=ua.DiagnosticInfo(AdditionalInfo="x", InnerDiagnosticInfo=ua.DiagnosticInfo(Locale=3)),
+    )
+    data = bytes.fromhex("61 01000000 00000280 50 0100000078 04 03000000")
+    assert ua_binary.to_binary(ua.DiagnosticInfo, diag) == data
+    assert ua_binary.from_binary(ua.DiagnosticInfo, ua.utils.Buffer(data)) == diag
+
+
 def test_alias_category_update_with_portable_node_id_roundtrip():
     """AliasCategoryUpdateDataType has a PortableNodeId field, so PortableNodeId must be generated."""
     obj = ua.AliasCategoryUpdateDataType(
