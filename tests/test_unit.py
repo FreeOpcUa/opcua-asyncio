@@ -7,6 +7,7 @@ import builtins
 import io
 import logging
 import pickle
+import re
 import uuid
 from dataclasses import FrozenInstanceError, dataclass, field, fields, make_dataclass
 from datetime import UTC, datetime
@@ -1806,3 +1807,34 @@ def test_nodeid_classmethods_do_not_shadow_annotation_types():
         TypeDefinition=ua.ExpandedNodeId.guid(_GUID, 3),
     )
     assert struct_from_binary(ua.ReferenceDescription, ua.utils.Buffer(struct_to_binary(description))) == description
+
+
+def _object_id_names() -> list[str]:
+    return [name for name in vars(ua.ObjectIds) if not name.startswith("_")]
+
+
+def test_node_ids_match_object_ids():
+    assert ua.NodeIds.Int64 == ua.NodeId(ua.ObjectIds.Int64)
+    assert ua.NodeIds.NodeId == ua.NodeId(ua.ObjectIds.NodeId)
+    assert ua.NodeIds.Server_ServerStatus_CurrentTime == ua.NodeId(ua.ObjectIds.Server_ServerStatus_CurrentTime)
+    assert ua.NodeIds.Null.is_null()
+    assert ua.NodeIds.Int64 is ua.NodeIds.Int64
+    assert nodeid_to_binary(ua.NodeIds.HasComponent) == nodeid_to_binary(ua.NodeId(ua.ObjectIds.HasComponent))
+    names = _object_id_names()
+    assert dir(ua.NodeIds) == sorted(names)
+    for name in names:
+        nodeid = getattr(ua.NodeIds, name)
+        assert type(nodeid) is ua.NodeId
+        assert nodeid.NamespaceIndex == 0
+        assert nodeid.Identifier == getattr(ua.ObjectIds, name)
+
+
+def test_node_ids_unknown_name():
+    with pytest.raises(AttributeError):
+        ua.NodeIds.DoesNotExist
+    assert not hasattr(ua.NodeIds, "__wrapped__")
+
+
+def test_node_ids_stub_declares_every_object_id():
+    stub = Path(ua.node_ids.__file__).with_suffix(".pyi").read_text()
+    assert re.findall(r"^    (\w+): ClassVar\[_NodeId\]", stub, re.MULTILINE) == _object_id_names()
