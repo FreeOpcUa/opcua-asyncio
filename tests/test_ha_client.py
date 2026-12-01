@@ -327,6 +327,14 @@ class TestHaClient:
             with pytest.raises(NotImplementedError):
                 ha_client = HaClient(config)
 
+    async def test_context_manager_starts_and_stops(self, ha_client):
+        async with ha_client as entered:
+            assert entered is ha_client
+            assert ha_client.is_running
+            await wait_clients_socket(ha_client, UASocketState.OPEN)
+        assert not ha_client.is_running
+        await wait_clients_socket(ha_client, UASocketState.CLOSED)
+
     @pytest.mark.asyncio
     async def test_get_client_by_url(self, ha_client):
         urls = [srv_info.url for srv_info in ha_client.clients.values()]
