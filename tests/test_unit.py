@@ -1741,3 +1741,18 @@ def test_frozen_nodeid_keeps_equality_hash_and_encoding():
     assert expanded.__getstate__() == (None, {f.name: getattr(expanded, f.name) for f in fields(expanded)})
     assert nodeid_to_binary(ua.NodeId(300, 2)) == b"\x01\x02\x2c\x01"
     assert nodeid_to_binary(ua.NodeId("a", 2)) == b"\x03\x02\x00\x01\x00\x00\x00a"
+
+
+def test_statuscode_is_frozen():
+    status = ua.StatusCode(ua.StatusCodes.BadNodeIdUnknown)
+    with pytest.raises(FrozenInstanceError):
+        status.value = ua.StatusCodes.Good
+    assert status == ua.StatusCode("BadNodeIdUnknown")
+    assert hash(status) == hash(ua.StatusCode("BadNodeIdUnknown"))
+    pickled_before_freeze = (
+        b"\x80\x02casyncua.ua.uatypes\nStatusCode\nq\x00)\x81q\x01N}q\x02X\x05\x00\x00\x00valueq\x03\x8a\x05\x00\x004"
+        b"\x80\x00s\x86q\x04b."
+    )
+    assert pickle.loads(pickled_before_freeze) == status
+    assert status.__getstate__() == (None, {"value": status.value})
+    assert variant_to_binary(ua.Variant(status)) == b"\x13\x00\x00\x34\x80"
