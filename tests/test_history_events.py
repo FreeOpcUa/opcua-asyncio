@@ -1,5 +1,6 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -113,3 +114,24 @@ async def test_history_ev_node_other_than_server(history_server):
 
     res = await history_server.srv_node.read_event_history(old, now, 0)
     assert 20 == len(res)
+
+
+async def test_history_ev_source_node_differs_from_emitting_node(history_server: Any) -> None:
+    srv = history_server.srv
+    emitter = await srv.nodes.objects.add_object(3, "history_ev_emitter")
+    device = await srv.nodes.objects.add_object(3, "history_ev_device")
+    evgen = await srv.get_event_generator(emitting_node=emitter)
+    await srv.historize_node_event(emitter, period=None)
+    await evgen.trigger(message="from emitter")
+    evgen.event.SourceNode = device.nodeid
+    evgen.event.SourceName = "history_ev_device"
+    await evgen.trigger(message="from device")
+    await asyncio.sleep(1)
+    now = datetime.now(UTC)
+    old = now - timedelta(days=6)
+
+    res = await emitter.read_event_history(old, now, 0)
+    assert [(ev.Message.Text, ev.SourceNode) for ev in res] == [
+        ("from emitter", emitter.nodeid),
+        ("from device", device.nodeid),
+    ]

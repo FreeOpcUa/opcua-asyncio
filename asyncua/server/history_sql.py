@@ -167,9 +167,9 @@ class HistorySQLite(HistoryStorageInterface):
             self.logger.info("Historizing SQL Table Creation Error for events from %s: %s", source_id, e)
 
     async def save_event(self, event: Event) -> None:
-        # Event has dynamic attributes (SourceNode, EventType, Time) set at runtime by
+        # Event has dynamic attributes (EventType, Time) set at runtime by
         # event_objects' generated subclasses; mypy can't see them on the base Event.
-        table = self._get_table_name(event.SourceNode)  # type: ignore[attr-defined]
+        table = self._get_table_name(event.emitting_node)
         columns, placeholders, evtup = self._format_event(event)
         event_type = event.EventType  # type: ignore[attr-defined]
         try:
@@ -181,7 +181,7 @@ class HistorySQLite(HistoryStorageInterface):
             )
             await self._db.commit()
         except aiosqlite.Error as e:
-            self.logger.error("Historizing SQL Insert Error for events from %s: %s", event.SourceNode, e)  # type: ignore[attr-defined]
+            self.logger.error("Historizing SQL Insert Error for events from %s: %s", event.emitting_node, e)
         period = self._datachanges_period[event.emitting_node]
         if period:
             date_limit = datetime.now(UTC) - period
@@ -190,7 +190,9 @@ class HistorySQLite(HistoryStorageInterface):
                 await self._db.execute(f'DELETE FROM "{table}" WHERE "_Timestamp" < ?', (date_limit.isoformat(" "),))
                 await self._db.commit()
             except aiosqlite.Error as e:
-                self.logger.error("Historizing SQL Delete Old Data Error for events from %s: %s", event.SourceNode, e)  # type: ignore[attr-defined]
+                self.logger.error(
+                    "Historizing SQL Delete Old Data Error for events from %s: %s", event.emitting_node, e
+                )
 
     async def read_event_history(
         self,
