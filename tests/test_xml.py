@@ -908,6 +908,40 @@ async def test_xml_struct_guid_field_needs_a_string_element():
         importer._set_attr(ua.Guid, {}, "MyGuid", [("Other", "72962b91-fa75-4ae6-8d28-b404dc7daf63")])
 
 
+async def test_xml_struct_statuscode_fields(opc, tmpdir):
+    idx = 1
+    await new_struct(
+        opc.opc,
+        idx,
+        "MyStatusCodeStruct",
+        [
+            new_struct_field("MyStatus", ua.VariantType.StatusCode),
+            new_struct_field("MyGoodStatus", ua.VariantType.StatusCode),
+            new_struct_field("MyOptStatus", ua.VariantType.StatusCode, optional=True),
+        ],
+    )
+    await opc.opc.load_data_type_definitions()
+    value = ua.MyStatusCodeStruct(
+        MyStatus=ua.StatusCode(ua.StatusCodes.BadInternalError),
+        MyGoodStatus=ua.StatusCode(ua.StatusCodes.Good),
+        MyOptStatus=ua.StatusCode(ua.StatusCodes.UncertainInitialValue),
+    )
+    valnode = await opc.opc.nodes.objects.add_variable(
+        idx, "my_statuscode_struct", ua.Variant(value, ua.VariantType.ExtensionObject)
+    )
+    node2 = await _test_xml_var_type(opc, tmpdir, valnode, "struct_statuscode")
+    assert (await node2.read_value()) == value
+    await opc.opc.delete_nodes([node2])
+
+
+async def test_xml_struct_statuscode_field_needs_a_code_element():
+    from asyncua.common.xmlimporter import XmlImporter
+
+    importer = XmlImporter.__new__(XmlImporter)
+    with pytest.raises(ValueError):
+        importer._set_attr(ua.StatusCode, {}, "MyStatus", [("Other", "2147614720")])
+
+
 async def test_xml_struct_in_struct_with_value(opc, tmpdir):
     idx = 1
     inner_struct, _ = await new_struct(
