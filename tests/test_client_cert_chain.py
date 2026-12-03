@@ -5,9 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from asyncua import Client, Server, ua
+from asyncua import CertProperties, Client, Server, ua
 from asyncua.crypto import security_policies
-from asyncua.crypto.uacrypto import CertProperties
 
 from .conftest import find_free_port
 

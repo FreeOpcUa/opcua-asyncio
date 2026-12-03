@@ -28,7 +28,7 @@ def func(parent, variant):
     ret = False
     if variant.Value % 2 == 0:
         ret = True
-    return [ua.Variant(ret, ua.VariantType.Boolean)]
+    return [ua.Variant.boolean(ret)]
 
 
 @uamethod

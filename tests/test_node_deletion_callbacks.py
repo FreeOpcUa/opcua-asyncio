@@ -36,9 +36,7 @@ async def test_delete_monitored_node_notifies_subscriber(opc: Opc, node_count: i
         assert results == [ua.StatusCode()] * node_count
         deleted = [await asyncio.wait_for(received.get(), 2) for _ in range(node_count * subscriber_count)]
         assert Counter(nodeid for nodeid, _, _ in deleted) == Counter({node.nodeid: subscriber_count for node in nodes})
-        assert all(
-            value is None and status == ua.StatusCode(ua.StatusCodes.BadNodeIdUnknown) for _, value, status in deleted
-        )
+        assert all(value is None and status == ua.StatusCode.BadNodeIdUnknown for _, value, status in deleted)
         handler.status_change_notification.assert_not_awaited()
     finally:
         for subscription in subscriptions:
@@ -62,7 +60,7 @@ async def test_delete_node_cleans_up_failed_callback_and_notifies_others(
 
     assert results == [ua.StatusCode()]
     for callback, handle in zip(callbacks, handles):
-        callback.assert_called_once_with(handle, None, ua.StatusCode(ua.StatusCodes.BadNodeIdUnknown))
+        callback.assert_called_once_with(handle, None, ua.StatusCode.BadNodeIdUnknown)
         aspace.delete_datachange_callback(handle)
     errors = [record.args for record in caplog.records if record.msg == "Error calling delete node callback %s"]
     assert errors == [(handles[0],)]
@@ -100,7 +98,7 @@ async def test_delete_batch_finishes_mutation_before_callback_yields(opc: Opc) -
             NodesToDelete=[ua.DeleteNodesItem(NodeId=node.nodeid, DeleteTargetReferences=True) for node in nodes]
         )
         results = await asyncio.wait_for(opc.server.iserver.isession.delete_nodes(params), 2)
-        assert results == [ua.StatusCode(ua.StatusCodes.BadNodeIdUnknown)] * len(nodes)
+        assert results == [ua.StatusCode.BadNodeIdUnknown] * len(nodes)
     finally:
         release.set()
         await asyncio.wait_for(deletion, 2)

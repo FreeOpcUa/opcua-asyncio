@@ -5,10 +5,9 @@ from pathlib import Path
 import anyio
 import pytest
 
-from asyncua import Client, Server, ua
+from asyncua import CertProperties, Client, Server, ua
 from asyncua.crypto import security_policies, uacrypto
 from asyncua.crypto.security_policies import SECURITY_POLICY_TYPE_MAP, Decryptor, Verifier
-from asyncua.crypto.uacrypto import CertProperties
 from asyncua.crypto.validator import CertificateValidator, CertificateValidatorOptions
 from asyncua.server.user_managers import CertificateUserManager
 

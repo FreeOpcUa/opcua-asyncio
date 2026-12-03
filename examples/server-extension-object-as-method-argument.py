@@ -16,7 +16,7 @@ async def main():
 
         await axis_info.set_value(out_extobj)  # write values to variable
 
-        ret = (ua.Variant(out_extobj, ua.VariantType.ExtensionObject), ua.Variant("test", ua.VariantType.String))
+        ret = (ua.Variant.extension_object(out_extobj), ua.Variant.string("test"))
 
         return ret
 

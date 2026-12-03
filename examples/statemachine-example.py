@@ -1,8 +1,8 @@
 import asyncio
 import logging
 
-from asyncua import Server, ua
-from asyncua.common.statemachine import State, StateMachine, Transition
+from asyncua import Server, StateMachine, ua
+from asyncua.common.statemachine import State, Transition
 
 logging.basicConfig(level=logging.INFO)
 _logger = logging.getLogger("asyncua")

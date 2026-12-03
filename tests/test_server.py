@@ -238,20 +238,20 @@ async def test_get_event_from_type_node_BaseEvent(server):
     (maybe to write it a bit differentlly since they are not independent)
     """
     ev = await asyncua.common.events.get_event_obj_from_type_node(
-        asyncua.Node(server.iserver.isession, ua.NodeId(ua.ObjectIds.BaseEventType))
+        asyncua.Node(server.iserver.isession, ua.NodeIds.BaseEventType)
     )
     check_base_event(ev)
 
 
 async def test_get_event_from_type_node_Inhereted_AuditEvent(server):
     ev = await asyncua.common.events.get_event_obj_from_type_node(
-        asyncua.Node(server.iserver.isession, ua.NodeId(ua.ObjectIds.AuditEventType))
+        asyncua.Node(server.iserver.isession, ua.NodeIds.AuditEventType)
     )
     # we did not receive event
     assert ev is not None
     assert isinstance(ev, BaseEvent)
     assert isinstance(ev, AuditEvent)
-    assert ev.EventType == ua.NodeId(ua.ObjectIds.AuditEventType)
+    assert ev.EventType == ua.NodeIds.AuditEventType
     assert ev.Severity == 1
     assert ev.ActionTimeStamp is None
     assert ev.Status is False
@@ -262,7 +262,7 @@ async def test_get_event_from_type_node_Inhereted_AuditEvent(server):
 
 async def test_get_event_from_type_node_MultiInhereted_AuditOpenSecureChannelEvent(server):
     ev = await asyncua.common.events.get_event_obj_from_type_node(
-        asyncua.Node(server.iserver.isession, ua.NodeId(ua.ObjectIds.AuditOpenSecureChannelEventType))
+        asyncua.Node(server.iserver.isession, ua.NodeIds.AuditOpenSecureChannelEventType)
     )
     assert ev is not None
     assert isinstance(ev, BaseEvent)
@@ -270,7 +270,7 @@ async def test_get_event_from_type_node_MultiInhereted_AuditOpenSecureChannelEve
     assert isinstance(ev, AuditSecurityEvent)
     assert isinstance(ev, AuditChannelEvent)
     assert isinstance(ev, AuditOpenSecureChannelEvent)
-    assert ev.EventType == ua.NodeId(ua.ObjectIds.AuditOpenSecureChannelEventType)
+    assert ev.EventType == ua.NodeIds.AuditOpenSecureChannelEventType
     assert ev.Severity == 1
     assert ev.ClientCertificate is None
     assert ev.ClientCertificateThumbprint is None
@@ -293,15 +293,13 @@ async def test_eventgenerator_BaseEvent_object(server):
 
 
 async def test_eventgenerator_BaseEvent_Node(server):
-    evgen = await server.get_event_generator(
-        asyncua.Node(server.iserver.isession, ua.NodeId(ua.ObjectIds.BaseEventType))
-    )
+    evgen = await server.get_event_generator(asyncua.Node(server.iserver.isession, ua.NodeIds.BaseEventType))
     await check_eventgenerator_base_event(evgen, server)
     await check_eventgenerator_source_server(evgen, server)
 
 
 async def test_eventgenerator_BaseEvent_NodeId(server):
-    evgen = await server.get_event_generator(ua.NodeId(ua.ObjectIds.BaseEventType))
+    evgen = await server.get_event_generator(ua.NodeIds.BaseEventType)
     await check_eventgenerator_base_event(evgen, server)
     await check_eventgenerator_source_server(evgen, server)
 
@@ -319,15 +317,13 @@ async def test_eventgenerator_BaseEvent_Identifier(server):
 
 
 async def test_eventgenerator_sourceServer_Node(server):
-    evgen = await server.get_event_generator(
-        emitting_node=asyncua.Node(server.iserver.isession, ua.NodeId(ua.ObjectIds.Server))
-    )
+    evgen = await server.get_event_generator(emitting_node=asyncua.Node(server.iserver.isession, ua.NodeIds.Server))
     await check_eventgenerator_base_event(evgen, server)
     await check_eventgenerator_source_server(evgen, server)
 
 
 async def test_eventgenerator_sourceServer_NodeId(server):
-    evgen = await server.get_event_generator(emitting_node=ua.NodeId(ua.ObjectIds.Server))
+    evgen = await server.get_event_generator(emitting_node=ua.NodeIds.Server)
     await check_eventgenerator_base_event(evgen, server)
     await check_eventgenerator_source_server(evgen, server)
 
@@ -366,7 +362,7 @@ async def test_eventgenerator_inherited_event(server):
     assert ev is not None  # we did not receive event
     assert isinstance(ev, BaseEvent)
     assert isinstance(ev, AuditEvent)
-    assert ua.NodeId(ua.ObjectIds.AuditEventType) == ev.EventType
+    assert ua.NodeIds.AuditEventType == ev.EventType
     assert 1 == ev.Severity
     assert ev.ActionTimeStamp is None
     assert False is ev.Status
@@ -385,7 +381,7 @@ async def test_eventgenerator_multi_inherited_event(server):
     assert isinstance(ev, AuditSecurityEvent)
     assert isinstance(ev, AuditChannelEvent)
     assert isinstance(ev, AuditOpenSecureChannelEvent)
-    assert ua.NodeId(ua.ObjectIds.AuditOpenSecureChannelEventType) == ev.EventType
+    assert ua.NodeIds.AuditOpenSecureChannelEventType == ev.EventType
     assert 1 == ev.Severity
     assert ev.ClientCertificate is None
     assert ev.ClientCertificateThumbprint is None
@@ -440,12 +436,12 @@ async def test_create_custom_event_type_object_id(server):
 
 async def test_create_custom_object_type_object_id(server):
     def func(parent, variant):
-        return [ua.Variant(True, ua.VariantType.Boolean)]
+        return [ua.Variant.boolean(True)]
 
     properties = [("PropertyNum", ua.VariantType.Int32), ("PropertyString", ua.VariantType.String)]
     variables = [
         ("VariableString", ua.VariantType.String),
-        ("MyEnumVar", ua.VariantType.Int32, ua.NodeId(ua.ObjectIds.ApplicationType)),
+        ("MyEnumVar", ua.VariantType.Int32, ua.NodeIds.ApplicationType),
     ]
     methods = [("MyMethod", func, [ua.VariantType.Int64], [ua.VariantType.Boolean])]
     node_type = await server.create_custom_object_type(
@@ -462,7 +458,7 @@ async def test_create_custom_object_type_object_id(server):
     assert (
         ua.VariantType.Int32 == (await (await node_type.get_child("2:MyEnumVar")).read_data_value()).Value.VariantType
     )
-    assert ua.NodeId(ua.ObjectIds.ApplicationType) == await (await node_type.get_child("2:MyEnumVar")).read_data_type()
+    assert ua.NodeIds.ApplicationType == await (await node_type.get_child("2:MyEnumVar")).read_data_type()
     methods = await node_type.get_methods()
     assert await node_type.get_child("2:MyMethod") in methods
 
@@ -481,7 +477,7 @@ async def test_create_custom_event_type_node_id(server):
     etype = await server.create_custom_event_type(
         2,
         "MyEvent",
-        ua.NodeId(ua.ObjectIds.BaseEventType),
+        ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Int32), ("PropertyString", ua.VariantType.String)],
     )
     await check_custom_type(etype, ua.ObjectIds.BaseEventType, server)
@@ -492,7 +488,7 @@ async def test_create_custom_event_type_node(server):
     etype = await server.create_custom_event_type(
         2,
         "MyEvent1",
-        asyncua.Node(server.iserver.isession, ua.NodeId(ua.ObjectIds.BaseEventType)),
+        asyncua.Node(server.iserver.isession, ua.NodeIds.BaseEventType),
         [("PropertyNum", ua.VariantType.Int32), ("PropertyString", ua.VariantType.String)],
     )
     await check_custom_type(etype, ua.ObjectIds.BaseEventType, server)
@@ -534,7 +530,7 @@ async def test_eventgenerator_custom_event_with_variables(server):
     properties = [("PropertyNum", ua.VariantType.Int32), ("PropertyString", ua.VariantType.String)]
     variables = [
         ("VariableString", ua.VariantType.String),
-        ("MyEnumVar", ua.VariantType.Int32, ua.NodeId(ua.ObjectIds.ApplicationType)),
+        ("MyEnumVar", ua.VariantType.Int32, ua.NodeIds.ApplicationType),
     ]
     etype = await server.create_custom_object_type(2, "MyEvent33", ua.ObjectIds.BaseEventType, properties, variables)
     evgen = await server.get_event_generator(etype, ua.ObjectIds.Server)
@@ -687,7 +683,7 @@ async def test_load_enum_values(server):
 async def check_eventgenerator_source_server(evgen, server: Server):
     server_node = server.nodes.server
     assert evgen.event.SourceName == (await server_node.read_browse_name()).Name
-    assert evgen.event.SourceNode == ua.NodeId(ua.ObjectIds.Server)
+    assert evgen.event.SourceNode == ua.NodeIds.Server
     assert await server_node.read_event_notifier() == {ua.EventNotifier.SubscribeToEvents}
     refs = await server_node.get_referenced_nodes(
         ua.ObjectIds.GeneratesEvent, ua.BrowseDirection.Forward, ua.NodeClass.ObjectType, False
@@ -724,7 +720,7 @@ def check_base_event(ev):
     # we did not receive event
     assert ev is not None
     assert isinstance(ev, BaseEvent)
-    assert ev.EventType == ua.NodeId(ua.ObjectIds.BaseEventType)
+    assert ev.EventType == ua.NodeIds.BaseEventType
     assert ev.Severity == 1
 
 
@@ -904,7 +900,7 @@ async def test_loading_shelf(tmp_path: Path):
     del server
 
     # modify cache content
-    id = ua.NodeId(ua.ObjectIds.Server_ServerStatus_SecondsTillShutdown)
+    id = ua.NodeIds.Server_ServerStatus_SecondsTillShutdown
     sh = shelve.open(str(demo_shelf_file), "w", writeback=True)
     obj = sh[id.to_string()]
     obj.attributes[ua.AttributeIds.Value].value = ua.DataValue(123)
@@ -932,7 +928,7 @@ async def test_null_auth(server):
 
     # Modify the authentication creation in the client request
     def _add_null_auth(self, params):
-        params.UserIdentityToken = ua.ExtensionObject(ua.NodeId(ua.ObjectIds.Null))
+        params.UserIdentityToken = ua.ExtensionObject(ua.NodeIds.Null)
 
     client._add_anonymous_auth = _add_null_auth.__get__(client, Client)
     # Attempt to connect, this should be accepted without error
@@ -985,8 +981,8 @@ async def test_set_application_uri_updates_server_array(server):
     new_uri = "urn:freeopcua:python:server:test_server_array"
     await server.set_application_uri(new_uri)
 
-    ns = await server.get_node(ua.NodeId(ua.ObjectIds.Server_NamespaceArray)).read_value()
-    sa = await server.get_node(ua.NodeId(ua.ObjectIds.Server_ServerArray)).read_value()
+    ns = await server.get_node(ua.NodeIds.Server_NamespaceArray).read_value()
+    sa = await server.get_node(ua.NodeIds.Server_ServerArray).read_value()
     assert ns[1] == new_uri
     assert sa[0] == new_uri
     assert server.get_application_uri() == new_uri

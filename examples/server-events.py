@@ -30,8 +30,8 @@ async def main():
 
     # Creating a custom event: Approach 2
     custom_etype = await server.nodes.base_event_type.add_object_type(2, "MySecondEvent")
-    await custom_etype.add_property(2, "MyIntProperty", ua.Variant(0, ua.VariantType.Int32))
-    await custom_etype.add_property(2, "MyBoolProperty", ua.Variant(True, ua.VariantType.Boolean))
+    await custom_etype.add_property(2, "MyIntProperty", ua.Variant.int32(0))
+    await custom_etype.add_property(2, "MyBoolProperty", ua.Variant.boolean(True))
     mysecondevgen = await server.get_event_generator(custom_etype, myobj)
 
     async with server:

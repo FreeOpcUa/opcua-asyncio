@@ -7,8 +7,8 @@ from typing import Any
 import pytest
 from pytz import timezone
 
-from asyncua import Node, ua, uamethod
-from asyncua.common.structures104 import new_enum, new_enum_field, new_struct, new_struct_field
+from asyncua import Node, new_enum, new_struct, new_struct_field, ua, uamethod
+from asyncua.common.structures104 import new_enum_field
 from asyncua.ua import uaerrors
 
 _logger = logging.getLogger("asyncua.common.xmlimporter")
@@ -184,16 +184,16 @@ async def test_xml_vars(opc, tmpdir):
     await opc.opc.delete_nodes(nodes)
     await opc.opc.import_xml(tmp_path)
     assert 6.78 == await v.read_value()
-    assert ua.NodeId(ua.ObjectIds.Double) == await v.read_data_type()
-    assert ua.NodeId(ua.ObjectIds.UInt16) == await a.read_data_type()
+    assert ua.NodeIds.Double == await v.read_data_type()
+    assert ua.NodeIds.UInt16 == await a.read_data_type()
     assert await a.read_value_rank() in (0, 1)
     assert [6, 1] == await a.read_value()
     assert [[1, 2], [3, 4]] == await a2.read_value()
-    assert ua.NodeId(ua.ObjectIds.UInt32) == await a2.read_data_type()
+    assert ua.NodeIds.UInt32 == await a2.read_data_type()
     assert await a2.read_value_rank() in (0, 2)
     assert [2, 2] == (await a2.read_attribute(ua.AttributeIds.ArrayDimensions)).Value.Value
     # assert a3.read_value(), [[]])  # would require special code ...
-    assert ua.NodeId(ua.ObjectIds.ByteString) == await a3.read_data_type()
+    assert ua.NodeIds.ByteString == await a3.read_data_type()
     assert await a3.read_value_rank() in (0, 2)
     assert [1, 0] == (await a3.read_attribute(ua.AttributeIds.ArrayDimensions)).Value.Value
 
@@ -219,7 +219,7 @@ async def test_xml_ns(opc, tmpdir):
     await opc.opc.export_xml(nodes, tmp_path, export_values=True)
     # delete node and change index og new_ns before re-importing
     await opc.opc.delete_nodes(nodes)
-    ns_node = opc.opc.get_node(ua.NodeId(ua.ObjectIds.Server_NamespaceArray))
+    ns_node = opc.opc.get_node(ua.NodeIds.Server_NamespaceArray)
     nss = await ns_node.read_value()
     nss.remove("my_new_namespace")
     # nss.remove("ref_namespace")
@@ -560,7 +560,7 @@ async def test_xml_nodeid(opc, tmpdir):
 
 async def test_xml_ext_obj(opc, tmpdir):
     arg = ua.Argument()
-    arg.DataType = ua.NodeId(ua.ObjectIds.Float)
+    arg.DataType = ua.NodeIds.Float
     arg.Description = ua.LocalizedText("Nice description")
     arg.ArrayDimensions = [1, 2, 3]
     arg.Name = "MyArg"
@@ -576,12 +576,12 @@ async def test_xml_ext_obj(opc, tmpdir):
 
 async def test_xml_ext_obj_array(opc, tmpdir):
     arg = ua.Argument()
-    arg.DataType = ua.NodeId(ua.ObjectIds.Float)
+    arg.DataType = ua.NodeIds.Float
     arg.Description = ua.LocalizedText("Nice description")
     arg.ArrayDimensions = [1, 2, 3]
     arg.Name = "MyArg"
     arg2 = ua.Argument()
-    arg2.DataType = ua.NodeId(ua.ObjectIds.Int32)
+    arg2.DataType = ua.NodeIds.Int32
     arg2.Description = ua.LocalizedText("Nice description2")
     arg2.ArrayDimensions = [4, 5, 6]
     arg2.Name = "MyArg2"
@@ -815,7 +815,7 @@ async def test_xml_struct_optional_fields_unset_with_value(opc, tmpdir):
     )
     await opc.opc.load_data_type_definitions()
     valnode = await opc.opc.nodes.objects.add_variable(
-        idx, "my_optional_unset", ua.Variant(ua.MyOptionalUnsetStruct(MyInt32=1), ua.VariantType.ExtensionObject)
+        idx, "my_optional_unset", ua.Variant.extension_object(ua.MyOptionalUnsetStruct(MyInt32=1))
     )
     node2 = await _test_xml_var_type(opc, tmpdir, valnode, "optional_unset")
     await opc.opc.delete_nodes([node2])
@@ -833,12 +833,12 @@ async def test_xml_struct_with_value(opc, tmpdir):
     )
     await opc.opc.load_data_type_definitions()
     valnode = await opc.opc.nodes.objects.add_variable(
-        idx, "my_struct", ua.Variant(ua.MyStructWithValue(), ua.VariantType.ExtensionObject)
+        idx, "my_struct", ua.Variant.extension_object(ua.MyStructWithValue())
     )
 
     new_value = ua.MyStructWithValue()
     new_value.int_value = 14
-    await valnode.write_value(ua.Variant(new_value, ua.VariantType.ExtensionObject))
+    await valnode.write_value(ua.Variant.extension_object(new_value))
 
     tmp_path = tmpdir.join("export-struct-with-value.xml").strpath
     await opc.opc.export_xml([my_struct, valnode], tmp_path, export_values=True)
@@ -868,9 +868,7 @@ async def test_xml_struct_bytestring_fields(opc, tmpdir):
     )
     await opc.opc.load_data_type_definitions()
     value = ua.MyBytesStruct(MyBytes=b"\x00\xffab", MyBytesList=[b"cd", b"\x01\x02"])
-    valnode = await opc.opc.nodes.objects.add_variable(
-        idx, "my_bytes_struct", ua.Variant(value, ua.VariantType.ExtensionObject)
-    )
+    valnode = await opc.opc.nodes.objects.add_variable(idx, "my_bytes_struct", ua.Variant.extension_object(value))
     node2 = await _test_xml_var_type(opc, tmpdir, valnode, "struct_bytestring")
     assert (await node2.read_value()) == value
     await opc.opc.delete_nodes([node2])
@@ -892,9 +890,7 @@ async def test_xml_struct_guid_fields(opc, tmpdir):
         MyGuid=uuid.UUID("72962b91-fa75-4ae6-8d28-b404dc7daf63"),
         MyOptGuid=uuid.UUID("00000000-0000-0000-0000-000000000007"),
     )
-    valnode = await opc.opc.nodes.objects.add_variable(
-        idx, "my_guid_struct", ua.Variant(value, ua.VariantType.ExtensionObject)
-    )
+    valnode = await opc.opc.nodes.objects.add_variable(idx, "my_guid_struct", ua.Variant.extension_object(value))
     node2 = await _test_xml_var_type(opc, tmpdir, valnode, "struct_guid")
     assert (await node2.read_value()) == value
     await opc.opc.delete_nodes([node2])
@@ -928,12 +924,12 @@ async def test_xml_struct_in_struct_with_value(opc, tmpdir):
     )
     await opc.opc.load_data_type_definitions()
     valnode = await opc.opc.nodes.objects.add_variable(
-        idx, "my_outer_struct", ua.Variant(ua.MyOuterStruct(), ua.VariantType.ExtensionObject)
+        idx, "my_outer_struct", ua.Variant.extension_object(ua.MyOuterStruct())
     )
 
     new_value = ua.MyOuterStruct()
     new_value.inner_struct_value.int_value = 42
-    await valnode.write_value(ua.Variant(new_value, ua.VariantType.ExtensionObject))
+    await valnode.write_value(ua.Variant.extension_object(new_value))
 
     tmp_path = tmpdir.join("export-struct-in-struct-with-value.xml").strpath
     await opc.opc.export_xml([outer_struct, inner_struct, valnode], tmp_path, export_values=True)

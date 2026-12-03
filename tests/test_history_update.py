@@ -28,7 +28,7 @@ async def test_node_history_update_sends_details_and_returns_result():
 async def test_node_history_update_raises_for_bad_status():
     details = ua.UpdateDataDetails()
     result = ua.HistoryUpdateResult()
-    result.StatusCode = ua.StatusCode(ua.StatusCodes.BadNotWritable)
+    result.StatusCode = ua.StatusCode.BadNotWritable
     session = AsyncMock()
     session.history_update.return_value = [result]
     node = Node(session, ua.NodeId(1234, 2))

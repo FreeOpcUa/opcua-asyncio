@@ -3,7 +3,7 @@ from itertools import chain
 
 import pytest
 
-from asyncua import Client, ua
+from asyncua import CertProperties, Client, Subscription, ua
 from asyncua.client.ha import (
     ConnectionStates,
     HaClient,
@@ -12,9 +12,7 @@ from asyncua.client.ha import (
 )
 from asyncua.client.ha.common import ClientNotFound
 from asyncua.client.ua_client import UaClientState, UASocketState
-from asyncua.common.subscription import Subscription
 from asyncua.crypto import security_policies
-from asyncua.crypto.uacrypto import CertProperties
 from asyncua.ua.uaerrors import BadSessionClosed
 
 from .conftest import (
@@ -279,7 +277,7 @@ class TestHaClient:
     async def test_group_clients_by_health(self, ha_client, ha_servers):
         srv1, _srv2 = ha_servers
         # srv2 service level is already 255
-        slevel = srv1.get_node(ua.NodeId(ua.ObjectIds.Server_ServiceLevel))
+        slevel = srv1.get_node(ua.NodeIds.Server_ServiceLevel)
         await ha_client.start()
         for c in ha_client.get_clients():
             await wait_for_status_change(ha_client, c, 255)
@@ -292,7 +290,7 @@ class TestHaClient:
         # the service level is considered (by default) unhealthy below 200,
         # so change to unhealthy for srv1 and client1
         clients = ha_client.get_clients()
-        await slevel.write_value(ua.Variant(199, ua.VariantType.Byte))
+        await slevel.write_value(ua.Variant.byte(199))
         await wait_for_status_change(ha_client, clients[0], 199)
         healthy, unhealthy = await ha_client.group_clients_by_health()
         assert clients[0] == unhealthy[0]
@@ -304,14 +302,14 @@ class TestHaClient:
         assert len(healthy) == 2
         assert not unhealthy
 
-        await slevel.write_value(ua.Variant(3, ua.VariantType.Byte))
+        await slevel.write_value(ua.Variant.byte(3))
         await wait_for_status_change(ha_client, clients[0], 3)
         healthy, unhealthy = await ha_client.group_clients_by_health()
         assert clients[0] == unhealthy[0]
         assert clients[1] == healthy[0]
 
         # set back the value to 255 since the fixture as a wide scope
-        await slevel.write_value(ua.Variant(255, ua.VariantType.Byte))
+        await slevel.write_value(ua.Variant.byte(255))
 
     @pytest.mark.asyncio
     async def test_ha_mode(self, ha_config, ha_servers):

@@ -12,8 +12,7 @@ ua.get_type(node_id) is the reliable lookup when names collide.
 import asyncio
 import logging
 
-from asyncua import Server, ua
-from asyncua.common.structures104 import new_struct, new_struct_field
+from asyncua import Server, new_struct, new_struct_field, ua
 
 
 async def main():
@@ -62,7 +61,7 @@ async def main():
         var = await server.nodes.objects.add_variable(
             idx_b,
             "my_struct_b",
-            ua.Variant(type_b(SerialNumber="SN-1234"), ua.VariantType.ExtensionObject),
+            ua.Variant.extension_object(type_b(SerialNumber="SN-1234")),
         )
         value = await var.read_value()
         print("Read back:", value, type(value))

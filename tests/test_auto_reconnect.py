@@ -77,7 +77,7 @@ async def test_auto_reconnect_recovers_from_transport_drop() -> None:
         await _force_transport_close_and_wait(client)
         await _wait_until_state(client, UaClientState.CONNECTED, timeout=5.0)
         # Verify the recovered connection is usable.
-        server_time = client.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_CurrentTime))
+        server_time = client.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
         value = await server_time.read_value()
         assert value is not None
     finally:
@@ -96,7 +96,7 @@ async def test_auto_reconnect_disabled_settles_in_disconnected() -> None:
         await _wait_until_state(client, UaClientState.DISCONNECTED, timeout=5.0)
         # Subsequent requests should fail fast with ConnectionError.
         with pytest.raises(ConnectionError):
-            server_time = client.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_CurrentTime))
+            server_time = client.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
             await server_time.read_value()
     finally:
         try:
@@ -411,7 +411,7 @@ async def test_reconnect_replays_unacked_notifications_via_republish() -> None:
         for offset, value in enumerate(replayed_values, start=1):
             notif = ua.MonitoredItemNotification()
             notif.ClientHandle = client_handle
-            notif.Value = ua.DataValue(ua.Variant(value, ua.VariantType.Int64))
+            notif.Value = ua.DataValue(ua.Variant.int64(value))
             data_change = ua.DataChangeNotification(MonitoredItems=[notif])
             seq = baseline_seq + offset
             msg = ua.NotificationMessage()

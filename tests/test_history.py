@@ -136,7 +136,7 @@ async def test_history_var_read_repeated_continuation_point():
             if self.calls > 10:
                 raise AssertionError("read_raw_history did not stop on a repeated continuation point")
             result = ua.HistoryReadResult()
-            result.StatusCode = ua.StatusCode(ua.StatusCodes.Good)
+            result.StatusCode = ua.StatusCode.Good
             result.ContinuationPoint = b"\x00\x00\x01\x9d"
             result.HistoryData = ua.HistoryData()
             result.HistoryData.DataValues = []
