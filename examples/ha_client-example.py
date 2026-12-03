@@ -77,20 +77,18 @@ async def main():
     ha_config = HaConfig(
         HaMode.WARM, keepalive_timer=15, manager_timer=15, reconciliator_timer=15, urls=urls, session_timeout=30
     )
-    ha = HaClient(ha_config)
-    await ha.start()
+    async with HaClient(ha_config) as ha:
+        publish_interval = 1000
+        handler = SubHandler()
 
-    publish_interval = 1000
-    handler = SubHandler()
+        # subscribe to two nodes
+        sub1 = await ha.create_subscription(publish_interval, handler)
+        await ha.subscribe_data_change(sub1, [node])
 
-    # subscribe to two nodes
-    sub1 = await ha.create_subscription(publish_interval, handler)
-    await ha.subscribe_data_change(sub1, [node])
-
-    # Watch the debug log and check what's happening in the background.
-    # A basic check could be to `iptables -A OUTPUT -p tcp --dport 4840 -j DROP`
-    # and observe the failover in action
-    await asyncio.sleep(60)
+        # Watch the debug log and check what's happening in the background.
+        # A basic check could be to `iptables -A OUTPUT -p tcp --dport 4840 -j DROP`
+        # and observe the failover in action
+        await asyncio.sleep(60)
 
 
 if __name__ == "__main__":

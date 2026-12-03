@@ -5,8 +5,7 @@ import logging
 import os.path
 import random
 
-from asyncua import Server, ua
-from asyncua.common.instantiate_util import instantiate
+from asyncua import Server, instantiate, ua
 
 
 class HelloServer:
@@ -47,9 +46,7 @@ class HelloServer:
         await self.server.get_node("ns=4;i=7823").write_value(ua.LocalizedText("Machine Model", "de_CH"))  # Model
         await self.server.get_node("ns=4;i=7824").write_value("Product_Instance_Uri")  # ProductInstanceUri
         await self.server.get_node("ns=4;i=7825").write_value("422111516848641789")  # SerialNumber
-        await self.server.get_node("ns=4;i=7826").write_value(
-            ua.Variant(1972, ua.VariantType.UInt16)
-        )  # YearOfConstruction
+        await self.server.get_node("ns=4;i=7826").write_value(ua.Variant.uint16(1972))  # YearOfConstruction
 
     async def __aenter__(self):
         await self.init()

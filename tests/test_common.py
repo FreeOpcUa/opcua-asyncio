@@ -15,13 +15,11 @@ from typing import Any
 
 import pytest
 
-from asyncua import Node, ua, uamethod
+from asyncua import Node, instantiate, new_enum, new_struct, new_struct_field, ua, uamethod
 from asyncua.common import ua_utils
 from asyncua.common.copy_node_util import copy_node
-from asyncua.common.instantiate_util import instantiate
 from asyncua.common.methods import call_method_full
 from asyncua.common.sql_injection import SqlInjectionError, validate_table_name
-from asyncua.common.structures104 import new_enum, new_struct, new_struct_field
 from asyncua.ua import Int16, NodeId, NodeIdType, String
 from asyncua.ua.ua_binary import struct_from_binary, struct_to_binary
 
@@ -56,12 +54,12 @@ async def add_server_methods(srv):
     @uamethod
     def func2(parent, methodname, value):
         if methodname == "panic":
-            return ua.StatusCode(ua.StatusCodes.BadOutOfMemory)
+            return ua.StatusCode.BadOutOfMemory
         if methodname != "sin":
             res = ua.CallMethodResult()
-            res.StatusCode = ua.StatusCode(ua.StatusCodes.BadInvalidArgument)
+            res.StatusCode = ua.StatusCode.BadInvalidArgument
             res.InputArgumentResults = [
-                ua.StatusCode(ua.StatusCodes.BadNotSupported),
+                ua.StatusCode.BadNotSupported,
                 ua.StatusCode(),
             ]
             return res
@@ -335,7 +333,7 @@ async def test_readded_reference_preserves_target_type_definition(opc):
 
     for target, reference_type, expected_type in (
         (obj, ua.ObjectIds.Organizes, obj_type.nodeid),
-        (var, ua.ObjectIds.HasComponent, ua.NodeId(ua.ObjectIds.BaseDataVariableType)),
+        (var, ua.ObjectIds.HasComponent, ua.NodeIds.BaseDataVariableType),
     ):
         await parent.delete_reference(target, reference_type)
         await parent.add_reference(target, reference_type)
@@ -350,7 +348,7 @@ async def test_readded_reference_preserves_target_type_definition(opc):
             direction=ua.BrowseDirection.Inverse,
         )
         inverse_ref = next(ref for ref in inverse_refs if ref.NodeId == parent.nodeid)
-        assert inverse_ref.TypeDefinition == ua.NodeId(ua.ObjectIds.FolderType)
+        assert inverse_ref.TypeDefinition == ua.NodeIds.FolderType
 
     await opc.opc.delete_nodes([parent, obj_type], recursive=True)
 
@@ -537,7 +535,7 @@ async def test_bad_attribute(opc):
 async def test_get_node_by_nodeid(opc):
     root = opc.opc.nodes.root
     server_time_node = await root.get_child("/Objects/Server/ServerStatus.CurrentTime")
-    correct = opc.opc.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_CurrentTime))
+    correct = opc.opc.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
     assert server_time_node == correct
 
 
@@ -546,7 +544,7 @@ async def test_get_children_by_path(opc):
     [server_time_nodes] = await root.get_children_by_path(
         [["0:Objects", "0:Server", "0:ServerStatus", "0:CurrentTime"]]
     )
-    correct = opc.opc.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_CurrentTime))
+    correct = opc.opc.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
     assert len(server_time_nodes) == 1
     assert server_time_nodes[0] == correct
     with pytest.raises(ua.UaStatusCodeError) as e:
@@ -572,7 +570,7 @@ async def test_get_children_by_path(opc):
 
 
 async def test_datetime_read_value(opc):
-    time_node = opc.opc.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_CurrentTime))
+    time_node = opc.opc.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
     dt = await time_node.read_value()
     utcnow = datetime.now(UTC)
     delta = utcnow - dt
@@ -610,7 +608,7 @@ async def test_variant_array_dim(opc):
     assert [2, 3, 4] == dv.Value.Dimensions
 
     arry = [[[], [], []], [[], [], []]]
-    variant = ua.Variant(arry, ua.VariantType.UInt32)
+    variant = ua.Variant.uint32(arry)
     v1 = await objects.add_variable(3, "variableWithDimsEmpty", variant)
     v2 = await v1.read_value()
     assert arry == v2
@@ -657,7 +655,7 @@ async def test_utf8(opc):
 async def test_null_variable(opc):
     objects = opc.opc.nodes.objects
     var = await objects.add_variable(3, "nullstring", "a string")
-    await var.write_value(ua.Variant(None, ua.VariantType.String))
+    await var.write_value(ua.Variant.string(None))
     val = await var.read_value()
     assert val is None
     await var.write_value("")
@@ -685,12 +683,12 @@ async def test_variant_array_variable_data_type(opc):
     mixed = await objects.add_variable(
         3,
         "mixedvariantarray",
-        ua.Variant([ua.Variant(1, ua.VariantType.Int32), ua.Variant("a")], ua.VariantType.Variant),
+        ua.Variant([ua.Variant.int32(1), ua.Variant("a")], ua.VariantType.Variant),
     )
-    assert ua.NodeId(ua.ObjectIds.BaseDataType) == await empty.read_data_type()
-    assert ua.NodeId(ua.ObjectIds.BaseDataType) == await mixed.read_data_type()
+    assert ua.NodeIds.BaseDataType == await empty.read_data_type()
+    assert ua.NodeIds.BaseDataType == await mixed.read_data_type()
     assert [] == await empty.read_value()
-    assert [ua.Variant(1, ua.VariantType.Int32), ua.Variant("a")] == await mixed.read_value()
+    assert [ua.Variant.int32(1), ua.Variant("a")] == await mixed.read_value()
     await opc.opc.delete_nodes([empty, mixed])
 
 
@@ -815,7 +813,7 @@ async def test_attr_bit_signed_integer(opc, vtype, bit):
 
 
 async def test_read_server_state(opc):
-    statenode = opc.opc.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_State))
+    statenode = opc.opc.get_node(ua.NodeIds.Server_ServerStatus_State)
     assert 0 == await statenode.read_value()
 
 
@@ -847,7 +845,7 @@ async def test_value(opc):
 
 async def test_write_value(opc):
     o = opc.opc.nodes.objects
-    var = ua.Variant(1.98, ua.VariantType.Double)
+    var = ua.Variant.double(1.98)
     dvar = ua.DataValue(var)
     v = await o.add_variable(3, "VariableValue", var)
     await v.write_value(var.Value)
@@ -865,7 +863,7 @@ async def test_write_value(opc):
 async def test_write_value_statuscode_bad(opc):
     o = opc.opc.nodes.objects
     var = ua.Variant("Some value that should not be set!")
-    dvar = ua.DataValue(None, StatusCode=ua.StatusCode(ua.StatusCodes.BadDeviceFailure))
+    dvar = ua.DataValue(None, StatusCode=ua.StatusCode.BadDeviceFailure)
     v = await o.add_variable(3, "VariableValueBad", var)
     await v.write_value(dvar)
     with pytest.raises(ua.UaStatusCodeError) as error_read:
@@ -1056,13 +1054,13 @@ async def test_browse_reflects_written_display_name(opc):
 
     await o.write_attribute(
         ua.AttributeIds.DisplayName,
-        ua.DataValue(ua.Variant(ua.LocalizedText("Renamed"), ua.VariantType.LocalizedText)),
+        ua.DataValue(ua.Variant.localized_text(ua.LocalizedText("Renamed"))),
     )
 
     descs = await f.get_children_descriptions()
     desc = next(d for d in descs if d.NodeId == o.nodeid)
     assert ua.LocalizedText("Renamed") == desc.DisplayName
-    assert ua.NodeId(ua.ObjectIds.BaseObjectType) == desc.TypeDefinition
+    assert ua.NodeIds.BaseObjectType == desc.TypeDefinition
 
     await opc.opc.delete_nodes([o, f])
 
@@ -1072,10 +1070,10 @@ async def test_add_node_with_type(opc):
     f = await objects.add_folder(3, "MyFolder_TypeTest")
 
     o = await f.add_object(3, "MyObject1", ua.ObjectIds.BaseObjectType)
-    assert ua.NodeId(ua.ObjectIds.BaseObjectType) == await o.read_type_definition()
+    assert ua.NodeIds.BaseObjectType == await o.read_type_definition()
 
     o = await f.add_object(3, "MyObject2", ua.NodeId(ua.ObjectIds.BaseObjectType, 0))
-    assert ua.NodeId(ua.ObjectIds.BaseObjectType) == await o.read_type_definition()
+    assert ua.NodeIds.BaseObjectType == await o.read_type_definition()
 
     base_otype = opc.opc.get_node(ua.ObjectIds.BaseObjectType)
     custom_otype = await base_otype.add_object_type(2, "MyFooObjectType2")
@@ -1105,7 +1103,7 @@ async def test_references_for_added_nodes(opc):
     )
     assert objects in nodes
     assert objects == await o.get_parent()
-    assert ua.NodeId(ua.ObjectIds.BaseObjectType) == await o.read_type_definition()
+    assert ua.NodeIds.BaseObjectType == await o.read_type_definition()
     assert [] == await o.get_references(ua.ObjectIds.HasModellingRule)
 
     o2 = await o.add_object(3, "MySecondObject")
@@ -1122,7 +1120,7 @@ async def test_references_for_added_nodes(opc):
     )
     assert o in nodes
     assert o == await o2.get_parent()
-    assert ua.NodeId(ua.ObjectIds.BaseObjectType) == await o2.read_type_definition()
+    assert ua.NodeIds.BaseObjectType == await o2.read_type_definition()
     assert [] == await o2.get_references(ua.ObjectIds.HasModellingRule)
 
     v = await o.add_variable(3, "MyVariable", 6)
@@ -1139,7 +1137,7 @@ async def test_references_for_added_nodes(opc):
     )
     assert o in nodes
     assert o == await v.get_parent()
-    assert ua.NodeId(ua.ObjectIds.BaseDataVariableType) == await v.read_type_definition()
+    assert ua.NodeIds.BaseDataVariableType == await v.read_type_definition()
     assert [] == await v.get_references(ua.ObjectIds.HasModellingRule)
 
     p = await o.add_property(3, "MyProperty", 2)
@@ -1156,7 +1154,7 @@ async def test_references_for_added_nodes(opc):
     )
     assert o in nodes
     assert o == await p.get_parent()
-    assert ua.NodeId(ua.ObjectIds.PropertyType) == await p.read_type_definition()
+    assert ua.NodeIds.PropertyType == await p.read_type_definition()
     assert [] == await p.get_references(ua.ObjectIds.HasModellingRule)
 
     m = await objects.get_child("2:ServerMethod")
@@ -1213,7 +1211,7 @@ async def test_copy_node(opc):
     assert 4 == len(await mydevice.get_children())
     _ = await mydevice.get_child(["0:controller"])
     prop = await mydevice.get_child(["0:controller", "0:state"])
-    assert ua.NodeId(ua.ObjectIds.PropertyType) == await prop.read_type_definition()
+    assert ua.NodeIds.PropertyType == await prop.read_type_definition()
     assert "Running" == await prop.read_value()
     assert prop.nodeid != prop_t.nodeid
 
@@ -1256,7 +1254,7 @@ async def test_instantiate_1(opc):
     with pytest.raises(ua.uaerrors.BadNoMatch):
         await mydevice.get_child(["0:MyDeviceDerived"])
 
-    assert ua.NodeId(ua.ObjectIds.PropertyType) == await prop.read_type_definition()
+    assert ua.NodeIds.PropertyType == await prop.read_type_definition()
     assert "Running" == await prop.read_value()
     assert prop.nodeid != prop_t.nodeid
 
@@ -1297,7 +1295,7 @@ async def test_instantiate_string_nodeid(opc):
     obj_nodeid_ident = obj.nodeid.Identifier
     prop = await mydevice.get_child(["0:controller", "0:state"])
     assert "InstDevice.controller" == obj_nodeid_ident
-    assert ua.NodeId(ua.ObjectIds.PropertyType) == await prop.read_type_definition()
+    assert ua.NodeIds.PropertyType == await prop.read_type_definition()
     assert "Running" == await prop.read_value()
     assert prop.nodeid != prop_t.nodeid
     await opc.opc.delete_nodes([dev_t])
@@ -1318,19 +1316,19 @@ async def test_variable_with_datatype(opc):
         3,
         "VariableEnumType1",
         ua.ApplicationType.ClientAndServer,
-        datatype=ua.NodeId(ua.ObjectIds.ApplicationType),
+        datatype=ua.NodeIds.ApplicationType,
     )
     tp1 = await v1.read_data_type()
-    assert tp1 == ua.NodeId(ua.ObjectIds.ApplicationType)
+    assert tp1 == ua.NodeIds.ApplicationType
 
     v2 = await opc.opc.nodes.objects.add_variable(
         3,
         "VariableEnumType2",
         ua.ApplicationType.ClientAndServer,
-        datatype=ua.NodeId(ua.ObjectIds.ApplicationType),
+        datatype=ua.NodeIds.ApplicationType,
     )
     tp2 = await v2.read_data_type()
-    assert tp2 == ua.NodeId(ua.ObjectIds.ApplicationType)
+    assert tp2 == ua.NodeIds.ApplicationType
     await opc.opc.delete_nodes([v1, v2])
 
 
@@ -1642,9 +1640,7 @@ async def test_custom_struct_(opc):
     await opc.opc.load_data_type_definitions()
     mystruct = ua.MyMyStruct()
     mystruct.MyUInt32 = [78, 79]
-    var = await opc.opc.nodes.objects.add_variable(
-        idx, "my_struct", ua.Variant(mystruct, ua.VariantType.ExtensionObject)
-    )
+    var = await opc.opc.nodes.objects.add_variable(idx, "my_struct", ua.Variant.extension_object(mystruct))
     val = await var.read_value()
     assert val.MyUInt32 == [78, 79]
 
@@ -1667,7 +1663,7 @@ async def test_custom_struct_with_a_field_named_encoding(opc):
     mystruct.Encoding = 7
     mystruct.MyString = "seven"
     var = await opc.opc.nodes.objects.add_variable(
-        idx, "my_encoding_field_struct", ua.Variant(mystruct, ua.VariantType.ExtensionObject)
+        idx, "my_encoding_field_struct", ua.Variant.extension_object(mystruct)
     )
     val = await var.read_value()
     assert val.Encoding == 7
@@ -1702,7 +1698,7 @@ async def test_custom_struct_with_optional_fields(opc):
     var = await opc.opc.nodes.objects.add_variable(
         idx,
         "my_struct_optional",
-        ua.Variant(my_struct_optional, ua.VariantType.ExtensionObject),
+        ua.Variant.extension_object(my_struct_optional),
     )
 
     val = await var.read_value()
@@ -1736,9 +1732,7 @@ async def test_custom_struct_union(opc):
     await opc.opc.load_data_type_definitions()
     my_union = ua.MyUnionStruct()
     my_union.MyInt64 = 555
-    var = await opc.opc.nodes.objects.add_variable(
-        idx, "my_union_struct", ua.Variant(my_union, ua.VariantType.ExtensionObject)
-    )
+    var = await opc.opc.nodes.objects.add_variable(idx, "my_union_struct", ua.Variant.extension_object(my_union))
     val = await var.read_value()
     assert val.MyInt64 == 555
     assert val.MyString is None
@@ -1766,7 +1760,7 @@ async def test_custom_struct_union(opc):
     var = await opc.opc.nodes.objects.add_variable(
         idx,
         "my_duplicate_union_struct",
-        ua.Variant(my_union, ua.VariantType.ExtensionObject),
+        ua.Variant.extension_object(my_union),
     )
     val = await var.read_value()
     assert val.MyInt64 == 555
@@ -1847,9 +1841,7 @@ async def test_custom_list_of_struct(opc):
     mystruct = ua.MyMotherStruct3()
     mystruct.MySubStruct = [ua.MySubStruct3()]
     mystruct.MySubStruct[0].MyUInt32 = 78
-    var = await opc.opc.nodes.objects.add_variable(
-        idx, "my_mother_struct3", ua.Variant(mystruct, ua.VariantType.ExtensionObject)
-    )
+    var = await opc.opc.nodes.objects.add_variable(idx, "my_mother_struct3", ua.Variant.extension_object(mystruct))
     val = await var.read_value()
     assert val.MySubStruct[0].MyUInt32 == 78
 
@@ -1882,9 +1874,7 @@ async def test_custom_struct_with_enum(opc):
 
     mystruct = ua.MyStructEnum()
     mystruct.MyEnum = ua.MyCustEnum2.tutu
-    var = await opc.opc.nodes.objects.add_variable(
-        idx, "my_struct2", ua.Variant(mystruct, ua.VariantType.ExtensionObject)
-    )
+    var = await opc.opc.nodes.objects.add_variable(idx, "my_struct2", ua.Variant.extension_object(mystruct))
     val = await var.read_value()
     assert val.MyEnum == ua.MyCustEnum2.tutu
     assert isinstance(val.MyEnum, ua.MyCustEnum2)
@@ -1916,7 +1906,7 @@ async def test_nested_struct_arrays(opc):
 
     mystruct = ua.MyNestedStruct()
     mystruct.MyStructArray = [ua.MyStruct4(), ua.MyStruct4()]
-    var = await opc.opc.nodes.objects.add_variable(idx, "nested", ua.Variant(mystruct, ua.VariantType.ExtensionObject))
+    var = await opc.opc.nodes.objects.add_variable(idx, "nested", ua.Variant.extension_object(mystruct))
     val = await var.read_value()
     assert len(val.MyStructArray) == 2
     assert mystruct.MyStructArray == val.MyStructArray
@@ -1981,7 +1971,7 @@ async def test_custom_struct_import(opc):
     sdef = await node.read_data_type_definition()
     assert sdef.StructureType == ua.StructureType.Structure
     assert sdef.Fields[0].Name == "MyBool"
-    assert sdef.Fields[0].DataType == ua.NodeId(ua.ObjectIds.Boolean)
+    assert sdef.Fields[0].DataType == ua.NodeIds.Boolean
     assert sdef.Fields[0].Description.Text == "Description for MyBool."
     with expect_file_creation("custom_enum_v2.xml") as path:
         await opc.opc.export_xml(nodes, path)
@@ -2229,9 +2219,7 @@ async def test_custom_struct_with_strange_chars(opc):
     mystruct = ua.Siemens()
     mystruct.My_UInt32 = [78, 79]
     mystruct.My_Bool = False
-    var = await opc.opc.nodes.objects.add_variable(
-        idx, "my_siemens_struct", ua.Variant(mystruct, ua.VariantType.ExtensionObject)
-    )
+    var = await opc.opc.nodes.objects.add_variable(idx, "my_siemens_struct", ua.Variant.extension_object(mystruct))
     val = await var.read_value()
     assert val.My_UInt32 == [78, 79]
 

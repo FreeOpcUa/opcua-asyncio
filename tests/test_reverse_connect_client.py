@@ -67,7 +67,7 @@ async def test_rc_client_server_uri_too_long() -> None:
             header = ua_binary.header_from_binary(buf)
             assert header.MessageType == ua.MessageType.Error
             error = ua_binary.struct_from_binary(ua.ErrorMessage, buf)
-            assert error.Error == ua.StatusCode(ua.StatusCodes.BadServerUriInvalid)
+            assert error.Error == ua.StatusCode.BadServerUriInvalid
 
         with pytest.raises((TimeoutError, asyncio.TimeoutError)):
             await asyncio.wait_for(server.next_rc(), timeout=1)
@@ -87,7 +87,7 @@ async def test_rc_client_server_endpoint_url_too_long() -> None:
             header = ua_binary.header_from_binary(buf)
             assert header.MessageType == ua.MessageType.Error
             error = ua_binary.struct_from_binary(ua.ErrorMessage, buf)
-            assert error.Error == ua.StatusCode(ua.StatusCodes.BadTcpEndpointUrlInvalid)
+            assert error.Error == ua.StatusCode.BadTcpEndpointUrlInvalid
 
         with pytest.raises((TimeoutError, asyncio.TimeoutError)):
             await asyncio.wait_for(server.next_rc(), timeout=1)
@@ -186,7 +186,7 @@ async def test_rc_ua_client_attach_socket_error_in_leftover_data() -> None:
         _, writer = await asyncio.open_connection("127.0.0.1", port)
         with closing(writer):
             rh = ua.ReverseHello(ServerUri="urn:e2e:server", EndpointUrl="opc.tcp://127.0.0.1:4840")
-            err = ua.ErrorMessage(ua.StatusCode(ua.StatusCodes.BadTcpServerTooBusy), "server is too busy")
+            err = ua.ErrorMessage(ua.StatusCode.BadTcpServerTooBusy, "server is too busy")
             writer.write(ua_binary.uatcp_to_binary(ua.MessageType.ReverseHello, rh))
             writer.write(ua_binary.uatcp_to_binary(ua.MessageType.Error, err))
             await writer.drain()
@@ -204,7 +204,7 @@ async def test_rc_ua_client_attach_socket_error_in_leftover_data_partial_message
         _, writer = await asyncio.open_connection("127.0.0.1", port)
         with closing(writer):
             rh = ua.ReverseHello(ServerUri="urn:e2e:server", EndpointUrl="opc.tcp://127.0.0.1:4840")
-            err = ua.ErrorMessage(ua.StatusCode(ua.StatusCodes.BadTcpServerTooBusy), "server is too busy")
+            err = ua.ErrorMessage(ua.StatusCode.BadTcpServerTooBusy, "server is too busy")
             writer.write(ua_binary.uatcp_to_binary(ua.MessageType.ReverseHello, rh))
             err_msg = ua_binary.uatcp_to_binary(ua.MessageType.Error, err)
             err_half1 = err_msg[0 : len(err_msg) // 2]

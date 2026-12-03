@@ -142,9 +142,9 @@ if __name__ == "__main__":
             time.sleep(3)
 
             # write directly to the OPC UA node of the object
-            dv = ua.DataValue(ua.Variant(5.5, ua.VariantType.Double))
+            dv = ua.DataValue(ua.Variant.double(5.5))
             my_python_obj.nodes["MyVariable"].write_value(dv)
-            dv = ua.DataValue(ua.Variant(4, ua.VariantType.UInt64))
+            dv = ua.DataValue(ua.Variant.uint64(4))
             my_python_obj.nodes["MyVariable"].write_value(dv)
 
             time.sleep(3)

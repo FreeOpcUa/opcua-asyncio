@@ -354,8 +354,8 @@ async def ha_servers(server_key_and_cert):
         await srv.load_private_key(key)
         await srv.start()
         # default the service level to 255 once started
-        slevel = srv.get_node(ua.NodeId(ua.ObjectIds.Server_ServiceLevel))
-        await slevel.write_value(ua.Variant(255, ua.VariantType.Byte))
+        slevel = srv.get_node(ua.NodeIds.Server_ServiceLevel)
+        await slevel.write_value(ua.Variant.byte(255))
         return srv
 
     port_1 = find_free_port()

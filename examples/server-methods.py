@@ -10,7 +10,7 @@ def func(parent, variant):
     ret = False
     if variant.Value % 2 == 0:
         ret = True
-    return [ua.Variant(ret, ua.VariantType.Boolean)]
+    return [ua.Variant.boolean(ret)]
 
 
 # method to be exposed through server
@@ -79,19 +79,19 @@ async def main():
 
     inargx = ua.Argument()
     inargx.Name = "x"
-    inargx.DataType = ua.NodeId(ua.ObjectIds.Int64)
+    inargx.DataType = ua.NodeIds.Int64
     inargx.ValueRank = -1
     inargx.ArrayDimensions = []
     inargx.Description = ua.LocalizedText("First number x")
     inargy = ua.Argument()
     inargy.Name = "y"
-    inargy.DataType = ua.NodeId(ua.ObjectIds.Int64)
+    inargy.DataType = ua.NodeIds.Int64
     inargy.ValueRank = -1
     inargy.ArrayDimensions = []
     inargy.Description = ua.LocalizedText("Second number y")
     outarg = ua.Argument()
     outarg.Name = "Result"
-    outarg.DataType = ua.NodeId(ua.ObjectIds.Int64)
+    outarg.DataType = ua.NodeIds.Int64
     outarg.ValueRank = -1
     outarg.ArrayDimensions = []
     outarg.Description = ua.LocalizedText("Multiplication result")

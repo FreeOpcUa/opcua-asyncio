@@ -38,7 +38,7 @@ async def test_dos_server(opc):
         await asyncio.sleep(1.0)
         with pytest.raises(ConnectionError):
             # now try to read a value to see if server is still alive
-            server_time_node = c.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_CurrentTime))
+            server_time_node = c.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
             await server_time_node.read_value()
 
 
@@ -124,6 +124,6 @@ async def test_session_watchdog():
         client._supervisor_task.cancel()
     await asyncio.sleep(3)  # Wait for the watchdog to terminate the session due to inactivity
     with pytest.raises(BadSessionNotActivated):
-        server_time_node = client.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_CurrentTime))
+        server_time_node = client.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
         await server_time_node.read_value()
     await client.disconnect()

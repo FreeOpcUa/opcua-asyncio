@@ -1,8 +1,7 @@
 import asyncio
 import logging
 
-from asyncua import Server, ua
-from asyncua.common.structures104 import new_enum, new_struct, new_struct_field
+from asyncua import Server, new_enum, new_struct, new_struct_field, ua
 
 logging.basicConfig(level=logging.INFO)
 _logger = logging.getLogger("asyncua")
@@ -62,11 +61,11 @@ async def main():
         print("    ", obj)
 
     valnode = await server.nodes.objects.add_variable(idx, "my_enum", ua.MyEnum.toto, datatype=enode.nodeid)
-    await server.nodes.objects.add_variable(idx, "my_struct", ua.Variant(ua.MyStruct(), ua.VariantType.ExtensionObject))
+    await server.nodes.objects.add_variable(idx, "my_struct", ua.Variant.extension_object(ua.MyStruct()))
     await server.nodes.objects.add_variable(
-        idx, "my_struct_optional", ua.Variant(ua.MyOptionalStruct(), ua.VariantType.ExtensionObject)
+        idx, "my_struct_optional", ua.Variant.extension_object(ua.MyOptionalStruct())
     )
-    await server.nodes.objects.add_variable(idx, "t1", ua.Variant(ua.MyNestedStruct(), ua.VariantType.ExtensionObject))
+    await server.nodes.objects.add_variable(idx, "t1", ua.Variant.extension_object(ua.MyNestedStruct()))
     await server.export_xml(
         [server.nodes.objects, server.nodes.root, snode1, snode2, snode3, enode, valnode], "structs_and_enum.xml"
     )

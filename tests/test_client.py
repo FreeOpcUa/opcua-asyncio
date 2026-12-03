@@ -124,8 +124,8 @@ async def test_multiple_read_and_write_value(server, client):
     rets = await client.write_values([v1, v2, v_ro], [4, 5, 6], raise_on_partial_error=False)
     assert rets == [
         ua.StatusCode(value=ua.StatusCodes.Good),
-        ua.StatusCode(ua.StatusCodes.Good),
-        ua.StatusCode(ua.StatusCodes.BadUserAccessDenied),
+        ua.StatusCode.Good,
+        ua.StatusCode.BadUserAccessDenied,
     ]
 
 
@@ -135,10 +135,10 @@ async def test_read_and_write_status_check(server, client):
     await v1.set_writable()
 
     testValue = 1
-    testStatusCode = ua.StatusCode(ua.StatusCodes.Bad)
+    testStatusCode = ua.StatusCode.Bad
 
     # set value StatusCode to Bad
-    variant = ua.Variant(testValue, ua.VariantType.Int64)
+    variant = ua.Variant.int64(testValue)
     dataValue = ua.DataValue(variant, StatusCode=testStatusCode)
     await v1.set_value(dataValue)
 

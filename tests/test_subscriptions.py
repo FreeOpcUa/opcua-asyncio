@@ -6,14 +6,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pytest_mock import MockerFixture
 
-from asyncua.common.subscription import Subscription
-
 try:
     from unittest.mock import AsyncMock
 except ImportError:
     from asynctest import CoroutineMock as AsyncMock  # type: ignore[no-redef]
 import asyncua
-from asyncua import Client, ua
+from asyncua import Client, Subscription, ua
 from asyncua.ua.ua_binary import nodeid_from_binary, struct_from_binary
 
 from .conftest import Opc
@@ -552,7 +550,7 @@ async def test_subscribe_server_time(opc):
     Test the subscription of the `Server_ServerStatus_CurrentTime` objects `Value` attribute.
     """
     myhandler = MySubHandler()
-    server_time_node = opc.opc.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_CurrentTime))
+    server_time_node = opc.opc.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
     sub = await opc.opc.create_subscription(200, myhandler)
     handle = await sub.subscribe_data_change(server_time_node)
     assert isinstance(handle, int)
@@ -569,7 +567,7 @@ async def test_modify_monitored_item(opc):
     Test that the subscription of the `Server_ServerStatus_CurrentTime` object can be modified.
     """
     myhandler = MySubHandler()
-    server_time_node = opc.opc.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_CurrentTime))
+    server_time_node = opc.opc.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
     sub = await opc.opc.create_subscription(1000, myhandler)
     handle = await sub.subscribe_data_change(server_time_node)
     await myhandler.result()
@@ -621,8 +619,8 @@ async def test_unsubscribe_two_objects_simultaneously(opc):
     """
     handler = MySubHandler2(limit=1)
     nodes = [
-        opc.opc.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_StartTime)),
-        opc.opc.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_State)),
+        opc.opc.get_node(ua.NodeIds.Server_ServerStatus_StartTime),
+        opc.opc.get_node(ua.NodeIds.Server_ServerStatus_State),
     ]
     sub = await opc.opc.create_subscription(100, handler)
     handles = await sub.subscribe_data_change(nodes, queuesize=1)
@@ -640,8 +638,8 @@ async def test_unsubscribe_two_objects_consecutively(opc):
     """
     handler = MySubHandler2(limit=1)
     nodes = [
-        opc.opc.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_StartTime)),
-        opc.opc.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_State)),
+        opc.opc.get_node(ua.NodeIds.Server_ServerStatus_StartTime),
+        opc.opc.get_node(ua.NodeIds.Server_ServerStatus_State),
     ]
     sub = await opc.opc.create_subscription(100, handler)
     handles = await sub.subscribe_data_change(nodes, queuesize=1)
@@ -806,7 +804,7 @@ async def test_events_default(opc):
     await evgen.trigger(tid, msg)
     ev = await myhandler.result()
     assert ev is not None  # we did not receive event
-    assert ua.NodeId(ua.ObjectIds.BaseEventType) == ev.EventType
+    assert ua.NodeIds.BaseEventType == ev.EventType
     assert 1 == ev.Severity
     assert (await opc.opc.nodes.server.read_browse_name()).Name == ev.SourceName
     assert opc.opc.nodes.server.nodeid == ev.SourceNode
@@ -828,7 +826,7 @@ async def test_events_MyObject(opc):
     await evgen.trigger(tid, msg)
     ev = await myhandler.result()
     assert ev is not None  # we did not receive event
-    assert ua.NodeId(ua.ObjectIds.BaseEventType) == ev.EventType
+    assert ua.NodeIds.BaseEventType == ev.EventType
     assert 1 == ev.Severity
     assert "MyObject" == ev.SourceName
     assert o.nodeid == ev.SourceNode
@@ -914,7 +912,7 @@ async def test_events_CustomEvent_CustomFilter(opc):
         efilter.SelectClauses.append(op)
     op = ua.SimpleAttributeOperand()  # For NodeId
     op.AttributeId = ua.AttributeIds.NodeId
-    op.TypeDefinitionId = ua.NodeId(ua.ObjectIds.BaseEventType)
+    op.TypeDefinitionId = ua.NodeIds.BaseEventType
     efilter.SelectClauses.append(op)
     # WhereClause
     el = ua.ContentFilterElement()

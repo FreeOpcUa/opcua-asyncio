@@ -197,7 +197,7 @@ async def test_data_type_dict_add_dictionary(srv):
     )
     assert await dict_node.read_type_definition() == ua.NodeId(ua.ObjectIds.DataTypeDictionaryType, 0)
     assert await dict_node.read_display_name() == ua.LocalizedText(dict_name)
-    assert await dict_node.read_data_type() == ua.NodeId(ua.ObjectIds.ByteString)
+    assert await dict_node.read_data_type() == ua.NodeIds.ByteString
     assert await dict_node.read_value_rank() == -1
 
 
@@ -229,7 +229,7 @@ async def test_data_type_dict_create_data_type(srv):
     assert await desc_node.read_type_definition() == ua.NodeId(ua.ObjectIds.DataTypeDescriptionType, 0)
 
     assert await desc_node.read_display_name() == ua.LocalizedText(type_name)
-    assert await desc_node.read_data_type() == ua.NodeId(ua.ObjectIds.String)
+    assert await desc_node.read_data_type() == ua.NodeIds.String
     assert await desc_node.read_value() == type_name
     assert await desc_node.read_value_rank() == -1
 
@@ -400,7 +400,7 @@ async def test_functional_advance(srv):
     basic_var = await srv.srv.nodes.objects.add_variable(
         ua.NodeId(NamespaceIndex=srv.idx),
         "BasicStruct",
-        ua.Variant(None, ua.VariantType.ExtensionObject),
+        ua.Variant.extension_object(None),
         datatype=basic_struct.data_type,
     )
 
@@ -413,7 +413,7 @@ async def test_functional_advance(srv):
     nested_var = await srv.srv.nodes.objects.add_variable(
         ua.NodeId(NamespaceIndex=srv.idx),
         "NestedStruct",
-        ua.Variant(None, ua.VariantType.ExtensionObject),
+        ua.Variant.extension_object(None),
         datatype=nested_struct.data_type,
     )
 
@@ -448,7 +448,7 @@ async def test_optionsets(srv):
     bitfield_var = await srv.srv.nodes.objects.add_variable(
         ua.NodeId(NamespaceIndex=srv.idx),
         "BitFieldSetsTest",
-        ua.Variant(None, ua.VariantType.ExtensionObject),
+        ua.Variant.extension_object(None),
         datatype=ua.NodeId("ProcessValueType", 1),
     )
     await bitfield_var.write_value(v)
@@ -480,7 +480,7 @@ async def test_optionsets(srv):
     curved_var = await srv.srv.nodes.objects.add_variable(
         ua.NodeId(NamespaceIndex=srv.idx),
         "CurvePointDataType",
-        ua.Variant(None, ua.VariantType.ExtensionObject),
+        ua.Variant.extension_object(None),
         datatype=ua.NodeId("CurvePointDataType", 1),
     )
     await curved_var.write_value(curved)

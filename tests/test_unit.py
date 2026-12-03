@@ -321,19 +321,17 @@ def test_string_to_variant_nodeid():
 
 def test_string_to_variant_status_code():
     s_statuscode = "Good"
-    statuscode = ua.StatusCode(ua.StatusCodes.Good)
+    statuscode = ua.StatusCode.Good
     s_statuscode2 = "Uncertain"
-    statuscode2 = ua.StatusCode(ua.StatusCodes.Uncertain)
+    statuscode2 = ua.StatusCode.Uncertain
     assert statuscode == string_to_val(s_statuscode, ua.VariantType.StatusCode)
     assert statuscode2 == string_to_val(s_statuscode2, ua.VariantType.StatusCode)
 
 
 def test_status_code_to_string():
     # serialize a status code and deserialize it, name and doc resolution should work just fine
-    statuscode = ua.StatusCode(ua.StatusCodes.BadNotConnected)
-    statuscode2 = struct_from_binary(
-        ua.StatusCode, io.BytesIO(struct_to_binary(ua.StatusCode(ua.StatusCodes.BadNotConnected)))
-    )
+    statuscode = ua.StatusCode.BadNotConnected
+    statuscode2 = struct_from_binary(ua.StatusCode, io.BytesIO(struct_to_binary(ua.StatusCode.BadNotConnected)))
 
     assert statuscode == statuscode2
     assert statuscode.value == statuscode2.value
@@ -409,7 +407,7 @@ def test_variant_dimensions():
 
     # very special case
     arry = [[[], [], []], [[], [], []]]
-    v = ua.Variant(arry, ua.VariantType.UInt32)
+    v = ua.Variant.uint32(arry)
     assert [2, 3, 0] == v.Dimensions
     v2 = variant_from_binary(ua.utils.Buffer(variant_to_binary(v)))
     assert v.Dimensions == v2.Dimensions
@@ -463,7 +461,7 @@ def test_custom_variant_array():
 
 
 def test_guid():
-    v = ua.Variant(uuid.uuid4(), ua.VariantType.Guid)
+    v = ua.Variant.guid(uuid.uuid4())
     v2 = variant_from_binary(ua.utils.Buffer(variant_to_binary(v)))
     assert v.VariantType == v2.VariantType
     assert v == v2
@@ -596,11 +594,11 @@ def test_null_guid():
 
 
 def test_null_string():
-    v = ua.Variant(None, ua.VariantType.String)
+    v = ua.Variant.string(None)
     b = variant_to_binary(v)
     v2 = variant_from_binary(ua.utils.Buffer(b))
     assert v.Value == v2.Value
-    v = ua.Variant("", ua.VariantType.String)
+    v = ua.Variant.string("")
     b = variant_to_binary(v)
     v2 = variant_from_binary(ua.utils.Buffer(b))
     assert v.Value == v2.Value
@@ -608,7 +606,7 @@ def test_null_string():
 
 def test_variant_to_binary_type_mismatch_error():
     """Float stored as Int32 must raise a clear UaError (issue #1614)."""
-    v = ua.Variant(1.5, ua.VariantType.Int32)
+    v = ua.Variant.int32(1.5)
     with pytest.raises(ua.UaError, match=r"Cannot pack VariantType\.Int32.*1\.5.*float"):
         variant_to_binary(v)
 
@@ -810,7 +808,7 @@ def test_datavalue():
 
 
 def test_variant():
-    dv = ua.Variant(True, ua.VariantType.Boolean)
+    dv = ua.Variant.boolean(True)
     assert dv.Value is True
     assert isinstance(dv.Value, bool)
     now = datetime.now(UTC)
@@ -1055,7 +1053,7 @@ def test_struct104_optional_field_respects_encoding_mask() -> None:
 
     desc = ua.StructureField()
     desc.Name = "Description"
-    desc.DataType = ua.NodeId(ua.ObjectIds.LocalizedText)
+    desc.DataType = ua.NodeIds.LocalizedText
     desc.IsOptional = True
     desc.ValueRank = ua.ValueRank.OneDimension
     desc.ArrayDimensions = [0]
@@ -1073,7 +1071,7 @@ def test_struct104_optional_field_respects_encoding_mask() -> None:
 def test_struct104_mask_bytes_without_optional_fields() -> None:
     sdef = ua.StructureDefinition()
     sdef.StructureType = ua.StructureType.StructureWithOptionalFields
-    sdef.Fields = [_make_struct_field("Count", ua.NodeId(ua.ObjectIds.Int32))]
+    sdef.Fields = [_make_struct_field("Count", ua.NodeIds.Int32)]
 
     cls = make_structure(ua.NodeId(65002, 2), "_MandatoryFieldMaskStruct", sdef)["_MandatoryFieldMaskStruct"]
     data = ua_binary.Primitives.UInt32.pack(0) + ua_binary.Primitives.Int32.pack(7)
@@ -1119,7 +1117,7 @@ def test_struct_encoding_mask_without_optional_fields() -> None:
 def test_struct104_ordinary_field_named_encoding_roundtrip() -> None:
     sdef = ua.StructureDefinition()
     sdef.StructureType = ua.StructureType.Structure
-    sdef.Fields = [_make_struct_field("Encoding", ua.NodeId(ua.ObjectIds.Int32))]
+    sdef.Fields = [_make_struct_field("Encoding", ua.NodeIds.Int32)]
 
     cls = make_structure(ua.NodeId(65003, 2), "_OrdinaryEncodingStruct104", sdef)["_OrdinaryEncodingStruct104"]
     data = ua_binary.Primitives.Int32.pack(7)
@@ -1153,7 +1151,7 @@ _LOG_TIME = datetime(2026, 11, 6, 12, 0, tzinfo=UTC)
                 Severity=100,
                 EventType=ua.NodeId(2041),
                 Message=ua.LocalizedText("tick"),
-                AdditionalData=[ua.NameValuePair(Name="unit", Value=ua.Variant(7, ua.VariantType.Int32))],
+                AdditionalData=[ua.NameValuePair(Name="unit", Value=ua.Variant.int32(7))],
             ),
             b"".join(
                 [
@@ -1256,12 +1254,12 @@ def _make_struct_field(name: str, dt: ua.NodeId, *, optional: bool = False) -> u
 def test_browsename_collision_both_registered_in_dicts(restore_ua_registry) -> None:
     sdef_a = ua.StructureDefinition()
     sdef_a.StructureType = ua.StructureType.Structure
-    sdef_a.Fields = [_make_struct_field("Value", ua.NodeId(ua.ObjectIds.Int32))]
+    sdef_a.Fields = [_make_struct_field("Value", ua.NodeIds.Int32)]
     sdef_a.DefaultEncodingId = ua.NodeId(70101, 6)
 
     sdef_b = ua.StructureDefinition()
     sdef_b.StructureType = ua.StructureType.Structure
-    sdef_b.Fields = [_make_struct_field("Label", ua.NodeId(ua.ObjectIds.String))]
+    sdef_b.Fields = [_make_struct_field("Label", ua.NodeIds.String)]
     sdef_b.DefaultEncodingId = ua.NodeId(70102, 6)
 
     dt_a = ua.NodeId(70111, 6)
@@ -1288,14 +1286,14 @@ def test_struct_field_resolves_to_correct_collision_variant(restore_ua_registry)
 
     inner_sdef_a = ua.StructureDefinition()
     inner_sdef_a.StructureType = ua.StructureType.Structure
-    inner_sdef_a.Fields = [_make_struct_field("LabelA", ua.NodeId(ua.ObjectIds.String), optional=False)]
+    inner_sdef_a.Fields = [_make_struct_field("LabelA", ua.NodeIds.String, optional=False)]
     inner_sdef_a.DefaultEncodingId = ua.NodeId(70211, 6)
     cls_inner_a = make_structure(dt_inner_a, "Inner", inner_sdef_a)["Inner"]
     ua.register_extension_object("Inner", inner_sdef_a.DefaultEncodingId, cls_inner_a, dt_inner_a)
 
     inner_sdef_b = ua.StructureDefinition()
     inner_sdef_b.StructureType = ua.StructureType.Structure
-    inner_sdef_b.Fields = [_make_struct_field("LabelB", ua.NodeId(ua.ObjectIds.String), optional=False)]
+    inner_sdef_b.Fields = [_make_struct_field("LabelB", ua.NodeIds.String, optional=False)]
     inner_sdef_b.DefaultEncodingId = ua.NodeId(70212, 6)
     cls_inner_b = make_structure(dt_inner_b, "Inner", inner_sdef_b)["Inner"]
     ua.register_extension_object("Inner", inner_sdef_b.DefaultEncodingId, cls_inner_b, dt_inner_b)
@@ -1321,7 +1319,7 @@ def test_self_recursive_struct_resolves_via_self_sentinel(restore_ua_registry) -
     dt = ua.NodeId(70301, 6)
     sdef = ua.StructureDefinition()
     sdef.StructureType = ua.StructureType.StructureWithOptionalFields
-    label = _make_struct_field("Label", ua.NodeId(ua.ObjectIds.String))
+    label = _make_struct_field("Label", ua.NodeIds.String)
     child = _make_struct_field("Child", dt)
     child.IsOptional = True
     sdef.Fields = [label, child]
@@ -1682,17 +1680,17 @@ async def test_absolute_deadband_compares_against_last_reported_value() -> None:
     service._monitored_items[1] = mdata
     service._monitored_datachange[10] = 1
     for value in (0.0, 1.0, 2.0, 3.0, 4.0, 6.0):
-        await service.datachange_callback(10, ua.DataValue(ua.Variant(value, ua.VariantType.Double)))
+        await service.datachange_callback(10, ua.DataValue(ua.Variant.double(value)))
     assert reported == [0.0, 3.0, 6.0]
 
 
 @pytest.mark.parametrize(
     "dv",
     [
-        ua.DataValue(ua.Variant(1.5, ua.VariantType.Double)),
+        ua.DataValue(ua.Variant.double(1.5)),
         ua.DataValue(ua.Variant(True), SourceTimestamp=datetime.now(UTC), ServerPicoseconds=3),
-        ua.DataValue(ua.Variant("text"), StatusCode=ua.StatusCode(ua.StatusCodes.UncertainLastUsableValue)),
-        ua.DataValue(ua.Variant(None, ua.VariantType.Null), StatusCode=ua.StatusCode(ua.StatusCodes.BadNoData)),
+        ua.DataValue(ua.Variant("text"), StatusCode=ua.StatusCode.UncertainLastUsableValue),
+        ua.DataValue(ua.Variant(None, ua.VariantType.Null), StatusCode=ua.StatusCode.BadNoData),
         ua.DataValue(ua.Variant([1, 2, 3], ua.VariantType.Int32)),
         ua.DataValue(ua.Variant([[1, 2], [3, 4]], ua.VariantType.Int32)),
         ua.DataValue(ua.Variant(ua.Argument(Name="a"))),

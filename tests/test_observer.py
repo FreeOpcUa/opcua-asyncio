@@ -3,9 +3,8 @@ from unittest import mock
 
 import pytest
 
-from asyncua import Client, ua
+from asyncua import Client, Subscription, ua
 from asyncua.client.ua_client import UaClient, UaClientState
-from asyncua.common.subscription import Subscription
 from asyncua.observer import NULL_OBSERVER, Observer, SubscriptionEvent
 
 from .conftest import port_num

@@ -4,8 +4,8 @@ from typing import Any
 
 import pytest
 
-from asyncua import Client, Node, Server, ua
-from asyncua.common.structures104 import load_enums, new_enum, new_struct, new_struct_field
+from asyncua import Client, Node, Server, new_enum, new_struct, new_struct_field, ua
+from asyncua.common.structures104 import load_enums
 from asyncua.ua.ua_binary import extensionobject_from_binary, extensionobject_to_binary
 
 from .conftest import find_free_port

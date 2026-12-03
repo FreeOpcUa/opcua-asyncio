@@ -34,9 +34,7 @@ async def main() -> None:
         async with await client.create_subscription(0) as sub:
             await sub.subscribe_alarms_and_conditions(client.nodes.server, alarm_condition_type)
 
-            await condition_type.call_method(
-                "0:ConditionRefresh", ua.Variant(sub.subscription_id, ua.VariantType.UInt32)
-            )
+            await condition_type.call_method("0:ConditionRefresh", ua.Variant.uint32(sub.subscription_id))
 
             consumer = asyncio.create_task(consume_conditions(sub))
             try:

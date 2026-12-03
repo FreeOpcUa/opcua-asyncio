@@ -12,11 +12,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from asyncua import Client, ua
+from asyncua import Client, DataChangeNotif, Subscription, ua
 from asyncua.client.ua_client import UaClient, UaClientState
 from asyncua.client.ua_session import SessionState, UaSession
 from asyncua.common.node import Node
-from asyncua.common.subscription import DataChangeNotif, Subscription
 from asyncua.common.utils import Buffer
 from asyncua.ua.ua_binary import nodeid_from_binary, struct_from_binary, struct_to_binary
 
@@ -303,10 +302,10 @@ async def test_external_sessions_permissions_and_subscriptions(close_first: int)
             subscription = Subscription(session, params, handler)
             await subscription.init()
             await subscription.subscribe_data_change(node)
-        await nodes[0].write_value(ua.DataValue(ua.Variant(101, ua.VariantType.Int32), StatusCode=None))
+        await nodes[0].write_value(ua.DataValue(ua.Variant.int32(101), StatusCode=None))
         assert await nodes[1].read_value() == 101
         with pytest.raises(ua.UaStatusCodeError) as denied:
-            await nodes[1].write_value(ua.DataValue(ua.Variant(999, ua.VariantType.Int32), StatusCode=None))
+            await nodes[1].write_value(ua.DataValue(ua.Variant.int32(999), StatusCode=None))
         assert denied.value.code in (ua.StatusCodes.BadUserAccessDenied, ua.StatusCodes.BadNotWritable)
         await asyncio.gather(*(handler.wait_for_value(101) for handler in handlers))
         await sessions[close_first].close_session(True)
@@ -317,9 +316,7 @@ async def test_external_sessions_permissions_and_subscriptions(close_first: int)
         assert closed_task.done()
         assert not live_task.done()
         async with writer:
-            await writer.get_node(node_id).write_value(
-                ua.DataValue(ua.Variant(202, ua.VariantType.Int32), StatusCode=None)
-            )
+            await writer.get_node(node_id).write_value(ua.DataValue(ua.Variant.int32(202), StatusCode=None))
         await handlers[1 - close_first].wait_for_value(202)
         assert await nodes[1 - close_first].read_value() == 202
     finally:

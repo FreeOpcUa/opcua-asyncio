@@ -22,7 +22,7 @@ async def main():
         attr = ua.WriteValue()
         attr.NodeId = var.nodeid
         attr.AttributeId = ua.AttributeIds.Value
-        attr.Value = ua.DataValue(ua.Variant(1.0, ua.VariantType.Float))
+        attr.Value = ua.DataValue(ua.Variant.float32(1.0))
         params = ua.WriteParameters()
         params.NodesToWrite = [attr]
         for i in range(nb):
