@@ -391,7 +391,7 @@ _STATUS_CODE_VALUES = {
 
 
 @_keep_slots_pickle_state
-@dataclass(slots=True, frozen=True)
+@dataclass(slots=True, frozen=True, init=False)
 class StatusCode(status_codes.StatusCodeConstants):
     """
     :ivar value:
@@ -404,9 +404,10 @@ class StatusCode(status_codes.StatusCodeConstants):
 
     value: "ua.UInt32" = status_codes.StatusCodes.Good
 
-    def __post_init__(self) -> None:
-        if isinstance(self.value, str):
-            object.__setattr__(self, "value", getattr(status_codes.StatusCodes, self.value))
+    def __init__(self, value: "ua.UInt32 | str" = status_codes.StatusCodes.Good) -> None:
+        if isinstance(value, str):
+            value = getattr(status_codes.StatusCodes, value)
+        _set_status_code_value(self, value)
 
     @classmethod
     def from_name(cls, name: str) -> StatusCode:
@@ -462,6 +463,8 @@ class StatusCode(status_codes.StatusCodeConstants):
         return doc
 
 
+_set_status_code_value = StatusCode.__dict__["value"].__set__
+
 for _name, _value in _STATUS_CODE_VALUES.items():
     setattr(StatusCode, _name, StatusCode(_value))
 
@@ -475,8 +478,11 @@ class NodeIdType(IntEnum):
     ByteString = 5
 
 
+_TWO_BYTE, _FOUR_BYTE, _NUMERIC, _STRING, _GUID, _BYTESTRING = NodeIdType
+
+
 @_keep_slots_pickle_state
-@dataclass(eq=False, order=False, slots=True, frozen=True)
+@dataclass(eq=False, order=False, slots=True, frozen=True, init=False)
 class NodeId:
     """
     NodeId Object
@@ -502,25 +508,32 @@ class NodeId:
     NamespaceIndex: "ua.Int16" = 0
     NodeIdType: "ua.NodeIdType" = None
 
-    def __post_init__(self) -> None:
-        if self.NodeIdType is None:
-            if isinstance(self.Identifier, int):
-                if self.Identifier <= 255 and self.NamespaceIndex == 0:
-                    object.__setattr__(self, "NodeIdType", NodeIdType.TwoByte)
-                elif self.Identifier <= 65535 and self.NamespaceIndex <= 255:
-                    object.__setattr__(self, "NodeIdType", NodeIdType.FourByte)
-                else:
-                    object.__setattr__(self, "NodeIdType", NodeIdType.Numeric)
-            elif isinstance(self.Identifier, str):
-                object.__setattr__(self, "NodeIdType", NodeIdType.String)
-            elif isinstance(self.Identifier, bytes):
-                object.__setattr__(self, "NodeIdType", NodeIdType.ByteString)
-            elif isinstance(self.Identifier, uuid.UUID):
-                object.__setattr__(self, "NodeIdType", NodeIdType.Guid)
-            else:
-                raise UaError("NodeId: Could not guess type of NodeId, set NodeIdType")
-        else:
+    def __init__(
+        self,
+        Identifier: "ua.Int32 | ua.String | ua.Guid | ua.ByteString" = 0,
+        NamespaceIndex: "ua.Int16" = 0,
+        NodeIdType: "ua.NodeIdType | None" = None,
+    ) -> None:
+        _set_identifier(self, Identifier)
+        _set_namespace_index(self, NamespaceIndex)
+        if NodeIdType is not None:
+            _set_node_id_type(self, NodeIdType)
             self.check_identifier_type_compatibility()
+        elif isinstance(Identifier, int):
+            if Identifier <= 255 and NamespaceIndex == 0:
+                _set_node_id_type(self, _TWO_BYTE)
+            elif Identifier <= 65535 and NamespaceIndex <= 255:
+                _set_node_id_type(self, _FOUR_BYTE)
+            else:
+                _set_node_id_type(self, _NUMERIC)
+        elif isinstance(Identifier, str):
+            _set_node_id_type(self, _STRING)
+        elif isinstance(Identifier, bytes):
+            _set_node_id_type(self, _BYTESTRING)
+        elif isinstance(Identifier, uuid.UUID):
+            _set_node_id_type(self, _GUID)
+        else:
+            raise UaError("NodeId: Could not guess type of NodeId, set NodeIdType")
 
     def check_identifier_type_compatibility(self) -> None:
         """
@@ -683,6 +696,11 @@ class NodeId:
         return asyncua.ua.ua_binary.nodeid_to_binary(self)
 
 
+_set_identifier = NodeId.__dict__["Identifier"].__set__
+_set_namespace_index = NodeId.__dict__["NamespaceIndex"].__set__
+_set_node_id_type = NodeId.__dict__["NodeIdType"].__set__
+
+
 @_keep_slots_pickle_state
 @dataclass(eq=False, order=False, slots=True, frozen=True)
 class TwoByteNodeId(NodeId):
@@ -746,10 +764,22 @@ class StringNodeId(NodeId):
 
 
 @_keep_slots_pickle_state
-@dataclass(eq=False, order=False, slots=True, frozen=True)
+@dataclass(eq=False, order=False, slots=True, frozen=True, init=False)
 class ExpandedNodeId(NodeId):
     NamespaceUri: String | None = field(default=None, compare=True)
     ServerIndex: Int32 = field(default=0, compare=True)
+
+    def __init__(
+        self,
+        Identifier: "ua.Int32 | ua.String | ua.Guid | ua.ByteString" = 0,
+        NamespaceIndex: "ua.Int16" = 0,
+        NodeIdType: "ua.NodeIdType | None" = None,
+        NamespaceUri: String | None = None,
+        ServerIndex: Int32 = 0,
+    ) -> None:
+        NodeId.__init__(self, Identifier, NamespaceIndex, NodeIdType)
+        _set_namespace_uri(self, NamespaceUri)
+        _set_server_index(self, ServerIndex)
 
     def to_string(self) -> str:
         nid_string = NodeId.to_string(self)
@@ -759,6 +789,10 @@ class ExpandedNodeId(NodeId):
         if self.NamespaceUri:
             string.append(f"nsu={self.NamespaceUri}")
         return ";".join(string)
+
+
+_set_namespace_uri = ExpandedNodeId.__dict__["NamespaceUri"].__set__
+_set_server_index = ExpandedNodeId.__dict__["ServerIndex"].__set__
 
 
 @dataclass(init=False, order=True, slots=True)
