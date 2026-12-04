@@ -210,3 +210,14 @@ async def test_strip_credentials_in_url():
     client = Client("opc.tcp://user:password@dummy_address:10000")
     client.strip_url_credentials = False
     assert client.server_url.netloc == "user:password@dummy_address:10000"
+
+
+async def test_revised_session_timeout_warning_names_the_requested_session_timeout(server, client, caplog):
+    clt = Client(client.server_url.geturl())
+    clt.session_timeout = 1
+    caplog.set_level(logging.WARNING, logger="asyncua.client.client")
+
+    async with clt:
+        pass
+
+    assert "Requested session timeout to be 1ms, got 5000ms instead" in caplog.text
