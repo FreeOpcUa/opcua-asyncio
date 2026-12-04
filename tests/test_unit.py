@@ -2051,3 +2051,10 @@ def test_hello_announces_the_max_message_size() -> None:
 
     assert (hello.MaxChunkCount, hello.MaxMessageSize) == (7, 4096)
 
+
+def test_data_change_filter_triggers_on_status_and_value_by_default() -> None:
+    data_change_filter = ua.DataChangeFilter()
+
+    assert data_change_filter.Trigger == ua.DataChangeTrigger.StatusValue
+    decoded = struct_from_binary(ua.DataChangeFilter, ua.utils.Buffer(struct_to_binary(data_change_filter)))
+    assert decoded.Trigger == ua.DataChangeTrigger.StatusValue
