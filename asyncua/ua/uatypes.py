@@ -1231,6 +1231,10 @@ class Variant:
             return VariantType.DateTime
         if isinstance(val, uuid.UUID):
             return VariantType.Guid
+        if isinstance(val, ExpandedNodeId):
+            return VariantType.ExpandedNodeId
+        if isinstance(val, NodeId):
+            return VariantType.NodeId
         if isinstance(val, object):
             try:
                 return getattr(VariantType, val.__class__.__name__)

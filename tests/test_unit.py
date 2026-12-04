@@ -95,6 +95,14 @@ def test_expanded_nodeid_without_uri_and_server_index_decodes_as_expanded_nodeid
     assert type(v2.Value) is ua.ExpandedNodeId
 
 
+@pytest.mark.parametrize("nodeid", [ua.TwoByteNodeId(7), ua.FourByteNodeId(7, 2), ua.StringNodeId("a", 2)])
+def test_variant_guesses_nodeid_type_for_nodeid_subclasses(nodeid: ua.NodeId) -> None:
+    v = ua.Variant(nodeid)
+    assert v.VariantType == ua.VariantType.NodeId
+    v2 = variant_from_binary(ua.utils.Buffer(variant_to_binary(v)))
+    assert v2.Value == nodeid
+
+
 def test_variant_empty_list():
     v = ua.Variant([], VariantType=ua.VariantType.Int32, is_array=True)
     data = variant_to_binary(v)
