@@ -221,3 +221,28 @@ async def test_revised_session_timeout_warning_names_the_requested_session_timeo
         pass
 
     assert "Requested session timeout to be 1ms, got 5000ms instead" in caplog.text
+
+
+class PagingBrowseClient:
+    def __init__(self) -> None:
+        self.pages = {b"1": (["b"], b"2"), b"2": (["c"], None)}
+
+    @staticmethod
+    def _result(names: list[str], continuation_point: bytes | None) -> ua.BrowseResult:
+        references = [ua.ReferenceDescription(BrowseName=ua.QualifiedName(name)) for name in names]
+        return ua.BrowseResult(ContinuationPoint=continuation_point, References=references)
+
+    async def browse(self, parameters: ua.BrowseParameters) -> list[ua.BrowseResult]:
+        return [self._result(["a"], b"1")]
+
+    async def browse_next(self, parameters: ua.BrowseNextParameters) -> list[ua.BrowseResult]:
+        return [self._result(*self.pages[parameters.ContinuationPoints[0]])]
+
+
+async def test_browse_nodes_follows_continuation_points():
+    clt = Client("opc.tcp://127.0.0.1:1")
+    clt.uaclient = PagingBrowseClient()
+
+    [(_, result)] = await clt.browse_nodes([clt.nodes.objects])
+
+    assert [ref.BrowseName.Name for ref in result.References] == ["a", "b", "c"]
