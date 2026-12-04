@@ -765,7 +765,8 @@ class Server:
     ) -> EventGenerator: ...
 
     def get_node(self, nodeid: SyncNode | ua.NodeId | str | int) -> SyncNode:
-        return SyncNode(self.tloop, self.aio_obj.get_node(nodeid))
+        aio_nodeid = nodeid.aio_obj if isinstance(nodeid, SyncNode) else nodeid
+        return SyncNode(self.tloop, self.aio_obj.get_node(aio_nodeid))
 
     @syncmethod
     def import_xml(

@@ -220,6 +220,10 @@ def test_sync_server_get_node(server, idx):
     assert vars[0].read_value() == 6.7
 
 
+def test_sync_server_get_node_accepts_a_sync_node(server):
+    assert server.get_node(server.nodes.objects) == server.nodes.objects
+
+
 async def test_sync_server_creating_shelf_files_works(tloop: ThreadLoop, tmp_path: Path) -> None:
     shelf_file_path: Path = tmp_path / "shelf_file"
 
