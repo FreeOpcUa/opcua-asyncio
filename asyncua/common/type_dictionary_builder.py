@@ -287,7 +287,7 @@ class StructNode:
         self.name = name
         self.node_ids = node_ids
 
-    def add_field(self, type_name: str | Enum, field_name: str | StructNode, is_array: bool = False) -> None:
+    def add_field(self, type_name: str, field_name: str | Enum | StructNode, is_array: bool = False) -> None:
         if isinstance(field_name, StructNode):
             field_name = field_name.name
         self._type_dict.add_field(field_name, type_name, self.name, is_array)
