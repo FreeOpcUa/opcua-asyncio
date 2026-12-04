@@ -317,7 +317,7 @@ def make_structure(
 
         if sfield.ValueRank >= 1 or sfield.ArrayDimensions:
             uatype = f"list[{element_type}]"
-            resolved_for_union: Any = list  # crude; only used for cls._union_types entries
+            resolved_for_union: Any = list[union_resolved_element]
         else:
             uatype = element_type
             resolved_for_union = union_resolved_element
@@ -382,7 +382,11 @@ def make_structure(
     _set_ua_attribute(struct_name, cls, data_type)
 
     if is_union:
-        cls._union_types = [cls if t is None else t for t in union_resolved_types]  # type: ignore[attr-defined]
+        # None (and list[None]) stand for a reference to the class being built
+        cls._union_types = [  # type: ignore[attr-defined]
+            cls if t is None else list[cls] if t == list[None] else t  # type: ignore[valid-type]
+            for t in union_resolved_types
+        ]
 
     return {struct_name: cls}
 
