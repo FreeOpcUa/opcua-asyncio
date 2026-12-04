@@ -217,7 +217,7 @@ class DataSetMeta:
         self.add_field(DataSetField.CreateScalar(name, datatype))
 
     def add_array(self, name: String, datatype: NodeId | VariantType):
-        self.add_field(DataSetField.CreateScalar(name, datatype))
+        self.add_field(DataSetField.CreateArray(name, datatype))
 
     def get_field(self, name) -> DataSetField | None:
         return next((f for f in self._fields if f.Name == name), None)

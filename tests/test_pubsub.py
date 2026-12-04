@@ -425,6 +425,14 @@ async def test_raw_dataset_status_is_status_code():
     assert values[0].StatusCode.is_good()
 
 
+def test_dataset_add_array_declares_a_one_dimensional_field() -> None:
+    dataset = DataSetMeta.Create(String("Arrays"))
+
+    dataset.add_array(String("ArrayInt16"), ObjectIds.Int16)
+
+    assert dataset.get_config().Fields[0].ValueRank == 1
+
+
 async def test_get_node_value_returns_the_value(server: Server) -> None:
     ps = pubsub.PubSub(server=server)
     await ps.init_information_model()
