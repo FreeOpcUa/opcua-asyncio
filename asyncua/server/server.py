@@ -729,7 +729,9 @@ class Server:
             variables = []
         if methods is None:
             methods = []
-        return await self._create_custom_type(idx, name, basetype, properties, variables, methods)
+        base_t = _get_node(self.iserver.isession, basetype)
+        custom_t = await base_t.add_variable_type(idx, name, await base_t.read_data_type())
+        return await self._add_custom_type_children(custom_t, idx, properties, variables, methods)
 
     async def _create_custom_type(
         self,
@@ -742,6 +744,16 @@ class Server:
     ) -> Node:
         base_t = _get_node(self.iserver.isession, basetype)
         custom_t = await base_t.add_object_type(idx, name)
+        return await self._add_custom_type_children(custom_t, idx, properties, variables, methods)
+
+    async def _add_custom_type_children(
+        self,
+        custom_t: Node,
+        idx: int | ua.NodeId,
+        properties: list[tuple],
+        variables: list[tuple],
+        methods: list[tuple],
+    ) -> Node:
         for prop in properties:
             datatype = None
             if len(prop) > 2:

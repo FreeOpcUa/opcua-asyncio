@@ -470,7 +470,7 @@ async def test_create_custom_variable_type_object_id(server):
         ua.ObjectIds.BaseVariableType,
         [("PropertyNum", ua.VariantType.Int32), ("PropertyString", ua.VariantType.String)],
     )
-    await check_custom_type(type, ua.ObjectIds.BaseVariableType, server)
+    await check_custom_type(type, ua.ObjectIds.BaseVariableType, server, ua.NodeClass.VariableType)
 
 
 async def test_create_custom_event_type_node_id(server):
