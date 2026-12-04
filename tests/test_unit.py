@@ -103,6 +103,10 @@ def test_variant_guesses_nodeid_type_for_nodeid_subclasses(nodeid: ua.NodeId) ->
     assert v2.Value == nodeid
 
 
+def test_qualified_name_switches_swapped_arguments() -> None:
+    assert ua.QualifiedName(2, "name") == ua.QualifiedName("name", 2)  # type: ignore[arg-type]
+
+
 def test_variant_empty_list():
     v = ua.Variant([], VariantType=ua.VariantType.Int32, is_array=True)
     data = variant_to_binary(v)

@@ -810,6 +810,8 @@ class QualifiedName:
         if isinstance(self.NamespaceIndex, str) and isinstance(self.Name, int):
             # originally the order or argument was inversed, try to support it
             _logger.warning("QualifiedName are str, int, while int, str is expected, switching")
+            object.__setattr__(self, "Name", NamespaceIndex)
+            object.__setattr__(self, "NamespaceIndex", Name)
 
         if not isinstance(self.NamespaceIndex, int) or not isinstance(self.Name, (str, type(None))):
             raise ValueError(f"QualifiedName constructor args have wrong types, {self}")
