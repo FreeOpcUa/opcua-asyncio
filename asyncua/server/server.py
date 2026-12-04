@@ -322,6 +322,8 @@ class Server:
         if period is 0 registration is not automatically renewed
         """
         # FIXME: have a period per discovery
+        if period and self._discovery_handle:
+            self._discovery_handle.cancel()
         if url in self._discovery_clients:
             await self._discovery_clients[url].disconnect_sessionless()
         self._discovery_clients[url] = Client(url)

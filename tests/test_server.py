@@ -69,6 +69,19 @@ async def test_unregister_discovery(server, discovery_server):
         await server.unregister_from_discovery(discovery_server.endpoint.geturl())
 
 
+async def test_register_to_discovery_twice_stops_the_previous_renewal(server, discovery_server):
+    url = discovery_server.endpoint.geturl()
+    await server.register_to_discovery(url, period=60)
+    first_renewal = server._discovery_handle
+    await server.register_to_discovery(url, period=60)
+    await asyncio.sleep(0.5)
+    try:
+        assert first_renewal.cancelled()
+    finally:
+        first_renewal.cancel()
+        await server.unregister_from_discovery(url)
+
+
 async def test_find_servers2(server, discovery_server):
     client = Client(discovery_server.endpoint.geturl())
     async with client:
