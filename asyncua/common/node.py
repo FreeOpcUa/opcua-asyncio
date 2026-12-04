@@ -742,16 +742,7 @@ class Node:
         Read raw history of a node, low-level function
         result code from server is checked and an exception is raised in case of error
         """
-        valueid = ua.HistoryReadValueId()
-        valueid.NodeId = self.nodeid
-        valueid.IndexRange = ""
-        valueid.ContinuationPoint = continuation_point
-        params = ua.HistoryReadParameters()
-        params.HistoryReadDetails = details
-        params.TimestampsToReturn = ua.TimestampsToReturn.Both
-        params.ReleaseContinuationPoints = False
-        params.NodesToRead.append(valueid)
-        return (await self.session.history_read(params))[0]
+        return await self._history_read(details, continuation_point)
 
     async def history_update(self, details: ua.HistoryUpdateDetails) -> ua.HistoryUpdateResult:
         """
@@ -792,11 +783,17 @@ class Node:
         evtype_nodes = [Node(self.session, evtype) for evtype in evtypes]
         evfilter = await get_filter_from_event_type(evtype_nodes)
         details.Filter = evfilter
-        result = await self.history_read_events(details)
-        result.StatusCode.check()
         event_res = []
-        for res in result.HistoryData.Events:  # type: ignore[attr-defined]
-            event_res.append(Event.from_event_fields(evfilter.SelectClauses, res.EventFields))
+        continuation_point = None
+        while True:
+            previous_continuation_point = continuation_point
+            result = await self._history_read(details, continuation_point)
+            result.StatusCode.check()
+            continuation_point = result.ContinuationPoint
+            for res in result.HistoryData.Events:  # type: ignore[attr-defined]
+                event_res.append(Event.from_event_fields(evfilter.SelectClauses, res.EventFields))
+            if continuation_point is None or continuation_point == previous_continuation_point or numvalues > 0:
+                break
         return event_res
 
     async def history_read_events(self, details: ua.ReadEventDetails) -> ua.HistoryReadResult:
@@ -804,9 +801,15 @@ class Node:
         Read event history of a node, low-level function
         result code from server is checked and an exception is raised in case of error
         """
+        return await self._history_read(details)
+
+    async def _history_read(
+        self, details: ua.ReadRawModifiedDetails | ua.ReadEventDetails, continuation_point: bytes | None = None
+    ) -> ua.HistoryReadResult:
         valueid = ua.HistoryReadValueId()
         valueid.NodeId = self.nodeid
         valueid.IndexRange = ""
+        valueid.ContinuationPoint = continuation_point
         params = ua.HistoryReadParameters()
         params.HistoryReadDetails = details
         params.TimestampsToReturn = ua.TimestampsToReturn.Both
