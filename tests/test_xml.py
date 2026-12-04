@@ -305,6 +305,39 @@ async def test_xml_import_binary_encoded_extension_object_unknown_type(opc: Any)
     assert value == ua.ExtensionObject(TypeId=ua.NodeId(5005, ns), Body=b"\x01\x02\x03")
 
 
+async def test_xml_import_values_without_whitespace(opc: Any) -> None:
+    xml = (
+        '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"'
+        ' xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">'
+        "<NamespaceUris><Uri>http://examples.freeopcua.github.io/compactvalues</Uri></NamespaceUris>"
+        '<UAVariable NodeId="ns=1;i=7001" BrowseName="1:CompactQualifiedName" DataType="i=20" ParentNodeId="i=85">'
+        "<DisplayName>CompactQualifiedName</DisplayName>"
+        '<References><Reference ReferenceType="i=47" IsForward="false">i=85</Reference></References>'
+        "<Value><uax:QualifiedName><uax:NamespaceIndex>0</uax:NamespaceIndex>"
+        "<uax:Name>Foo</uax:Name></uax:QualifiedName></Value>"
+        "</UAVariable>"
+        '<UAVariable NodeId="ns=1;i=7002" BrowseName="1:CompactLocalizedText" DataType="i=21" ParentNodeId="i=85">'
+        "<DisplayName>CompactLocalizedText</DisplayName>"
+        '<References><Reference ReferenceType="i=47" IsForward="false">i=85</Reference></References>'
+        "<Value><uax:LocalizedText><uax:Locale>en</uax:Locale>"
+        "<uax:Text>Hello</uax:Text></uax:LocalizedText></Value>"
+        "</UAVariable>"
+        '<UAVariable NodeId="ns=1;i=7003" BrowseName="1:CompactList" DataType="i=6" ValueRank="1"'
+        ' ParentNodeId="i=85">'
+        "<DisplayName>CompactList</DisplayName>"
+        '<References><Reference ReferenceType="i=47" IsForward="false">i=85</Reference></References>'
+        "<Value><uax:ListOfInt32><uax:Int32>1</uax:Int32><uax:Int32>2</uax:Int32></uax:ListOfInt32></Value>"
+        "</UAVariable>"
+        "</UANodeSet>"
+    )
+    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml(xmlstring=xml)]
+    qualified_name, localized_text, int_list = sorted(nodes, key=lambda node: node.nodeid.Identifier)
+    assert await qualified_name.read_value() == ua.QualifiedName("Foo", 0)
+    assert await localized_text.read_value() == ua.LocalizedText("Hello", "en")
+    assert await int_list.read_value() == [1, 2]
+    await opc.opc.delete_nodes(nodes)
+
+
 async def test_xml_import_reference_type_symmetric(opc: Any) -> None:
     xml = """
     <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
