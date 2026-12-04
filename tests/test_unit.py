@@ -107,6 +107,18 @@ def test_qualified_name_switches_swapped_arguments() -> None:
     assert ua.QualifiedName(2, "name") == ua.QualifiedName("name", 2)  # type: ignore[arg-type]
 
 
+def test_variant_null_array_with_huge_declared_length_is_rejected():
+    data = bytes([0x80]) + (2**31 - 1).to_bytes(4, "little")
+    with pytest.raises(ua.UaError):
+        variant_from_binary(ua.utils.Buffer(data))
+
+
+def test_variant_null_array_roundtrip():
+    v = ua.Variant([None, None], ua.VariantType.Null)
+    v2 = variant_from_binary(ua.utils.Buffer(variant_to_binary(v)))
+    assert v2.Value == [None, None]
+
+
 def test_variant_empty_list():
     v = ua.Variant([], VariantType=ua.VariantType.Int32, is_array=True)
     data = variant_to_binary(v)
