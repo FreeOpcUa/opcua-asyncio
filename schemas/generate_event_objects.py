@@ -8,8 +8,26 @@ from typing import IO, Any
 
 import asyncua.ua.object_ids as ob_ids
 import generate_model_event as gme
+from asyncua import ua
 
 BASE_DIR = Path.cwd().parent
+ENUMERATION_ID = 29
+LAST_BUILTIN_TYPE_ID = 25
+
+
+def numeric_id(nodeid: str) -> int:
+    return int(nodeid.split("=")[1])
+
+
+def read_datatype_parents(nodeset_path: Path | str) -> dict[int, int]:
+    parents: dict[int, int] = {}
+    for node in ET.parse(nodeset_path).getroot():
+        if not node.tag.endswith("UADataType"):
+            continue
+        for ref in node.iter(gme.Parser.nameSpace + "Reference"):
+            if ref.attrib.get("ReferenceType") == "HasSubtype" and ref.attrib.get("IsForward") == "false":
+                parents[numeric_id(node.attrib["NodeId"])] = numeric_id(str(ref.text))
+    return parents
 
 
 class EventsCodeGenerator:
@@ -19,6 +37,7 @@ class EventsCodeGenerator:
         self.event_model = event_model
         self.indent = "    "
         self.iidx = 0  # indent index
+        self.datatype_parents = read_datatype_parents(input_path) if input_path else {}
 
     def event_list(self) -> None:
         tree = ET.parse(self.event_model)
@@ -94,16 +113,22 @@ from .events import Event
         else:
             return "None"
 
-    @staticmethod
-    def get_data_type(reference: Any) -> str:
+    def get_variant_type_name(self, datatype_id: int) -> str:
+        while datatype_id > LAST_BUILTIN_TYPE_ID:
+            if datatype_id == ENUMERATION_ID:
+                return ua.VariantType.Int32.name
+            if datatype_id not in self.datatype_parents:
+                return ua.VariantType.Variant.name
+            datatype_id = self.datatype_parents[datatype_id]
+        return ua.VariantType(datatype_id).name
+
+    def get_data_type(self, reference: Any) -> str:
         if str(reference.refBrowseName) in ("Time", "ReceiveTime"):
             return "ua.VariantType.DateTime"
         elif str(reference.refBrowseName) == "LocalTime":
             return "ua.VariantType.ExtensionObject"
         elif str(reference.refDataType).startswith("i="):
-            return "ua.NodeId(ua.ObjectIds.{0})".format(
-                str(ob_ids.ObjectIdNames[int(str(reference.refDataType).split("=")[1])]).split("_")[0]
-            )
+            return f"ua.VariantType.{self.get_variant_type_name(numeric_id(str(reference.refDataType)))}"
         else:
             return "ua.VariantType.{0}".format(reference.refDataType)
 

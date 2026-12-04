@@ -2081,3 +2081,11 @@ def test_data_change_filter_triggers_on_status_and_value_by_default() -> None:
     assert data_change_filter.Trigger == ua.DataChangeTrigger.StatusValue
     decoded = struct_from_binary(ua.DataChangeFilter, ua.utils.Buffer(struct_to_binary(data_change_filter)))
     assert decoded.Trigger == ua.DataChangeTrigger.StatusValue
+
+
+def test_generated_events_declare_variant_types_for_all_fields() -> None:
+    from asyncua.common.event_objects import IMPLEMENTED_EVENTS
+
+    for event_class in IMPLEMENTED_EVENTS.values():
+        for name, datatype in event_class().data_types.items():
+            assert isinstance(datatype, ua.VariantType), f"{event_class.__name__}.{name}"
