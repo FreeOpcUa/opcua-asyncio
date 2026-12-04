@@ -817,15 +817,16 @@ def _create_type_deserializer(uatype: Any, dataclazz: type) -> Callable[[Buffer 
             vtype = getattr(ua.VariantType, utype.__name__)
             return _create_uatype_array_deserializer(vtype)
         return _create_list_deserializer(utype)
+    if uatype is dataclazz and is_dataclass(uatype):
+        # Self-recursive scalar field (e.g. DiagnosticInfo.InnerDiagnosticInfo): defer the
+        # inner deserializer lookup until decode time so building the outer deserializer
+        # doesn't infinitely re-enter.
+        return lambda data: _create_dataclass_deserializer(uatype)(data)
     if hasattr(ua.VariantType, uatype.__name__):
         vtype = getattr(ua.VariantType, uatype.__name__)
         return _create_uatype_deserializer(vtype)
     if hasattr(Primitives, uatype.__name__):
         return getattr(Primitives, uatype.__name__).unpack
-    if uatype is dataclazz:
-        # Self-recursive scalar field: defer the inner deserializer lookup until decode
-        # time so building the outer deserializer doesn't infinitely re-enter.
-        return lambda data: _create_dataclass_deserializer(uatype)(data)
     return _create_dataclass_deserializer(uatype)
 
 

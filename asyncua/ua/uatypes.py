@@ -1351,7 +1351,7 @@ class DiagnosticInfo:
     LocalizedText: "ua.Int32 | None" = None
     AdditionalInfo: "ua.String | None" = None
     InnerStatusCode: "ua.StatusCode | None" = None
-    InnerDiagnosticInfo: "ua.ExtensionObject | None" = None
+    InnerDiagnosticInfo: "ua.DiagnosticInfo | None" = None
 
 
 def datatype_to_varianttype(int_type: int | NodeId) -> VariantType | VariantTypeCustom:
