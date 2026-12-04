@@ -12,6 +12,8 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from asyncua import ua
+from asyncua.common.utils import ServiceError
 from asyncua.crypto.cert_gen import (
     dump_private_key_as_pem,
     generate_app_certificate_signing_request,
@@ -21,6 +23,7 @@ from asyncua.crypto.cert_gen import (
 )
 from asyncua.crypto.truststore import TrustStore
 from asyncua.crypto.uacrypto import load_certificate
+from asyncua.crypto.validator import CertificateValidator, CertificateValidatorOptions
 
 # pylint: disable=redefined-outer-name,missing-function-docstring, missing-module-docstring, missing-class-docstring
 
@@ -221,3 +224,13 @@ async def test_cert_in_crl(cert_files, trust_store) -> None:
     assert trust_store.is_revoked(cert_server)
 
     assert not trust_store.validate(cert_server)
+
+
+async def test_validator_with_trusted_option_and_no_trust_store_rejects(cert_files):
+    cert = await load_certificate(cert_files / SERVER_CERT_SELF_SIGNED_FILE)
+    validator = CertificateValidator(CertificateValidatorOptions.TRUSTED)
+
+    with pytest.raises(ServiceError) as exc_info:
+        await validator.validate(cert, ua.ApplicationDescription())
+
+    assert exc_info.value.code == ua.StatusCodes.BadCertificateUntrusted
