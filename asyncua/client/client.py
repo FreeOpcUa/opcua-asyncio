@@ -822,7 +822,7 @@ class Client:
         if self.session_timeout != response.RevisedSessionTimeout:
             _logger.warning(
                 "Requested session timeout to be %dms, got %dms instead",
-                self.secure_channel_timeout,
+                self.session_timeout,
                 response.RevisedSessionTimeout,
             )
             self.session_timeout = response.RevisedSessionTimeout
