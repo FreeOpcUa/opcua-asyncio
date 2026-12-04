@@ -92,7 +92,7 @@ class XmlExporter:
 
         await self._add_namespaces(node_list, add_all_namespaces)
         # add all nodes in the list to the XML etree
-        for i, chunk in enumerate(self._chunked_iterable(list, chunk_size)):
+        for i, chunk in enumerate(self._chunked_iterable(node_list, chunk_size)):
             await self.server.disconnect()
             await self.server.connect()
             # add all nodes in the list to the XML etree
