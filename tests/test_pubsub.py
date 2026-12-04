@@ -423,3 +423,10 @@ async def test_raw_dataset_status_is_status_code():
     values = reader._datavalues_from_raw(raw, header)
     assert isinstance(values[0].StatusCode, StatusCode)
     assert values[0].StatusCode.is_good()
+
+
+async def test_get_node_value_returns_the_value(server: Server) -> None:
+    ps = pubsub.PubSub(server=server)
+    await ps.init_information_model()
+
+    assert await ps.get_node_value(["0:Status", "0:State"]) == await ps.get_state()
