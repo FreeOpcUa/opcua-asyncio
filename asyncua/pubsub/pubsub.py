@@ -108,17 +108,17 @@ class PubSub(PubSubInformationModel):
         elm = self.get_published_dataset(name)
         if elm is None:
             raise ValueError(f"Unknown Published Dataset {name}")
-        if self._node is not None:
-            elm._node.delete()
-        del elm
+        self._pds.remove(elm)
+        if elm._node is not None:
+            await elm._node.delete()
 
     async def remove_connection(self, name: String) -> None:
         elm = self.get_connection(name)
         if elm is None:
             raise ValueError(f"Unknown Connection {name}")
-        del elm
-        if self._node is not None:
-            self._node.delete()
+        self._con.remove(elm)
+        if elm._node is not None:
+            await elm._node.delete()
 
     async def start(self) -> None:
         """
