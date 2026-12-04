@@ -290,6 +290,10 @@ def _create_uatype_array_deserializer(vtype: ua.VariantType) -> Callable[[Any], 
         deserialize_element = _create_uatype_deserializer(vtype)
 
         def unpack_array(data: Buffer | IO, length: int) -> Iterable[Any]:
+            if vtype is ua.VariantType.Null and length > MAX_RESHAPE_ELEMENTS:
+                raise UaError(
+                    f"Null array declares {length} elements, exceeds MAX_RESHAPE_ELEMENTS={MAX_RESHAPE_ELEMENTS}"
+                )
             return (deserialize_element(data) for _ in range(length))
 
     def deserialize(data: Buffer | IO) -> list[Any] | None:
