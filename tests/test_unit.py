@@ -84,6 +84,17 @@ def test_variant_array_none():
     assert v2.Dimensions == [0, 0]
 
 
+def test_expanded_nodeid_without_uri_and_server_index_decodes_as_expanded_nodeid():
+    ref = ua.ReferenceDescription(NodeId=ua.ExpandedNodeId(5, 2))
+    ref2 = struct_from_binary(ua.ReferenceDescription, ua.utils.Buffer(struct_to_binary(ref)))
+    assert type(ref2.NodeId) is ua.ExpandedNodeId
+    assert ref2.NodeId.ServerIndex == 0
+
+    v = ua.Variant(ua.ExpandedNodeId("a", 2), ua.VariantType.ExpandedNodeId)
+    v2 = variant_from_binary(ua.utils.Buffer(variant_to_binary(v)))
+    assert type(v2.Value) is ua.ExpandedNodeId
+
+
 def test_variant_empty_list():
     v = ua.Variant([], VariantType=ua.VariantType.Int32, is_array=True)
     data = variant_to_binary(v)

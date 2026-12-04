@@ -242,8 +242,10 @@ def _create_uatype_deserializer(vtype: ua.VariantType) -> Callable[[Any], Any]:
         return Primitives.Bytes.unpack
     if vtype == ua.VariantType.ExtensionObject:
         return extensionobject_from_binary
-    if vtype in (ua.VariantType.NodeId, ua.VariantType.ExpandedNodeId):
+    if vtype == ua.VariantType.NodeId:
         return nodeid_from_binary
+    if vtype == ua.VariantType.ExpandedNodeId:
+        return expandednodeid_from_binary
     if vtype == ua.VariantType.Variant:
         return variant_from_binary
     if hasattr(ua, vtype.name):
@@ -624,6 +626,13 @@ def nodeid_from_binary(data: BytesIO | Buffer) -> ua.NodeId | ua.ExpandedNodeId:
     if identifier is None:
         return ua.NodeId(identifier, nidx, nidtype)
     return _nodeid_without_checks(identifier, nidx, nidtype)
+
+
+def expandednodeid_from_binary(data: BytesIO | Buffer) -> ua.ExpandedNodeId:
+    nodeid = nodeid_from_binary(data)
+    if isinstance(nodeid, ua.ExpandedNodeId):
+        return nodeid
+    return ua.ExpandedNodeId(nodeid.Identifier, nodeid.NamespaceIndex, nodeid.NodeIdType)
 
 
 def variant_to_binary(var: ua.Variant) -> bytes:
