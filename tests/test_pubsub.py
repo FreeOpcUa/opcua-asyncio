@@ -26,6 +26,7 @@ from asyncua.pubsub.writer import DataSetWriter
 from asyncua.server.server import Server
 from asyncua.ua.object_ids import ObjectIds
 from asyncua.ua.status_codes import StatusCodes
+from asyncua.ua.uaerrors import UaStatusCodeError
 from asyncua.ua.uatypes import (
     Byte,
     DataValue,
@@ -453,3 +454,29 @@ async def test_init_information_model_inits_each_connection_once(server: Server)
 
     assert con._node is not None
     await server.delete_nodes([con._node], recursive=True)
+
+
+async def test_remove_connection_forgets_the_connection_and_deletes_its_node(server: Server) -> None:
+    ps = pubsub.PubSub(server=server)
+    await ps.init_information_model()
+    con = _udp_connection("Removed connection")
+    await ps.add_connection(con)
+    assert con._node is not None
+
+    await ps.remove_connection(String("Removed connection"))
+
+    assert ps.get_connection(String("Removed connection")) is None
+    with pytest.raises(UaStatusCodeError):
+        await con._node.read_browse_name()
+    await server.nodes.server.get_child("0:PublishSubscribe")
+
+
+async def test_remove_published_dataset_forgets_the_dataset(server: Server) -> None:
+    ps = pubsub.PubSub()
+    await ps.add_published_dataset(
+        PublishedDataSet.Create(String("Removed dataset"), DataSetMeta.Create(String("Meta")))
+    )
+
+    await ps.remove_published_dataset(String("Removed dataset"))
+
+    assert ps.get_published_dataset(String("Removed dataset")) is None
