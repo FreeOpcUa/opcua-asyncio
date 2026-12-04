@@ -22,6 +22,7 @@ IgnoredStructs = [
     "RelativePathElement",
 ]
 MyPyIgnoredStructs = ["Union"]
+NullDateTimeFields = [("ViewDescription", "Timestamp")]
 
 
 class CodeGenerator:
@@ -100,7 +101,7 @@ class CodeGenerator:
         self.write(
             "from asyncua.ua.uatypes import UInt64, Boolean, Float, Double, Null, String, CharArray, DateTime, Guid"
         )
-        self.write("from asyncua.ua.uatypes import AccessLevel, EventNotifier")
+        self.write("from asyncua.ua.uatypes import AccessLevel, EventNotifier, get_win_epoch")
         self.write("from asyncua.ua.uatypes import LocalizedText, Variant, QualifiedName, StatusCode, DataValue")
         self.write("from asyncua.ua.uatypes import RelativePath, RelativePathElement")
         self.write(
@@ -199,15 +200,17 @@ class CodeGenerator:
                     self.write(f"TypeId: 'ua.NodeId' = FourByteNodeId(ObjectIds.{obj.name}_Encoding_DefaultBinary)")
             else:
                 self.write(
-                    f"{fieldname}: '{typestring}' = {'field(default_factory=list)' if field.is_array() else self.get_default_value(field)}"
+                    f"{fieldname}: '{typestring}' = {'field(default_factory=list)' if field.is_array() else self.get_default_value(obj, field)}"
                 )
 
         self.iidx = 0
 
-    def get_default_value(self, field: Field) -> Optional[str]:
+    def get_default_value(self, obj: Struct, field: Field) -> Optional[str]:
         """Get default value for a field."""
         if field.is_optional:
             return None
+        if (obj.name, field.name) in NullDateTimeFields:
+            return "field(default_factory=get_win_epoch)"
         dtype = field.data_type
         if dtype in self.model.enum_list:
             enum = self.model.get_enum(dtype)

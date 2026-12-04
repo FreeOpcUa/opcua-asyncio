@@ -1,7 +1,7 @@
 from __future__ import annotations
 """
 Autogenerate code from xml spec
-Date:2026-11-03 20:44:07.352681+00:00
+Date:2026-12-04 11:50:26.811655+00:00
 """
 
 from datetime import datetime, timezone
@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 from asyncua.ua.uatypes import SByte, Byte, Bytes, ByteString, Int16, Int32, Int64, UInt16, UInt32
 from asyncua.ua.uatypes import UInt64, Boolean, Float, Double, Null, String, CharArray, DateTime, Guid
-from asyncua.ua.uatypes import AccessLevel, EventNotifier
+from asyncua.ua.uatypes import AccessLevel, EventNotifier, get_win_epoch
 from asyncua.ua.uatypes import LocalizedText, Variant, QualifiedName, StatusCode, DataValue
 from asyncua.ua.uatypes import RelativePath, RelativePathElement
 from asyncua.ua.uatypes import NodeId, FourByteNodeId, ExpandedNodeId, ExtensionObject, DiagnosticInfo
@@ -7016,7 +7016,7 @@ class ViewDescription:
     data_type = NodeId(ObjectIds.ViewDescription)
 
     ViewId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
-    Timestamp: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
+    Timestamp: 'ua.UtcTime' = field(default_factory=get_win_epoch)
     ViewVersion: 'ua.UInt32' = 0
 
 

@@ -2038,3 +2038,7 @@ def test_class_attributes_do_not_shadow_annotation_types(cls):
 )
 def test_top_level_reexports(name, module):
     assert getattr(asyncua, name) is getattr(importlib.import_module(module), name)
+
+
+def test_default_view_description_has_null_timestamp() -> None:
+    assert struct_to_binary(ua.ViewDescription()) == bytes(2) + bytes(8) + bytes(4)
