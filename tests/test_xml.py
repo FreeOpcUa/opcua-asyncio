@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from pytz import timezone
 
-from asyncua import Node, new_enum, new_struct, new_struct_field, ua, uamethod
+from asyncua import Client, Node, XmlExporter, new_enum, new_struct, new_struct_field, ua, uamethod
 from asyncua.common.structures104 import new_enum_field
 from asyncua.ua import uaerrors
 
@@ -1064,3 +1064,15 @@ async def test_xml_namespace_meta_add(opc):
         await opc.opc.get_namespace_index("http://foobar.org/struct_optional/")
     await opc.opc.import_xml(CUSTOM_NS_META_ADD_XML_PATH)
     assert await opc.opc.get_namespace_index("http://foobar.org/struct_optional/") > 0
+
+
+async def test_xml_exporter_build_etree_chunked(server, client):
+    clt = Client(client.server_url.geturl())
+    async with clt:
+        exporter = XmlExporter(clt)
+        nodes = [clt.nodes.objects, clt.nodes.server, clt.nodes.types]
+
+        await exporter.build_etree_chunked(nodes, chunk_size=2)
+
+        browse_names = [el.attrib["BrowseName"] for el in exporter.etree.getroot() if "BrowseName" in el.attrib]
+        assert browse_names == ["0:Objects", "0:Server", "0:Types"]
