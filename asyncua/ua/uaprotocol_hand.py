@@ -296,4 +296,4 @@ class XmlElement:
 # Default is StatusValue -> https://reference.opcfoundation.org/Core/Part4/v105/docs/7.10#Table134
 @dataclass(slots=True)
 class DataChangeFilter(auto.DataChangeFilter):
-    Trigger = auto.DataChangeTrigger.StatusValue
+    Trigger: auto.DataChangeTrigger = auto.DataChangeTrigger.StatusValue
