@@ -10,6 +10,7 @@ import math
 import tempfile
 from base64 import b64encode
 from datetime import UTC, datetime, timedelta
+from enum import IntFlag
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ from asyncua.common.copy_node_util import copy_node
 from asyncua.common.methods import call_method_full
 from asyncua.common.sql_injection import SqlInjectionError, validate_table_name
 from asyncua.ua import Int16, NodeId, NodeIdType, String
-from asyncua.ua.ua_binary import struct_from_binary, struct_to_binary
+from asyncua.ua.ua_binary import struct_from_binary, struct_to_binary, to_binary
 
 pytestmark = pytest.mark.asyncio
 
@@ -1962,6 +1963,17 @@ async def test_custom_enum_import(opc):
     assert sdef.Fields[0].Description.Text == "Description for titi."
     with expect_file_creation("custom_enum_v2.xml") as path:
         await opc.opc.export_xml(nodes, path)
+
+
+async def test_custom_uinteger_option_set_import(opc):
+    await opc.opc.import_xml("tests/custom_uinteger_option_set.xml")
+    assert issubclass(ua.MyUInt16OptionSet, IntFlag)
+    flags = ua.MyUInt16OptionSet.First | ua.MyUInt16OptionSet.Tenth
+    assert flags == (1 << 0) | (1 << 9)
+    assert len(to_binary(ua.MyUInt16OptionSet, flags)) == 2
+    value = ua.MyOptionSetStruct(Flags=flags, Name="flags")
+    decoded = struct_from_binary(ua.MyOptionSetStruct, ua.utils.Buffer(struct_to_binary(value)))
+    assert decoded == value
 
 
 async def test_custom_struct_import(opc):

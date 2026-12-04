@@ -686,6 +686,7 @@ class XmlImporter:
         is_enum = False
         is_struct = False
         is_option_set = False
+        option_set_encoding = None
         is_alias = False
         node = self._get_add_node_item(obj, no_namespace_migration)
         attrs = ua.DataTypeAttributes()
@@ -716,6 +717,12 @@ class XmlImporter:
                 elif self.session.nodes.base_structure_type in path:
                     attrs.DataTypeDefinition = self._get_sdef(obj)
                     is_struct = True
+                elif (uinteger := self.session.get_node(ua.ObjectIds.UInteger)) in path:
+                    attrs.DataTypeDefinition = self._get_edef(obj)
+                    is_enum = True
+                    is_option_set = True
+                    base_type = path[path.index(uinteger) + 1]
+                    option_set_encoding = (await base_type.read_browse_name()).Name
                 else:
                     _logger.warning(
                         "%s has datatypedefinition and path %s but we could not find out if this is a struct",
@@ -730,7 +737,7 @@ class XmlImporter:
             if is_struct:
                 await load_custom_struct_xml_import(node.RequestedNewNodeId, attrs)
             if is_enum:
-                await load_enum_xml_import(node.RequestedNewNodeId, attrs, is_option_set)
+                await load_enum_xml_import(node.RequestedNewNodeId, attrs, is_option_set, option_set_encoding)
             if is_alias:
                 if node.ParentNodeId != ua.NodeId(ua.ObjectIds.Structure):
                     await load_basetype_alias_xml_import(

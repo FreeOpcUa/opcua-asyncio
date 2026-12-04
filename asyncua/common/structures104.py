@@ -803,7 +803,9 @@ async def load_enums(
     return new_enums
 
 
-async def load_enum_xml_import(node_id: ua.NodeId, attrs: ua.DataTypeAttributes, option_set: bool) -> Any:
+async def load_enum_xml_import(
+    node_id: ua.NodeId, attrs: ua.DataTypeAttributes, option_set: bool, option_set_encoding: str | None = None
+) -> Any:
     """
     This function is used to load enums from xmlimporter
     """
@@ -814,5 +816,7 @@ async def load_enum_xml_import(node_id: ua.NodeId, attrs: ua.DataTypeAttributes,
     # FIXME: DateTypeDefinition is not a known attribute for mypy
     env = _generate_object(name, attrs.DataTypeDefinition, enum=True, option_set=option_set)  # type: ignore[attr-defined]
     cls = env[name]
+    if option_set_encoding is not None:
+        cls.datatype = staticmethod(lambda: option_set_encoding)
     ua.register_enum(name, node_id, cls)
     return cls
