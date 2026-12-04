@@ -73,8 +73,8 @@ class PubSub(PubSubInformationModel):
         published_data_sets_node = await node.get_child("0:PublishedDataSets")
         for pds in self._pds:
             await pds._init_information_model(published_data_sets_node, self._server)
-            for con in self._con:
-                await con._init_information_model(self._server)
+        for con in self._con:
+            await con._init_information_model(self._server)
 
     def get_config(self) -> PubSubConfigurationDataType:
         """
