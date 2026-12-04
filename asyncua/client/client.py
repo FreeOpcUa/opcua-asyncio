@@ -1520,7 +1520,20 @@ class Client:
         parameters.RequestedMaxReferencesPerNode = 0
         parameters.NodesToBrowse = nodestobrowse
         results = await self.uaclient.browse(parameters)
+        for result in results:
+            await self._browse_remaining_references(result)
         return list(zip(nodes, results))
+
+    async def _browse_remaining_references(self, result: ua.BrowseResult) -> None:
+        while result.ContinuationPoint:
+            params = ua.BrowseNextParameters()
+            params.ContinuationPoints = [result.ContinuationPoint]
+            params.ReleaseContinuationPoints = False
+            next_results = await self.uaclient.browse_next(params)
+            if not next_results:
+                break
+            result.References.extend(next_results[0].References)
+            result.ContinuationPoint = next_results[0].ContinuationPoint
 
     async def translate_browsepaths(
         self, starting_node: ua.NodeId, relative_paths: Iterable[ua.RelativePath | str]
