@@ -546,8 +546,12 @@ class XmlImporter:
             for vtype, v2 in val:
                 if isinstance(v2, str):
                     my_list.append(ua_type_to_python(v2, vtype))
-                else:
+                elif vtype == "ExtensionObject":
                     my_list.append(v2)
+                else:
+                    item: dict[str, Any] = {}
+                    self._set_attr(atttype, item, vtype, v2)
+                    my_list.append(item[vtype])
             fargs[attname] = my_list
 
         elif issubclass(atttype, ua.NodeId):  # NodeId representation does not follow common rules!!
