@@ -139,7 +139,7 @@ class CertificateValidator:
 
         if CertificateValidatorOptions.TRUSTED in self._options or CertificateValidatorOptions.REVOKED in self._options:
             if CertificateValidatorOptions.TRUSTED in self._options:
-                if self._trust_store and not self._trust_store.is_trusted(cert):
+                if self._trust_store is None or not self._trust_store.is_trusted(cert):
                     raise ServiceError(ua.StatusCodes.BadCertificateUntrusted)
             if CertificateValidatorOptions.REVOKED in self._options:
                 if self._trust_store and self._trust_store.is_revoked(cert):
