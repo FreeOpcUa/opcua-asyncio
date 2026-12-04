@@ -433,8 +433,23 @@ def test_dataset_add_array_declares_a_one_dimensional_field() -> None:
     assert dataset.get_config().Fields[0].ValueRank == 1
 
 
+def _udp_connection(name: str) -> PubSubConnection:
+    return PubSubConnection.udp_uadp(name, UInt16(1), UdpSettings(Url="opc.udp://239.0.0.1:4840"))
+
+
 async def test_get_node_value_returns_the_value(server: Server) -> None:
     ps = pubsub.PubSub(server=server)
     await ps.init_information_model()
 
     assert await ps.get_node_value(["0:Status", "0:State"]) == await ps.get_state()
+
+
+async def test_init_information_model_inits_each_connection_once(server: Server) -> None:
+    ps = pubsub.PubSub(server=server)
+    con = _udp_connection("Connection without datasets")
+    await ps.add_connection(con)
+
+    await ps.init_information_model()
+
+    assert con._node is not None
+    await server.delete_nodes([con._node], recursive=True)
