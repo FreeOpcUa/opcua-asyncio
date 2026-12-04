@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from asyncua import Client, Server, ua
@@ -18,9 +20,17 @@ class UserManager:
         return None
 
 
-@pytest.fixture()
-async def srv_user():
-    srv = Server(user_manager=UserManager())
+class AsyncUserManager:
+    async def get_user(self, iserver, username=None, password=None, certificate=None):
+        await asyncio.sleep(0.01)
+        if username == "foobar" and password == "hR&yjjGhP$6@nQ4e":
+            return User(role=UserRole.User)
+        return None
+
+
+@pytest.fixture(params=[UserManager, AsyncUserManager])
+async def srv_user(request):
+    srv = Server(user_manager=request.param())
     srv.set_endpoint(uri)
     srv.set_identity_tokens([ua.UserNameIdentityToken])
 

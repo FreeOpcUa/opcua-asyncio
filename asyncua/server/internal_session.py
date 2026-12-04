@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
 from collections.abc import Callable, Iterable
@@ -153,7 +154,7 @@ class InternalSession(AbstractSession):
         except Exception:
             self.logger.exception("Session timeout watchdog crashed")
 
-    def activate_session(
+    async def activate_session(
         self, params: ua.ActivateSessionParameters, peer_certificate: bytes | None
     ) -> ua.ActivateSessionResult:
         self.logger.info("activate session")
@@ -191,6 +192,8 @@ class InternalSession(AbstractSession):
             user = self.iserver.user_manager.get_user(
                 self.iserver, username=username, password=password, certificate=peer_certificate
             )
+            if inspect.isawaitable(user):
+                user = await user
             if user is None:
                 raise ServiceError(ua.StatusCodes.BadUserAccessDenied)
             self.user = user
