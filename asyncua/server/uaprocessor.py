@@ -244,7 +244,7 @@ class UaProcessor:
         else:
             user = self.session.user
             if self._connection.security_policy.permissions is not None:
-                if self._connection.security_policy.permissions.check_validity(user, typeid, body) is False:
+                if not self._connection.security_policy.permissions.check_validity(user, typeid, body):
                     raise ua.uaerrors.BadUserAccessDenied
 
         self.session_last_activity = time.monotonic()

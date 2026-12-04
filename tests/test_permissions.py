@@ -4,7 +4,7 @@ import pytest
 
 from asyncua import Client, Server, ua
 from asyncua.crypto import security_policies
-from asyncua.crypto.permission_rules import UserRole
+from asyncua.crypto.permission_rules import PermissionRuleset, UserRole
 from asyncua.server.user_managers import CertificateUserManager
 
 from .conftest import find_free_port
@@ -160,3 +160,24 @@ async def test_client_user_x509identity_admin(srv_crypto_one_cert):
         await child.set_value(48.0)
         assert await child.read_value() == 48.0
         await child.add_property(0, "MyProperty4", 3)
+
+
+class NoAnswerRuleset(PermissionRuleset):
+    def check_validity(self, user, action_type, body):
+        return None
+
+
+async def test_ruleset_returning_none_denies_the_request():
+    uri = f"opc.tcp://127.0.0.1:{find_free_port()}"
+    srv = Server()
+    srv.set_endpoint(uri)
+    srv.set_security_policy([ua.SecurityPolicyType.NoSecurity], permission_ruleset=NoAnswerRuleset())
+    await srv.init()
+    await srv.start()
+    try:
+        clt = Client(uri)
+        with pytest.raises(ua.uaerrors.BadUserAccessDenied):
+            async with clt:
+                await clt.nodes.objects.get_children()
+    finally:
+        await srv.stop()
