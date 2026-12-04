@@ -79,7 +79,7 @@ class TransportLimits:
         msg.ReceiveBufferSize = self.max_recv_buffer
         msg.SendBufferSize = self.max_send_buffer
         msg.MaxChunkCount = self.max_chunk_count
-        msg.MaxMessageSize = self.max_chunk_count
+        msg.MaxMessageSize = self.max_message_size
         return msg
 
     def update_client_limits(self, msg: ua.Acknowledge) -> None:

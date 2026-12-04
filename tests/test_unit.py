@@ -2042,3 +2042,12 @@ def test_top_level_reexports(name, module):
 
 def test_default_view_description_has_null_timestamp() -> None:
     assert struct_to_binary(ua.ViewDescription()) == bytes(2) + bytes(8) + bytes(4)
+
+
+def test_hello_announces_the_max_message_size() -> None:
+    limits = TransportLimits(max_chunk_count=7, max_message_size=4096)
+
+    hello = limits.create_hello_limits(ua.Hello())
+
+    assert (hello.MaxChunkCount, hello.MaxMessageSize) == (7, 4096)
+
