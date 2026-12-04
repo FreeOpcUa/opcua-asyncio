@@ -563,6 +563,10 @@ class XmlImporter:
             if val[0][0] != "String":
                 raise ValueError(f"Expected a String element in Guid field {attname}, got {val}")
             fargs[attname] = uuid.UUID(val[0][1])
+        elif issubclass(atttype, ua.StatusCode):  # a StatusCode is encoded as <Code>...</Code> inside the field
+            if val[0][0] != "Code":
+                raise ValueError(f"Expected a Code element in StatusCode field {attname}, got {val}")
+            fargs[attname] = ua.StatusCode(ua_type_to_python(val[0][1], "UInt32"))
         elif is_dataclass(atttype):
             subargs = {}
             for attname2, v2 in val:
