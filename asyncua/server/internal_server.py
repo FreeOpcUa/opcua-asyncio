@@ -122,8 +122,7 @@ class InternalServer:
         for etype in (ua.ObjectIds.RefreshStartEventType, ua.ObjectIds.RefreshEndEventType):
             evgen = EventGenerator(self.isession)
             await evgen.init(etype, add_generates_event=False)
-            # don't use isinstance(int), it also matches bool
-            if isinstance(self.bind_condition_methods, int):
+            if type(self.bind_condition_methods) is int:
                 evgen.event.Severity = self.bind_condition_methods
             self.subscription_service.standard_events[etype] = evgen
 

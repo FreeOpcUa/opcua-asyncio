@@ -1142,3 +1142,18 @@ async def test_duplicate_property_check_on_a_node_with_many_references(server: S
         == 1
     )
     assert len(await parent.get_properties()) == 41
+
+
+async def test_bind_condition_methods_true_keeps_the_default_severity(server):
+    standard_events = server.iserver.subscription_service.standard_events
+    saved_events = dict(standard_events)
+    saved_flag = server.iserver.bind_condition_methods
+    server.iserver.bind_condition_methods = True
+    try:
+        await server.iserver.setup_condition_methods()
+        severity = standard_events[ua.ObjectIds.RefreshStartEventType].event.Severity
+        assert severity is not True
+    finally:
+        server.iserver.bind_condition_methods = saved_flag
+        standard_events.clear()
+        standard_events.update(saved_events)
