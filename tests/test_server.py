@@ -27,6 +27,7 @@ from asyncua.common.event_objects import (
     AuditSecurityEvent,
     BaseEvent,
 )
+from asyncua.common.statemachine import StateMachine
 from asyncua.common.utils import Buffer
 from asyncua.server.uaprocessor import UaProcessor
 from asyncua.ua.ua_binary import struct_from_binary, uatcp_to_binary
@@ -1157,3 +1158,16 @@ async def test_bind_condition_methods_true_keeps_the_default_severity(server):
         server.iserver.bind_condition_methods = saved_flag
         standard_events.clear()
         standard_events.update(saved_events)
+
+
+async def test_state_machine_install_reuses_an_existing_transition_time(server):
+    state_machine = StateMachine(server, server.nodes.objects, 0, "ProgramStateMachine")
+    state_machine._state_machine_type = ua.NodeId(ua.ObjectIds.ProgramStateMachineType)
+
+    await state_machine.install(optionals=True)
+
+    node = await server.nodes.objects.get_child("0:ProgramStateMachine")
+    last_transition = await node.get_child("0:LastTransition")
+    names = [(await child.read_browse_name()).Name for child in await last_transition.get_children()]
+    assert names.count("TransitionTime") == 1
+    await server.delete_nodes([node], recursive=True)

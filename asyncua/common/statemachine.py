@@ -137,7 +137,7 @@ class StateMachine:
             children = await self._last_transition_node.get_children()
             childnames = []
             for each in children:
-                childnames.append(await each.read_browse_name())
+                childnames.append((await each.read_browse_name()).Name)
             if "TransitionTime" not in childnames:
                 self._last_transition_transitiontime_node = await self._last_transition_node.add_property(
                     0,
