@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import string
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -18,6 +19,8 @@ from .history import HistoryStorageInterface
 
 if TYPE_CHECKING:
     from asyncua.common.node import Node
+
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
 class HistorySQLite(HistoryStorageInterface):
@@ -163,10 +166,11 @@ class HistorySQLite(HistoryStorageInterface):
                 None,
             )
             async with self._db.execute(f'PRAGMA table_info("{table}")') as cursor:
-                existing_fields = {row[1] async for row in cursor}
+                existing_columns = {self._column_key(row[1]) async for row in cursor}
             for field in ev_fields:
-                if field not in existing_fields:
+                if self._column_key(field) not in existing_columns:
                     await self._db.execute(f'ALTER TABLE "{table}" ADD COLUMN {self._quote_identifier(field)} BLOB')
+                    existing_columns.add(self._column_key(field))
             await self._db.commit()
         except aiosqlite.Error as e:
             self.logger.info("Historizing SQL Table Creation Error for events from %s: %s", source_id, e)
@@ -296,6 +300,12 @@ class HistorySQLite(HistoryStorageInterface):
         ev_variant_dict = event.get_event_props_as_fields_dict()
         names = list(ev_variant_dict.keys())
         names.sort()  # sort alphabetically since dict is not sorted
+        columns: dict[str, str] = {}
+        for name in names:
+            key = self._column_key(name)
+            if key not in columns or ev_variant_dict[columns[key]].Value is None:
+                columns[key] = name
+        names = list(columns.values())
         # split dict into two synchronized lists which will be converted to SQL strings
         # note that the variants are converted to binary objects for storing in SQL BLOB format
         for name in names:
@@ -306,9 +316,21 @@ class HistorySQLite(HistoryStorageInterface):
 
     def _get_event_columns(self, ev_fields: list[str]) -> str:
         fields = []
+        columns = set()
         for field in ev_fields:
+            if self._column_key(field) in columns:
+                continue
+            columns.add(self._column_key(field))
             fields.append(f"{self._quote_identifier(field)} BLOB")
         return self._list_to_sql_str(fields, False)
+
+    @staticmethod
+    def _column_key(name: str) -> str:
+        """
+        SQLite compares column names without regard to case, for ASCII letters only,
+        so fields whose names differ only in ASCII case share one column
+        """
+        return name.translate(_ASCII_LOWER)
 
     def _get_select_clauses(self, source_id: ua.NodeId, evfilter: Any) -> tuple[list[str], str]:
         s_clauses = []
