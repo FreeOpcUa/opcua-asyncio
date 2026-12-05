@@ -164,6 +164,17 @@ async def test_server_method(server):
     assert result == 4.2
 
 
+async def test_method_raising_status_code_error_returns_that_status(server):
+    @uamethod
+    def callback(parent):
+        raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidArgument)
+
+    o = server.nodes.objects
+    m = await o.add_method(3, "MethodRaisingStatus", callback)
+    result = await server.iserver.isession.call([ua.CallMethodRequest(o.nodeid, m.nodeid, [])])
+    assert result[0].StatusCode.value == ua.StatusCodes.BadInvalidArgument
+
+
 async def test_historize_variable(server):
     o = server.nodes.objects
     var = await o.add_variable(3, "test_hist", 1.0)
