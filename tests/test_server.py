@@ -175,6 +175,46 @@ async def test_method_raising_status_code_error_returns_that_status(server):
     assert result[0].StatusCode.value == ua.StatusCodes.BadInvalidArgument
 
 
+async def test_method_called_with_wrong_argument_type_is_refused(server):
+    called = []
+
+    @uamethod
+    def callback(parent, text, anything, number):
+        called.append(text)
+
+    o = server.nodes.objects
+    m = await o.add_method(
+        3,
+        "MethodWithTypedArguments",
+        callback,
+        [ua.VariantType.String, ua.VariantType.Null, ua.VariantType.Int64],
+    )
+    await (await m.get_child("InputArguments")).write_value(
+        [
+            ua.Argument(Name="text", DataType=ua.NodeId(ua.ObjectIds.String)),
+            ua.Argument(Name="anything", DataType=ua.NodeId(ua.ObjectIds.BaseDataType)),
+            ua.Argument(Name="number", DataType=ua.NodeId(ua.ObjectIds.Int64)),
+        ]
+    )
+
+    async def call(*values):
+        request = ua.CallMethodRequest(o.nodeid, m.nodeid, list(values))
+        return (await server.iserver.isession.call([request]))[0]
+
+    result = await call(ua.Variant(1.5, ua.VariantType.Double), ua.Variant("x"), ua.Variant("y"))
+    assert result.StatusCode.value == ua.StatusCodes.BadInvalidArgument
+    assert [code.value for code in result.InputArgumentResults] == [
+        ua.StatusCodes.BadTypeMismatch,
+        ua.StatusCodes.Good,
+        ua.StatusCodes.BadTypeMismatch,
+    ]
+    assert called == []
+
+    result = await call(ua.Variant("x"), ua.Variant(3, ua.VariantType.Int16), ua.Variant(2.5))
+    assert result.StatusCode.is_good()
+    assert called == ["x"]
+
+
 async def test_historize_variable(server):
     o = server.nodes.objects
     var = await o.add_variable(3, "test_hist", 1.0)

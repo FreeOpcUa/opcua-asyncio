@@ -764,11 +764,11 @@ class MethodService:
             node = self._aspace[method.MethodId]
             if method.InputArguments is None:
                 method.InputArguments = []
-            argument_count_error = self._argument_count_error(node, len(method.InputArguments))
+            arguments_error = self._input_arguments_error(node, method.InputArguments)
             if node.call is None:
                 res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNothingToDo)
-            elif argument_count_error is not None:
-                res.StatusCode = ua.StatusCode(argument_count_error)
+            elif arguments_error is not None:
+                res = arguments_error
             else:
                 try:
                     result = await self._run_method(node.call, method.ObjectId, *method.InputArguments)
@@ -789,22 +789,54 @@ class MethodService:
                         res.InputArgumentResults.append(ua.StatusCode())
         return res
 
-    def _argument_count_error(self, method: NodeData, given: int) -> int | None:
-        declared = self._declared_input_argument_count(method)
-        if declared is None or given == declared:
-            return None
-        if given < declared:
-            return ua.StatusCodes.BadArgumentsMissing
-        return ua.StatusCodes.BadTooManyArguments
-
-    def _declared_input_argument_count(self, method: NodeData) -> int | None:
+    def _declared_input_arguments(self, method: NodeData) -> list[ua.Argument] | None:
         input_arguments = ua.QualifiedName("InputArguments", 0)
         for ref in method.references:
             if ref.IsForward and ref.BrowseName == input_arguments:
                 arguments = self._aspace.read_attribute_value(ref.NodeId, ua.AttributeIds.Value)
                 if arguments.Value is not None and isinstance(arguments.Value.Value, list):
-                    return len(arguments.Value.Value)
+                    return arguments.Value.Value
         return None
+
+    @staticmethod
+    def _argument_count_error(declared: list[ua.Argument], given: int) -> int | None:
+        if given == len(declared):
+            return None
+        if given < len(declared):
+            return ua.StatusCodes.BadArgumentsMissing
+        return ua.StatusCodes.BadTooManyArguments
+
+    @staticmethod
+    def _is_argument_type_mismatch(declared: ua.Argument, given: Any) -> bool:
+        data_type = declared.DataType
+        if not isinstance(given, ua.Variant) or given.VariantType == ua.VariantType.Null:
+            return False
+        if data_type.NamespaceIndex != 0 or not isinstance(data_type.Identifier, int):
+            return False
+        if not 0 < data_type.Identifier <= 25 or data_type.Identifier == ua.ObjectIds.BaseDataType:
+            return False
+        declared_type = ua.VariantType(data_type.Identifier)
+        if declared_type in _NUMERIC_VARIANT_TYPES and given.VariantType in _NUMERIC_VARIANT_TYPES:
+            return False
+        return given.VariantType != declared_type
+
+    def _input_arguments_error(self, method: NodeData, given: list[Any]) -> ua.CallMethodResult | None:
+        declared = self._declared_input_arguments(method)
+        if declared is None:
+            return None
+        count_error = self._argument_count_error(declared, len(given))
+        if count_error is not None:
+            return ua.CallMethodResult(StatusCode=ua.StatusCode(count_error))
+        mismatches = [self._is_argument_type_mismatch(arg, value) for arg, value in zip(declared, given, strict=True)]
+        if not any(mismatches):
+            return None
+        return ua.CallMethodResult(
+            StatusCode=ua.StatusCode(ua.StatusCodes.BadInvalidArgument),
+            InputArgumentResults=[
+                ua.StatusCode(ua.StatusCodes.BadTypeMismatch if mismatch else ua.StatusCodes.Good)
+                for mismatch in mismatches
+            ],
+        )
 
     async def _run_method(self, func: "Callable[..., Any]", parent: ua.NodeId, *args: Any) -> Any:
         if inspect.iscoroutinefunction(func):
