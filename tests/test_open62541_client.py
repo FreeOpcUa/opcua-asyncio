@@ -36,7 +36,6 @@ KNOWN_SERVER_DEVIATIONS = {
     "write_array_with_index_range": "Write ignores IndexRange and replaces the whole array",
     "call_method_with_wrong_argument_type_is_rejected": "Call returns BadUnexpectedError, argument types are not validated",
     "history_read_of_a_variable_without_history_is_rejected": "HistoryRead returns Good and no values",
-    "modify_subscription_changes_the_publishing_interval": "ModifySubscription keeps the old publishing interval",
 }
 
 
