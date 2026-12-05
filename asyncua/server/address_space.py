@@ -715,13 +715,15 @@ class MethodService:
             res.StatusCode = ua.StatusCode(ua.StatusCodes.BadMethodInvalid)
         else:
             node = self._aspace[method.MethodId]
+            if method.InputArguments is None:
+                method.InputArguments = []
+            argument_count_error = self._argument_count_error(node, len(method.InputArguments))
             if node.call is None:
                 res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNothingToDo)
+            elif argument_count_error is not None:
+                res.StatusCode = ua.StatusCode(argument_count_error)
             else:
                 try:
-                    if method.InputArguments is None:
-                        # An array value can also be None
-                        method.InputArguments = []
                     result = await self._run_method(node.call, method.ObjectId, *method.InputArguments)
                 except Exception:
                     self.logger.exception("Error executing method call %s, an exception was raised: ", method)
@@ -736,6 +738,23 @@ class MethodService:
                     while len(res.InputArgumentResults) < len(method.InputArguments):
                         res.InputArgumentResults.append(ua.StatusCode())
         return res
+
+    def _argument_count_error(self, method: NodeData, given: int) -> ua.StatusCodes | None:
+        declared = self._declared_input_argument_count(method)
+        if declared is None or given == declared:
+            return None
+        if given < declared:
+            return ua.StatusCodes.BadArgumentsMissing
+        return ua.StatusCodes.BadTooManyArguments
+
+    def _declared_input_argument_count(self, method: NodeData) -> int | None:
+        input_arguments = ua.QualifiedName("InputArguments", 0)
+        for ref in method.references:
+            if ref.IsForward and ref.BrowseName == input_arguments:
+                arguments = self._aspace.read_attribute_value(ref.NodeId, ua.AttributeIds.Value)
+                if arguments.Value is not None and isinstance(arguments.Value.Value, list):
+                    return len(arguments.Value.Value)
+        return None
 
     async def _run_method(self, func: "Callable[..., Any]", parent: ua.NodeId, *args: Any) -> Any:
         if inspect.iscoroutinefunction(func):
