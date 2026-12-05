@@ -16,6 +16,7 @@ from ..common.callback import CallbackType, ServerItemCallback
 from ..common.utils import ServiceError, create_nonce
 from ..crypto.uacrypto import x509
 from .address_space import AddressSpace
+from .browse_continuation import BrowseContinuationPoints
 from .subscription_service import SubscriptionService
 
 if TYPE_CHECKING:
@@ -54,6 +55,7 @@ class InternalSession(AbstractSession):
         self.name: str = name
         self.user: User = user
         self.nonce: bytes | None = None
+        self._browse_continuation_points = BrowseContinuationPoints()
         self.state = SessionState.Created
         self.session_id = ua.NodeId(self._counter)
         InternalSession._counter += 1
@@ -242,14 +244,16 @@ class InternalSession(AbstractSession):
         return write_result
 
     async def browse(self, params: ua.BrowseParameters) -> list[ua.BrowseResult]:
-        return self.iserver.view_service.browse(params)
+        results = self.iserver.view_service.browse(params)
+        page_size = params.RequestedMaxReferencesPerNode
+        return [self._browse_continuation_points.first_page(result, page_size) for result in results]
 
     async def browse_next(self, parameters: ua.BrowseNextParameters) -> list[ua.BrowseResult]:
-        # TODO
-        # ContinuationPoint: https://reference.opcfoundation.org/v104/Core/docs/Part4/7.6/
-        # Add "ContinuationPoints" and some form of management for them to current sessionimplementation
-        # BrowseNext: https://reference.opcfoundation.org/Core/Part4/v104/5.8.3/
-        raise NotImplementedError
+        release = parameters.ReleaseContinuationPoints
+        return [
+            self._browse_continuation_points.next_page(continuation_point, release)
+            for continuation_point in parameters.ContinuationPoints
+        ]
 
     async def register_nodes(self, nodes: list[ua.NodeId]) -> list[ua.NodeId]:
         self.logger.info("Node registration not implemented")

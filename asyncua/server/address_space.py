@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
 from asyncua import ua
 from asyncua.crypto.permission_rules import User, UserRole
+from asyncua.server.index_range import IndexRangeError, read_index_range, write_index_range
 
 _logger = logging.getLogger(__name__)
 
@@ -209,9 +210,15 @@ class AttributeService:
 
     def read(self, params: ua.ReadParameters) -> list[ua.DataValue]:
         # self.logger.debug("read %s", params)
+        wants_server_timestamp = params.TimestampsToReturn in (ua.TimestampsToReturn.Server, ua.TimestampsToReturn.Both)
         res: list[ua.DataValue] = []
         for readvalue in params.NodesToRead:
-            res.append(self._aspace.read_attribute_value(readvalue.NodeId, readvalue.AttributeId))
+            value = self._aspace.read_attribute_value(readvalue.NodeId, readvalue.AttributeId)
+            if readvalue.IndexRange:
+                value = read_index_range(value, readvalue.IndexRange)
+            if wants_server_timestamp and value.Value is not None and value.ServerTimestamp is None:
+                value = dataclasses.replace(value, ServerTimestamp=datetime.now(UTC))
+            res.append(value)
         return res
 
     async def write(self, params: ua.WriteParameters, user: User = User(role=UserRole.Admin)) -> list[ua.StatusCode]:
@@ -219,27 +226,42 @@ class AttributeService:
         res: list[ua.StatusCode] = []
         for writevalue in params.NodesToWrite:
             if user.role != UserRole.Admin:
-                if writevalue.AttributeId != ua.AttributeIds.Value:
-                    res.append(ua.StatusCode(ua.StatusCodes.BadUserAccessDenied))
+                denial = self._write_denial(writevalue)
+                if denial is not None:
+                    res.append(ua.StatusCode(denial))
                     continue
-                al = self._aspace.read_attribute_value(writevalue.NodeId, ua.AttributeIds.AccessLevel)
-                ual = self._aspace.read_attribute_value(writevalue.NodeId, ua.AttributeIds.UserAccessLevel)
-                if (
-                    al.StatusCode is None
-                    or al.Value is None
-                    or ual.Value is None
-                    or not al.StatusCode.is_good()
-                    or not ua.ua_binary.test_bit(al.Value.Value, ua.AccessLevel.CurrentWrite)
-                    or not ua.ua_binary.test_bit(ual.Value.Value, ua.AccessLevel.CurrentWrite)
-                ):
-                    res.append(ua.StatusCode(ua.StatusCodes.BadUserAccessDenied))
+            dv = writevalue.Value
+            if writevalue.IndexRange:
+                current = self._aspace.read_attribute_value(writevalue.NodeId, writevalue.AttributeId)
+                if current.StatusCode is not None and current.StatusCode.is_bad():
+                    res.append(current.StatusCode)
+                    continue
+                try:
+                    dv = write_index_range(current, dv, writevalue.IndexRange)
+                except IndexRangeError as error:
+                    res.append(ua.StatusCode(error.code))
                     continue
             if writevalue.AttributeId == ua.AttributeIds.Value and self._aspace.force_server_timestamp:
-                dv = dataclasses.replace(writevalue.Value, ServerTimestamp=datetime.now(UTC), ServerPicoseconds=None)
-            else:
-                dv = writevalue.Value
+                dv = dataclasses.replace(dv, ServerTimestamp=datetime.now(UTC), ServerPicoseconds=None)
             res.append(await self._aspace.write_attribute_value(writevalue.NodeId, writevalue.AttributeId, dv))
         return res
+
+    def _write_denial(self, writevalue: ua.WriteValue) -> int | None:
+        if writevalue.NodeId not in self._aspace:
+            return ua.StatusCodes.BadNodeIdUnknown
+        if writevalue.AttributeId != ua.AttributeIds.Value:
+            return ua.StatusCodes.BadUserAccessDenied
+        if not self._allows_write(writevalue.NodeId, ua.AttributeIds.AccessLevel):
+            return ua.StatusCodes.BadNotWritable
+        if not self._allows_write(writevalue.NodeId, ua.AttributeIds.UserAccessLevel):
+            return ua.StatusCodes.BadUserAccessDenied
+        return None
+
+    def _allows_write(self, nodeid: ua.NodeId, access_level_attribute: ua.AttributeIds) -> bool:
+        level = self._aspace.read_attribute_value(nodeid, access_level_attribute)
+        if level.Value is None or level.StatusCode is None or not level.StatusCode.is_good():
+            return False
+        return bool(ua.ua_binary.test_bit(level.Value.Value, ua.AccessLevel.CurrentWrite))
 
 
 class ViewService:
@@ -262,7 +284,7 @@ class ViewService:
     def _browse(self, desc: ua.BrowseDescription) -> ua.BrowseResult:
         res = ua.BrowseResult()
         if desc.NodeId not in self._aspace:
-            res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNodeIdInvalid)
+            res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNodeIdUnknown)
             return res
         node = self._aspace[desc.NodeId]
         for ref in node.references:
@@ -703,17 +725,21 @@ class MethodService:
     async def _call(self, method: ua.CallMethodRequest) -> ua.CallMethodResult:
         self.logger.info("Calling: %s", method)
         res = ua.CallMethodResult()
-        if method.ObjectId not in self._aspace or method.MethodId not in self._aspace:
-            res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNodeIdInvalid)
+        if method.ObjectId not in self._aspace:
+            res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNodeIdUnknown)
+        elif method.MethodId not in self._aspace:
+            res.StatusCode = ua.StatusCode(ua.StatusCodes.BadMethodInvalid)
         else:
             node = self._aspace[method.MethodId]
+            if method.InputArguments is None:
+                method.InputArguments = []
+            argument_count_error = self._argument_count_error(node, len(method.InputArguments))
             if node.call is None:
                 res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNothingToDo)
+            elif argument_count_error is not None:
+                res.StatusCode = ua.StatusCode(argument_count_error)
             else:
                 try:
-                    if method.InputArguments is None:
-                        # An array value can also be None
-                        method.InputArguments = []
                     result = await self._run_method(node.call, method.ObjectId, *method.InputArguments)
                 except Exception:
                     self.logger.exception("Error executing method call %s, an exception was raised: ", method)
@@ -728,6 +754,23 @@ class MethodService:
                     while len(res.InputArgumentResults) < len(method.InputArguments):
                         res.InputArgumentResults.append(ua.StatusCode())
         return res
+
+    def _argument_count_error(self, method: NodeData, given: int) -> int | None:
+        declared = self._declared_input_argument_count(method)
+        if declared is None or given == declared:
+            return None
+        if given < declared:
+            return ua.StatusCodes.BadArgumentsMissing
+        return ua.StatusCodes.BadTooManyArguments
+
+    def _declared_input_argument_count(self, method: NodeData) -> int | None:
+        input_arguments = ua.QualifiedName("InputArguments", 0)
+        for ref in method.references:
+            if ref.IsForward and ref.BrowseName == input_arguments:
+                arguments = self._aspace.read_attribute_value(ref.NodeId, ua.AttributeIds.Value)
+                if arguments.Value is not None and isinstance(arguments.Value.Value, list):
+                    return len(arguments.Value.Value)
+        return None
 
     async def _run_method(self, func: "Callable[..., Any]", parent: ua.NodeId, *args: Any) -> Any:
         if inspect.iscoroutinefunction(func):

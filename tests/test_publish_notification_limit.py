@@ -76,6 +76,30 @@ async def test_modify_limit_and_disabled_publishing() -> None:
     assert not response.MoreNotifications
 
 
+async def test_modify_subscription_applies_requested_interval_and_counts() -> None:
+    service = SubscriptionService(AddressSpace())
+    params = ua.CreateSubscriptionParameters(
+        RequestedPublishingInterval=100, RequestedLifetimeCount=100, RequestedMaxKeepAliveCount=10
+    )
+    created = await service.create_subscription(params, _callback, ua.NodeId(1))
+    modified = service.modify_subscription(
+        ua.ModifySubscriptionParameters(
+            SubscriptionId=created.SubscriptionId,
+            RequestedPublishingInterval=250,
+            RequestedLifetimeCount=200,
+            RequestedMaxKeepAliveCount=20,
+        )
+    )
+    data = service.subscriptions[created.SubscriptionId].data
+    await service.delete_subscriptions([created.SubscriptionId])
+    assert (modified.RevisedPublishingInterval, modified.RevisedLifetimeCount, modified.RevisedMaxKeepAliveCount) == (
+        250,
+        200,
+        20,
+    )
+    assert (data.RevisedPublishingInterval, data.RevisedLifetimeCount, data.RevisedMaxKeepAliveCount) == (250, 200, 20)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("with_requests", [False, True])
 async def test_publish_drains_available_requests(with_requests: bool) -> None:
