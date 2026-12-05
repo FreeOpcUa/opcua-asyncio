@@ -42,7 +42,9 @@ def test_cli_tools(running_server):
                     exception = future.exception()
                     # py3.6 returns SystemExit(0,)
                     str_exp = repr(exception).replace(",", "")
-                    assert str_exp == "SystemExit(0)"
+                    # i=3078 is not historized, so reading its history fails
+                    expected = "SystemExit(1)" if tool is uahistoryread else "SystemExit(0)"
+                    assert str_exp == expected
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")

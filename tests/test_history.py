@@ -120,6 +120,12 @@ async def test_history_var_read_3_with_end(history_server):
     assert res[0].Value.Value == history_server.values[-1]
 
 
+async def test_history_read_of_variable_that_is_not_historized(history_server):
+    var = await history_server.srv.nodes.objects.add_variable(2, "NotHistorized", 1.0)
+    with pytest.raises(ua.uaerrors.BadHistoryOperationUnsupported):
+        await var.read_raw_history(None, None, 10)
+
+
 async def test_history_var_read_repeated_continuation_point():
     """
     Some servers do not treat numvalues=0 as "as many as you can" and answer

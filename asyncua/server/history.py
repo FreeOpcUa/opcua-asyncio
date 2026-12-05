@@ -359,6 +359,9 @@ class HistoryManager:
         """
         result = ua.HistoryReadResult()
         if isinstance(details, ua.ReadRawModifiedDetails):
+            if not self._is_historized(rv.NodeId):
+                result.StatusCode = ua.StatusCode(ua.StatusCodes.BadHistoryOperationUnsupported)
+                return result
             if details.IsReadModified:
                 result.HistoryData = ua.HistoryModifiedData()
                 # we do not support modified history by design so we return what we have
@@ -380,6 +383,9 @@ class HistoryManager:
             # we do not currently support the other types, clients can process data themselves
             result.StatusCode = ua.StatusCode(ua.StatusCodes.BadNotImplemented)
         return result
+
+    def _is_historized(self, nodeid: ua.NodeId) -> bool:
+        return any(node.nodeid == nodeid for node in self._handlers)
 
     async def _read_datavalue_history(
         self, rv: ua.HistoryReadValueId, details: ua.ReadRawModifiedDetails
