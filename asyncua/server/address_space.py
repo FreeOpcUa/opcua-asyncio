@@ -219,20 +219,9 @@ class AttributeService:
         res: list[ua.StatusCode] = []
         for writevalue in params.NodesToWrite:
             if user.role != UserRole.Admin:
-                if writevalue.AttributeId != ua.AttributeIds.Value:
-                    res.append(ua.StatusCode(ua.StatusCodes.BadUserAccessDenied))
-                    continue
-                al = self._aspace.read_attribute_value(writevalue.NodeId, ua.AttributeIds.AccessLevel)
-                ual = self._aspace.read_attribute_value(writevalue.NodeId, ua.AttributeIds.UserAccessLevel)
-                if (
-                    al.StatusCode is None
-                    or al.Value is None
-                    or ual.Value is None
-                    or not al.StatusCode.is_good()
-                    or not ua.ua_binary.test_bit(al.Value.Value, ua.AccessLevel.CurrentWrite)
-                    or not ua.ua_binary.test_bit(ual.Value.Value, ua.AccessLevel.CurrentWrite)
-                ):
-                    res.append(ua.StatusCode(ua.StatusCodes.BadUserAccessDenied))
+                denial = self._write_denial(writevalue)
+                if denial is not None:
+                    res.append(ua.StatusCode(denial))
                     continue
             if writevalue.AttributeId == ua.AttributeIds.Value and self._aspace.force_server_timestamp:
                 dv = dataclasses.replace(writevalue.Value, ServerTimestamp=datetime.now(UTC), ServerPicoseconds=None)
@@ -240,6 +229,23 @@ class AttributeService:
                 dv = writevalue.Value
             res.append(await self._aspace.write_attribute_value(writevalue.NodeId, writevalue.AttributeId, dv))
         return res
+
+    def _write_denial(self, writevalue: ua.WriteValue) -> ua.StatusCodes | None:
+        if writevalue.NodeId not in self._aspace:
+            return ua.StatusCodes.BadNodeIdUnknown
+        if writevalue.AttributeId != ua.AttributeIds.Value:
+            return ua.StatusCodes.BadUserAccessDenied
+        if not self._allows_write(writevalue.NodeId, ua.AttributeIds.AccessLevel):
+            return ua.StatusCodes.BadNotWritable
+        if not self._allows_write(writevalue.NodeId, ua.AttributeIds.UserAccessLevel):
+            return ua.StatusCodes.BadUserAccessDenied
+        return None
+
+    def _allows_write(self, nodeid: ua.NodeId, access_level_attribute: ua.AttributeIds) -> bool:
+        level = self._aspace.read_attribute_value(nodeid, access_level_attribute)
+        if level.Value is None or level.StatusCode is None or not level.StatusCode.is_good():
+            return False
+        return ua.ua_binary.test_bit(level.Value.Value, ua.AccessLevel.CurrentWrite)
 
 
 class ViewService:
