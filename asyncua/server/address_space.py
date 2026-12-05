@@ -246,7 +246,7 @@ class AttributeService:
             res.append(await self._aspace.write_attribute_value(writevalue.NodeId, writevalue.AttributeId, dv))
         return res
 
-    def _write_denial(self, writevalue: ua.WriteValue) -> ua.StatusCodes | None:
+    def _write_denial(self, writevalue: ua.WriteValue) -> int | None:
         if writevalue.NodeId not in self._aspace:
             return ua.StatusCodes.BadNodeIdUnknown
         if writevalue.AttributeId != ua.AttributeIds.Value:
@@ -261,7 +261,7 @@ class AttributeService:
         level = self._aspace.read_attribute_value(nodeid, access_level_attribute)
         if level.Value is None or level.StatusCode is None or not level.StatusCode.is_good():
             return False
-        return ua.ua_binary.test_bit(level.Value.Value, ua.AccessLevel.CurrentWrite)
+        return bool(ua.ua_binary.test_bit(level.Value.Value, ua.AccessLevel.CurrentWrite))
 
 
 class ViewService:
@@ -755,7 +755,7 @@ class MethodService:
                         res.InputArgumentResults.append(ua.StatusCode())
         return res
 
-    def _argument_count_error(self, method: NodeData, given: int) -> ua.StatusCodes | None:
+    def _argument_count_error(self, method: NodeData, given: int) -> int | None:
         declared = self._declared_input_argument_count(method)
         if declared is None or given == declared:
             return None
