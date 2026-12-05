@@ -97,7 +97,9 @@ def string_to_val(string: str, vtype: Any) -> Any:
     """
     string = string.strip()
     if string.startswith("[") and string.endswith("]"):
-        string = string[1:-1]
+        string = string[1:-1].strip()
+        if not string:
+            return []
         var = []
         for s in string.split(","):
             s = s.strip()
