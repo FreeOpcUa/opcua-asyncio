@@ -262,7 +262,7 @@ class ViewService:
     def _browse(self, desc: ua.BrowseDescription) -> ua.BrowseResult:
         res = ua.BrowseResult()
         if desc.NodeId not in self._aspace:
-            res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNodeIdInvalid)
+            res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNodeIdUnknown)
             return res
         node = self._aspace[desc.NodeId]
         for ref in node.references:

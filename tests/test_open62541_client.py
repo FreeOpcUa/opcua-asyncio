@@ -29,7 +29,6 @@ RESULT_LINE = re.compile(r"^RESULT (\w+) (.*)$", re.MULTILINE)
 
 KNOWN_SERVER_DEVIATIONS = {
     "browse_next_follows_the_continuation_point": "RequestedMaxReferencesPerNode is ignored, BrowseNext is missing",
-    "browse_unknown_node_is_rejected": "Browse returns BadNodeIdInvalid instead of BadNodeIdUnknown",
     "read_value_updated_by_the_server_carries_a_server_timestamp": (
         "a value set with Server.write_attribute_value is read back without any timestamp"
     ),
