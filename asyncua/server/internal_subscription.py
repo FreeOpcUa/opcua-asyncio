@@ -279,7 +279,7 @@ class InternalSubscription:
             self.logger.info("re-publishing ack %s in subscription %s", nb, self)
             return result.NotificationMessage
         self.logger.info("Error request to re-published non existing ack %s in subscription %s", nb, self)
-        return ua.NotificationMessage()
+        raise ua.UaStatusCodeError(ua.StatusCodes.BadMessageNotAvailable)
 
     async def enqueue_datachange_event(self, mid: int, eventdata: ua.MonitoredItemNotification, maxsize: int) -> None:
         """

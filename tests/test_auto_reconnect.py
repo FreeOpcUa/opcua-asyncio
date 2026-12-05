@@ -371,6 +371,10 @@ async def test_republish_returns_buffered_notification() -> None:
 
         msg = await client.uaclient.session.republish(sub.subscription_id, fake_seq)
         assert int(msg.SequenceNumber) == fake_seq
+        with pytest.raises(ua.uaerrors.BadMessageNotAvailable):
+            await client.uaclient.session.republish(sub.subscription_id, fake_seq + 1)
+        with pytest.raises(ua.uaerrors.BadSubscriptionIdInvalid):
+            await client.uaclient.session.republish(sub.subscription_id + 1000, fake_seq)
 
         await sub.delete()
     finally:
@@ -436,6 +440,12 @@ async def test_reconnect_replays_unacked_notifications_via_republish() -> None:
                 replayed_seen.append(ev.replayed)
         assert seen[: len(replayed_values)] == replayed_values
         assert all(replayed_seen), f"replayed flag not set on Republish events: {replayed_seen}"
+
+        await variable.write_value(404)
+        live = await sub.next_event(timeout=3.0)
+        while not (isinstance(live, DataChangeEvent) and live.value == 404):
+            live = await sub.next_event(timeout=3.0)
+        assert not live.replayed
         await sub.delete()
     finally:
         await client.disconnect()
