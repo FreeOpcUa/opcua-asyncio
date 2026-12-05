@@ -736,6 +736,8 @@ async def test_get_filter_from_ConditionType(opc):
     operandNodeIds = [f.Value.Value for f in filterOperands if type(f) is ua.uaprotocol_auto.LiteralOperand]
     assert alarmType.nodeid in operandNodeIds
     assert systemType.nodeid in operandNodeIds
+    literals = [f.Value for f in filterOperands if type(f) is ua.uaprotocol_auto.LiteralOperand]
+    assert all(literal.VariantType == ua.VariantType.NodeId for literal in literals)
 
 
 async def test_get_event_contains_object(opc):

@@ -254,7 +254,7 @@ async def where_clause_from_evtype(evtypes: list["Node"]) -> ua.ContentFilter:
             subtypes.append(st.nodeid)
     subtypes = list(set(subtypes))
     for subtypeid in subtypes:
-        op = ua.LiteralOperand(Value=ua.Variant(subtypeid))
+        op = ua.LiteralOperand(Value=ua.Variant(subtypeid, ua.VariantType.NodeId))
         el.FilterOperands.append(op)
     el.FilterOperator = ua.FilterOperator.InList
     cf.Elements.append(el)
