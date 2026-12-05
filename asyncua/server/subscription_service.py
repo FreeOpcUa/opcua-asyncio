@@ -177,8 +177,7 @@ class SubscriptionService:
 
     def republish(self, params: ua.RepublishParameters) -> ua.NotificationMessage:
         if params.SubscriptionId not in self.subscriptions:
-            # TODO: what should I do?
-            return ua.NotificationMessage()
+            raise ua.UaStatusCodeError(ua.StatusCodes.BadSubscriptionIdInvalid)
         return self.subscriptions[params.SubscriptionId].republish(params.RetransmitSequenceNumber)
 
     async def transfer_subscriptions(
