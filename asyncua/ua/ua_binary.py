@@ -4,6 +4,7 @@ Binary protocol specific functions and constants
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import functools
 import logging
@@ -673,7 +674,37 @@ def _scalar_variant_without_checks(value: Any, vtype: ua.VariantType | ua.Varian
     return variant
 
 
+MAX_DECODE_RECURSION_DEPTH: int = 100
+"""Upper bound on the nesting depth of self-recursive decoded types.
+
+A Variant may contain Variants and a DiagnosticInfo may carry an
+InnerDiagnosticInfo, each encoded in a single byte per level. Without a bound a
+peer can send a tiny message that nests thousands of levels, raising
+RecursionError deep inside decoding. Override at import time if you legitimately
+exchange more deeply nested structures.
+"""
+
+_decode_depth: contextvars.ContextVar[int] = contextvars.ContextVar("ua_decode_depth", default=0)
+
+
+@contextlib.contextmanager
+def _decode_recursion_guard() -> Iterable[None]:
+    depth = _decode_depth.get() + 1
+    if depth > MAX_DECODE_RECURSION_DEPTH:
+        raise UaError(f"Decoding exceeded MAX_DECODE_RECURSION_DEPTH={MAX_DECODE_RECURSION_DEPTH}")
+    token = _decode_depth.set(depth)
+    try:
+        yield
+    finally:
+        _decode_depth.reset(token)
+
+
 def variant_from_binary(data: Buffer | IO) -> ua.Variant:
+    with _decode_recursion_guard():
+        return _variant_from_binary(data)
+
+
+def _variant_from_binary(data: Buffer | IO) -> ua.Variant:
     dimensions = None
     array = False
     encoding = ord(data.read(1))
@@ -834,7 +865,11 @@ def _create_type_deserializer(uatype: Any, dataclazz: type) -> Callable[[Buffer 
         # Self-recursive scalar field (e.g. DiagnosticInfo.InnerDiagnosticInfo): defer the
         # inner deserializer lookup until decode time so building the outer deserializer
         # doesn't infinitely re-enter.
-        return lambda data: _create_dataclass_deserializer(uatype)(data)
+        def _deserialize_self_recursive(data: Buffer | IO) -> Any:
+            with _decode_recursion_guard():
+                return _create_dataclass_deserializer(uatype)(data)
+
+        return _deserialize_self_recursive
     if hasattr(ua.VariantType, uatype.__name__):
         vtype = getattr(ua.VariantType, uatype.__name__)
         return _create_uatype_deserializer(vtype)

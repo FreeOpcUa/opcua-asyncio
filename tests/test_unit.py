@@ -479,6 +479,20 @@ def test_reshape_rejects_oversized_dimensions():
         _reshape([1, 2, 3], [50_000_000])
 
 
+def test_nested_variant_rejects_excessive_depth():
+    # A peer can nest Variants one byte per level (VariantType.Variant == 24).
+    data = bytes([24]) * 20_000 + b"\x00"
+    with pytest.raises(ua.UaError, match="MAX_DECODE_RECURSION_DEPTH"):
+        variant_from_binary(ua.utils.Buffer(data))
+
+
+def test_nested_diagnostic_info_rejects_excessive_depth():
+    # InnerDiagnosticInfo is self-recursive and costs one byte per level (encoding 0x40).
+    data = b"\x40" * 20_000 + b"\x00"
+    with pytest.raises(ua.UaError, match="MAX_DECODE_RECURSION_DEPTH"):
+        struct_from_binary(ua.DiagnosticInfo, ua.utils.Buffer(data))
+
+
 def test_custom_variant():
     with pytest.raises(ua.UaError):
         v = ua.Variant(b"ljsdfljds", ua.VariantTypeCustom(89))
