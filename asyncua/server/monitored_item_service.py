@@ -201,7 +201,7 @@ class MonitoredItemService:
         self._commit_monitored_item(result, mdata)
         if result.StatusCode.is_good():
             self._monitored_datachange[handle] = result.MonitoredItemId
-            if mdata.mode != ua.MonitoringMode.Disabled:
+            if mdata.mode == ua.MonitoringMode.Reporting:
                 await self.trigger_datachange(handle, params.ItemToMonitor.NodeId, params.ItemToMonitor.AttributeId)
         return result
 
@@ -219,8 +219,8 @@ class MonitoredItemService:
         previous_mode = mdata.mode
         mdata.mode = mode
         if (
-            previous_mode == ua.MonitoringMode.Disabled
-            and mode != ua.MonitoringMode.Disabled
+            previous_mode != ua.MonitoringMode.Reporting
+            and mode == ua.MonitoringMode.Reporting
             and mdata.callback_handle is not None
             and mdata.read_value_id is not None
         ):
@@ -298,7 +298,7 @@ class MonitoredItemService:
         else:
             mid = self._monitored_datachange[handle]
             mdata = self._monitored_items[mid]
-            if mdata.mode == ua.MonitoringMode.Disabled:
+            if mdata.mode != ua.MonitoringMode.Reporting:
                 return
             mdata.mvalue.set_current_datavalue(value)
             if mdata.filter:
