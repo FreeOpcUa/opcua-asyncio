@@ -25,6 +25,20 @@ from ..ua import object_ids as o_ids
 from .ua_utils import get_base_data_type
 from .utils import fields_with_resolved_types
 
+_ABSTRACT_DATATYPES = {
+    ua.NodeId(ua.ObjectIds.BaseDataType),
+    ua.NodeId(ua.ObjectIds.Structure),
+    ua.NodeId(ua.ObjectIds.Number),
+    ua.NodeId(ua.ObjectIds.Integer),
+    ua.NodeId(ua.ObjectIds.UInteger),
+}
+
+
+def _structure_datatype(value: Any) -> ua.NodeId:
+    if type(value) in ua.datatype_by_extension_object:
+        return ua.datatype_by_extension_object[type(value)]
+    return ua.NodeId(getattr(ua.ObjectIds, type(value).__name__))
+
 
 class XmlExporter:
     """
@@ -481,6 +495,9 @@ class XmlExporter:
     async def value_to_etree(self, el, dtype_name, dtype, node):
         var = await node.read_data_value(raise_on_bad_status=False)
         if var.Value.Value is not None:
+            if dtype in _ABSTRACT_DATATYPES and var.Value.VariantType != ua.VariantType.ExtensionObject:
+                dtype = ua.NodeId(var.Value.VariantType.value)
+                dtype_name = o_ids.ObjectIdNames[dtype.Identifier]
             val_el = Et.SubElement(el, "Value")
             await self._value_to_etree(val_el, dtype_name, dtype, var.Value.Value)
 
@@ -500,6 +517,12 @@ class XmlExporter:
             for nval in val:
                 await self._value_to_etree(list_el, type_name, dtype, nval)
         else:
+            if dtype in _ABSTRACT_DATATYPES:
+                dtype = _structure_datatype(val)
+                if dtype.NamespaceIndex == 0:
+                    type_name = o_ids.ObjectIdNames[int(dtype.Identifier)]
+                else:
+                    type_name = self._node_to_string(dtype)
             dtype_base = await get_base_data_type(self.server.get_node(dtype))
             dtype_base = dtype_base.nodeid
 
