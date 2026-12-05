@@ -338,6 +338,28 @@ async def test_xml_import_values_without_whitespace(opc: Any) -> None:
     await opc.opc.delete_nodes(nodes)
 
 
+async def test_xml_import_skips_design_tool_only_nodes(opc: Any) -> None:
+    xml = """
+    <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <NamespaceUris><Uri>http://examples.freeopcua.github.io/designtoolonly</Uri></NamespaceUris>
+      <UAObject NodeId="ns=1;i=7101" BrowseName="1:OnlyForDesignTools" DesignToolOnly="true">
+        <DisplayName>OnlyForDesignTools</DisplayName>
+        <References><Reference ReferenceType="i=40">i=58</Reference></References>
+      </UAObject>
+      <UAObject NodeId="ns=1;i=7102" BrowseName="1:InAddressSpace" ParentNodeId="i=85">
+        <DisplayName>InAddressSpace</DisplayName>
+        <References>
+          <Reference ReferenceType="i=40">i=58</Reference>
+          <Reference ReferenceType="i=35" IsForward="false">i=85</Reference>
+        </References>
+      </UAObject>
+    </UANodeSet>
+    """
+    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml(xmlstring=xml)]
+    assert [(await node.read_browse_name()).Name for node in nodes] == ["InAddressSpace"]
+    await opc.opc.delete_nodes(nodes)
+
+
 async def test_xml_import_reference_type_symmetric(opc: Any) -> None:
     xml = """
     <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">

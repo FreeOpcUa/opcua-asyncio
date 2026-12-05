@@ -170,9 +170,11 @@ class XMLParser:
         nodes = []
         for child in self.root:
             tag = self._retag.match(child.tag).groups()[1]
-            if tag not in ["Aliases", "NamespaceUris", "Extensions", "Models"]:  # these XML tags don't contain nodes
-                node = self._parse_node(tag, child)
-                nodes.append(node)
+            if tag in ["Aliases", "NamespaceUris", "Extensions", "Models"]:  # these XML tags don't contain nodes
+                continue
+            if _to_bool(child.attrib.get("DesignToolOnly", "false")):
+                continue
+            nodes.append(self._parse_node(tag, child))
         return nodes
 
     def _parse_node(self, nodetype, child):
