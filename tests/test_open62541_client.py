@@ -37,7 +37,6 @@ KNOWN_SERVER_DEVIATIONS = {
     "call_method_with_missing_argument_is_rejected": "Call returns BadUnexpectedError, arguments are not validated",
     "call_method_with_too_many_arguments_is_rejected": "Call returns BadUnexpectedError, arguments are not validated",
     "call_method_with_wrong_argument_type_is_rejected": "Call returns BadUnexpectedError, arguments are not validated",
-    "call_unknown_method_is_rejected": "Call returns BadNodeIdInvalid instead of BadMethodInvalid",
     "history_read_of_a_variable_without_history_is_rejected": "HistoryRead returns Good and no values",
     "modify_subscription_changes_the_publishing_interval": "ModifySubscription keeps the old publishing interval",
 }
