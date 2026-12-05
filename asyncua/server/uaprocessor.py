@@ -393,6 +393,14 @@ class UaProcessor:
                 # _logger.info("sending browse response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
+            elif request_id == ua.ObjectIds.BrowseNextRequest_Encoding_DefaultBinary:
+                _logger.info("Browse next request (%s)", user)
+                params = struct_from_binary(ua.BrowseNextParameters, body)
+                results = await self.session.browse_next(params)
+                response = ua.BrowseNextResponse()
+                response.Parameters.Results = results
+                self.send_response(requesthdr.RequestHandle, seqhdr, response)
+
             elif request_id == ua.ObjectIds.TranslateBrowsePathsToNodeIdsRequest_Encoding_DefaultBinary:
                 _logger.info("translate browsepaths to nodeids request (%s)", user)
                 params = struct_from_binary(ua.TranslateBrowsePathsToNodeIdsParameters, body)
