@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
 from asyncua import ua
 from asyncua.crypto.permission_rules import User, UserRole
+from asyncua.server.index_range import IndexRangeError, read_index_range, write_index_range
 
 _logger = logging.getLogger(__name__)
 
@@ -211,7 +212,10 @@ class AttributeService:
         # self.logger.debug("read %s", params)
         res: list[ua.DataValue] = []
         for readvalue in params.NodesToRead:
-            res.append(self._aspace.read_attribute_value(readvalue.NodeId, readvalue.AttributeId))
+            value = self._aspace.read_attribute_value(readvalue.NodeId, readvalue.AttributeId)
+            if readvalue.IndexRange:
+                value = read_index_range(value, readvalue.IndexRange)
+            res.append(value)
         return res
 
     async def write(self, params: ua.WriteParameters, user: User = User(role=UserRole.Admin)) -> list[ua.StatusCode]:
@@ -223,10 +227,19 @@ class AttributeService:
                 if denial is not None:
                     res.append(ua.StatusCode(denial))
                     continue
+            dv = writevalue.Value
+            if writevalue.IndexRange:
+                current = self._aspace.read_attribute_value(writevalue.NodeId, writevalue.AttributeId)
+                if current.StatusCode is not None and current.StatusCode.is_bad():
+                    res.append(current.StatusCode)
+                    continue
+                try:
+                    dv = write_index_range(current, dv, writevalue.IndexRange)
+                except IndexRangeError as error:
+                    res.append(ua.StatusCode(error.code))
+                    continue
             if writevalue.AttributeId == ua.AttributeIds.Value and self._aspace.force_server_timestamp:
-                dv = dataclasses.replace(writevalue.Value, ServerTimestamp=datetime.now(UTC), ServerPicoseconds=None)
-            else:
-                dv = writevalue.Value
+                dv = dataclasses.replace(dv, ServerTimestamp=datetime.now(UTC), ServerPicoseconds=None)
             res.append(await self._aspace.write_attribute_value(writevalue.NodeId, writevalue.AttributeId, dv))
         return res
 
