@@ -758,6 +758,9 @@ class MethodService:
             else:
                 try:
                     result = await self._run_method(node.call, method.ObjectId, *method.InputArguments)
+                except ua.UaStatusCodeError as e:
+                    self.logger.warning("Method call %s failed with %s", method, e)
+                    res.StatusCode = ua.StatusCode(e.code)
                 except Exception:
                     self.logger.exception("Error executing method call %s, an exception was raised: ", method)
                     res.StatusCode = ua.StatusCode(ua.StatusCodes.BadUnexpectedError)
