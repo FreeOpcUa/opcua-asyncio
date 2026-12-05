@@ -30,9 +30,6 @@ CHECKS = re.findall(r"^TEST\((\w+)\)", (CLIENT_DIR / "client.c").read_text(), re
 RESULT_LINE = re.compile(r"^RESULT (\w+) (.*)$", re.MULTILINE)
 
 KNOWN_SERVER_DEVIATIONS = {
-    "read_value_updated_by_the_server_carries_a_server_timestamp": (
-        "a value set with Server.write_attribute_value is read back without any timestamp"
-    ),
     "call_method_with_wrong_argument_type_is_rejected": "Call returns BadUnexpectedError, argument types are not validated",
     "history_read_of_a_variable_without_history_is_rejected": "HistoryRead returns Good and no values",
 }
