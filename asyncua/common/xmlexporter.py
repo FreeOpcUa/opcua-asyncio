@@ -424,6 +424,9 @@ class XmlExporter:
         member_el = Et.SubElement(el, "uax:" + name)
         if isinstance(val, list | tuple):
             for v in val:
+                if dtype.NamespaceIndex != 0 and is_dataclass(v):
+                    await self._all_fields_to_etree(Et.SubElement(member_el, "uax:" + type(v).__name__), v)
+                    continue
                 try:
                     type_name = ua.ObjectIdNames[dtype.Identifier]
                 except KeyError:
