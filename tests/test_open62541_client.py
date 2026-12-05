@@ -34,8 +34,6 @@ KNOWN_SERVER_DEVIATIONS = {
     ),
     "read_array_with_index_range": "Read ignores IndexRange and returns the whole array",
     "write_array_with_index_range": "Write ignores IndexRange and replaces the whole array",
-    "write_read_only_variable_is_rejected": "Write returns BadUserAccessDenied instead of BadNotWritable",
-    "write_unknown_node_is_rejected": "Write returns BadUserAccessDenied instead of BadNodeIdUnknown",
     "call_method_with_missing_argument_is_rejected": "Call returns BadUnexpectedError, arguments are not validated",
     "call_method_with_too_many_arguments_is_rejected": "Call returns BadUnexpectedError, arguments are not validated",
     "call_method_with_wrong_argument_type_is_rejected": "Call returns BadUnexpectedError, arguments are not validated",
