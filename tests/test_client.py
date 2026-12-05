@@ -129,6 +129,25 @@ async def test_multiple_read_and_write_value(server, client):
     ]
 
 
+async def test_read_value_respects_the_access_levels(server, client):
+    f = await server.nodes.objects.add_folder(3, "read_value_respects_the_access_levels")
+    write_only = await f.add_variable(3, "write_only", 1)
+    await write_only.write_attribute(
+        ua.AttributeIds.AccessLevel, ua.DataValue(ua.Variant(ua.AccessLevel.CurrentWrite.mask, ua.VariantType.Byte))
+    )
+    user_denied = await f.add_variable(3, "user_denied", 2)
+    await user_denied.write_attribute(ua.AttributeIds.UserAccessLevel, ua.DataValue(ua.Variant(0, ua.VariantType.Byte)))
+
+    with pytest.raises(ua.uaerrors.BadNotReadable):
+        await client.get_node(write_only.nodeid).read_value()
+    with pytest.raises(ua.uaerrors.BadUserAccessDenied):
+        await client.get_node(user_denied.nodeid).read_value()
+    assert await client.get_node(user_denied.nodeid).read_display_name() == ua.LocalizedText("user_denied")
+    assert await user_denied.read_value() == 2
+    with pytest.raises(ua.uaerrors.BadAttributeIdInvalid):
+        await client.get_node(f.nodeid).read_value()
+
+
 async def test_read_and_write_status_check(server, client):
     f = await server.nodes.objects.add_folder(3, "read_and_write_status_check")
     v1 = await f.add_variable(3, "a", 1)
