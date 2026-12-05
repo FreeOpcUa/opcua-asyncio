@@ -88,6 +88,12 @@ class SubscriptionService:
         try:
             sub = self.subscriptions[params.SubscriptionId]
             sub.max_notifications_per_publish = params.MaxNotificationsPerPublish
+            if params.RequestedPublishingInterval > 0 and sub.data.RevisedPublishingInterval > 0:
+                sub.data.RevisedPublishingInterval = params.RequestedPublishingInterval
+            if params.RequestedLifetimeCount > 0:
+                sub.data.RevisedLifetimeCount = self._clamp_lifetime_count(params.RequestedLifetimeCount)
+            if params.RequestedMaxKeepAliveCount > 0:
+                sub.data.RevisedMaxKeepAliveCount = self._clamp_keep_alive_count(params.RequestedMaxKeepAliveCount)
             result.RevisedPublishingInterval = sub.data.RevisedPublishingInterval
             result.RevisedLifetimeCount = sub.data.RevisedLifetimeCount
             result.RevisedMaxKeepAliveCount = sub.data.RevisedMaxKeepAliveCount
