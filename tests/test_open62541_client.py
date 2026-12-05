@@ -32,8 +32,6 @@ KNOWN_SERVER_DEVIATIONS = {
     "read_value_updated_by_the_server_carries_a_server_timestamp": (
         "a value set with Server.write_attribute_value is read back without any timestamp"
     ),
-    "read_array_with_index_range": "Read ignores IndexRange and returns the whole array",
-    "write_array_with_index_range": "Write ignores IndexRange and replaces the whole array",
     "call_method_with_wrong_argument_type_is_rejected": "Call returns BadUnexpectedError, argument types are not validated",
     "history_read_of_a_variable_without_history_is_rejected": "HistoryRead returns Good and no values",
 }
