@@ -210,11 +210,14 @@ class AttributeService:
 
     def read(self, params: ua.ReadParameters) -> list[ua.DataValue]:
         # self.logger.debug("read %s", params)
+        wants_server_timestamp = params.TimestampsToReturn in (ua.TimestampsToReturn.Server, ua.TimestampsToReturn.Both)
         res: list[ua.DataValue] = []
         for readvalue in params.NodesToRead:
             value = self._aspace.read_attribute_value(readvalue.NodeId, readvalue.AttributeId)
             if readvalue.IndexRange:
                 value = read_index_range(value, readvalue.IndexRange)
+            if wants_server_timestamp and value.Value is not None and value.ServerTimestamp is None:
+                value = dataclasses.replace(value, ServerTimestamp=datetime.now(UTC))
             res.append(value)
         return res
 
