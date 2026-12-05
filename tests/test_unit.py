@@ -24,7 +24,7 @@ from asyncua.common.connection import MessageChunk, SecureConnection, TransportL
 from asyncua.common.event_objects import BaseEvent
 from asyncua.common.structures import StructGenerator
 from asyncua.common.structures104 import clean_name, make_enum, make_structure
-from asyncua.common.ua_utils import string_to_val, val_to_string
+from asyncua.common.ua_utils import string_to_val, string_to_variant, val_to_string
 from asyncua.crypto.security_policies import SecurityPolicyNone
 from asyncua.server.monitored_item_service import (
     MonitoredItemData,
@@ -341,6 +341,13 @@ def test_string_to_variant_datetime_string():
     assert s_arr_datetime == val_to_string(arr_string)
     assert arr_string == string_to_val(s_arr_datetime, ua.VariantType.String)
     assert arr_datetime == string_to_val(s_arr_datetime, ua.VariantType.DateTime)
+
+
+def test_string_to_variant_empty_array():
+    for vtype in (ua.VariantType.Int32, ua.VariantType.Double, ua.VariantType.String, ua.VariantType.Boolean):
+        assert [] == string_to_val(val_to_string([]), vtype)
+        assert [] == string_to_val("[ ]", vtype)
+        assert ua.Variant([], vtype) == string_to_variant("[]", vtype)
 
 
 def test_string_not_an_array():
