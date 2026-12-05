@@ -78,7 +78,6 @@ include = ["/asyncua"]
 [tool.mypy]
 disable_error_code = ["misc", "arg-type", "assignment", "var-annotated"]
 check_untyped_defs = false
-exclude = ["tests/open62541/build"]
 
 [[tool.mypy.overrides]]
 module = "tests.*"
