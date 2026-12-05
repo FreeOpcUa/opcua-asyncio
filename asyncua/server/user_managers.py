@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -18,7 +19,7 @@ class UserManager:
         username: str | None = None,
         password: str | None = None,
         certificate: Any = None,
-    ) -> User | None:
+    ) -> User | Awaitable[User | None] | None:
         raise NotImplementedError
 
 
