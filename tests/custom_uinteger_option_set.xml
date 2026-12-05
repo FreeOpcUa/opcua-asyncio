@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UANodeSet xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd" xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+    <NamespaceUris>
+        <Uri>http://examples.freeopcua.github.io/uintegeroptionset/</Uri>
+    </NamespaceUris>
+    <Models>
+        <Model ModelUri="http://examples.freeopcua.github.io/uintegeroptionset/" PublicationDate="2026-12-04T00:00:00Z" Version="1.0.0">
+            <RequiredModel ModelUri="http://opcfoundation.org/UA/" PublicationDate="2019-09-09T00:00:00Z" Version="1.04.3"/>
+        </Model>
+    </Models>
+    <Aliases>
+        <Alias Alias="String">i=12</Alias>
+        <Alias Alias="LocalizedText">i=21</Alias>
+        <Alias Alias="HasTypeDefinition">i=40</Alias>
+        <Alias Alias="HasSubtype">i=45</Alias>
+        <Alias Alias="HasProperty">i=46</Alias>
+    </Aliases>
+    <UADataType NodeId="ns=1;i=3001" BrowseName="1:MyUInt16OptionSet">
+        <DisplayName>MyUInt16OptionSet</DisplayName>
+        <References>
+            <Reference ReferenceType="HasProperty">ns=1;i=6001</Reference>
+            <Reference ReferenceType="HasSubtype" IsForward="false">i=5</Reference>
+        </References>
+        <Definition Name="1:MyUInt16OptionSet" IsOptionSet="true">
+            <Field Name="First" Value="0"/>
+            <Field Name="Second" Value="1"/>
+            <Field Name="Tenth" Value="9"/>
+        </Definition>
+    </UADataType>
+    <UAVariable NodeId="ns=1;i=6001" BrowseName="OptionSetValues" ParentNodeId="ns=1;i=3001" DataType="LocalizedText" ValueRank="1" ArrayDimensions="10">
+        <DisplayName>OptionSetValues</DisplayName>
+        <References>
+            <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+            <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=3001</Reference>
+        </References>
+    </UAVariable>
+    <UADataType NodeId="ns=1;i=3002" BrowseName="1:MyOptionSetStruct">
+        <DisplayName>MyOptionSetStruct</DisplayName>
+        <References>
+            <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
+        </References>
+        <Definition Name="1:MyOptionSetStruct">
+            <Field Name="Flags" DataType="ns=1;i=3001"/>
+            <Field Name="Name" DataType="String"/>
+        </Definition>
+    </UADataType>
+</UANodeSet>
