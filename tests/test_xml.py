@@ -761,6 +761,43 @@ async def _test_xml_var_type(opc, tmpdir, node: Node, typename: str, test_equali
     return node2
 
 
+@pytest.mark.parametrize(
+    "datatype, value",
+    [
+        (ua.ObjectIds.BaseDataType, ua.Variant(5, ua.VariantType.Int32)),
+        (ua.ObjectIds.BaseDataType, ua.Variant("text")),
+        (ua.ObjectIds.BaseDataType, ua.Variant(ua.LocalizedText("text", "en"))),
+        (ua.ObjectIds.BaseDataType, ua.Variant([1, 2, 3], ua.VariantType.UInt16)),
+        (ua.ObjectIds.BaseDataType, ua.Variant(ua.Range(1.0, 2.0))),
+        (ua.ObjectIds.Number, ua.Variant(1.5)),
+        (ua.ObjectIds.Integer, ua.Variant(-7, ua.VariantType.Int64)),
+        (ua.ObjectIds.UInteger, ua.Variant(7, ua.VariantType.UInt32)),
+        (ua.ObjectIds.Structure, ua.Variant([ua.Range(1.0, 2.0), ua.Range(3.0, 4.0)])),
+        (ua.ObjectIds.Structure, ua.Variant([ua.Argument(Name="arg"), ua.EUInformation(UnitId=3)])),
+    ],
+)
+async def test_xml_var_with_abstract_datatype(opc, tmpdir, datatype, value):
+    idx = await opc.opc.register_namespace("http://examples.freeopcua.github.io/abstract_datatype")
+    o = await opc.opc.nodes.objects.add_variable(idx, "abstract_datatype", value, datatype=ua.NodeId(datatype))
+    await _test_xml_var_type(opc, tmpdir, o, "abstract_datatype")
+    await opc.opc.delete_nodes([o])
+
+
+async def test_xml_var_with_abstract_datatype_custom_struct(opc, tmpdir):
+    idx = await opc.opc.register_namespace("http://examples.freeopcua.github.io/abstract_datatype")
+    name = f"MyAbstractDatatypeStruct{type(opc.opc).__name__}"
+    struct, _ = await new_struct(opc.opc, idx, name, [new_struct_field("MyInt32", ua.VariantType.Int32)])
+    await opc.opc.load_data_type_definitions()
+    o = await opc.opc.nodes.objects.add_variable(
+        idx,
+        "abstract_datatype_struct",
+        ua.Variant(ua.get_type(struct.nodeid)(MyInt32=5)),
+        datatype=ua.NodeId(ua.ObjectIds.BaseDataType),
+    )
+    await _test_xml_var_type(opc, tmpdir, o, "abstract_datatype_struct")
+    await opc.opc.delete_nodes([o])
+
+
 async def test_xml_byte(opc, tmpdir):
     o = await opc.opc.nodes.objects.add_variable(2, "byte", 255, ua.VariantType.Byte)
     dtype = await o.read_data_type()
