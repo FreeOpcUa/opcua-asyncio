@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Collection, Generator
 
     from asyncua.ua.uaprotocol_auto import (
         DataTypeAttributes,
@@ -45,6 +45,20 @@ _HAS_SUBTYPE = ua.NodeId(ua.ObjectIds.HasSubtype)
 _HAS_PROPERTY = ua.NodeId(ua.ObjectIds.HasProperty)
 _HAS_TYPE_DEFINITION = ua.NodeId(ua.ObjectIds.HasTypeDefinition)
 _INDEXED_REFERENCES_MIN = 32
+
+_SIGNED_VARIANT_TYPES = frozenset(
+    {ua.VariantType.SByte, ua.VariantType.Int16, ua.VariantType.Int32, ua.VariantType.Int64}
+)
+_UNSIGNED_VARIANT_TYPES = frozenset(
+    {ua.VariantType.Byte, ua.VariantType.UInt16, ua.VariantType.UInt32, ua.VariantType.UInt64}
+)
+_NUMERIC_VARIANT_TYPES = _SIGNED_VARIANT_TYPES | _UNSIGNED_VARIANT_TYPES | {ua.VariantType.Float, ua.VariantType.Double}
+_ABSTRACT_DATA_TYPE_VARIANT_TYPES: dict[ua.NodeId, frozenset[ua.VariantType]] = {
+    ua.NodeId(ua.ObjectIds.BaseDataType): frozenset(ua.VariantType),
+    ua.NodeId(ua.ObjectIds.Number): _NUMERIC_VARIANT_TYPES,
+    ua.NodeId(ua.ObjectIds.Integer): _SIGNED_VARIANT_TYPES,
+    ua.NodeId(ua.ObjectIds.UInteger): _UNSIGNED_VARIANT_TYPES,
+}
 
 _NODE_ATTRIBUTE_TABLE = tuple(
     (name, int(ua.NodeAttributesMask[name]), ua.AttributeIds[name], vtype, is_array)
@@ -1014,7 +1028,7 @@ class AddressSpace:
             # https://reference.opcfoundation.org/v104/Core/docs/Part4/7.7.1/
             # If the StatusCode indicates an error then the value is to be ignored and the Server shall set it to null.
             value = dataclasses.replace(value, Value=ua.Variant(None, ua.VariantType.Null))
-        elif not self._is_expected_variant_type(value, attval, node):
+        elif not self._is_expected_variant_type(attr, value, attval, node):
             # Only check datatype if no bad StatusCode is set
             return ua.StatusCode(ua.StatusCodes.BadTypeMismatch)
 
@@ -1054,40 +1068,60 @@ class AddressSpace:
                     setattr(back_ref, field, new_name)
                     neighbor._forget_reference_index()
 
-    def _is_expected_variant_type(self, value: ua.DataValue, attval: AttributeValue, node: NodeData) -> bool:
+    def _is_expected_variant_type(
+        self, attr: ua.AttributeIds, value: ua.DataValue, attval: AttributeValue, node: NodeData
+    ) -> bool:
         if attval.value is None or attval.value.Value is None:
             return True  # None data value can be overwritten anytime.
+        if value.Value is None:
+            return True
+
+        declared = self._declared_data_type(node) if attr == ua.AttributeIds.Value else None
+        abstract_types = _ABSTRACT_DATA_TYPE_VARIANT_TYPES.get(declared) if declared is not None else None
+        if abstract_types is not None:
+            return self._accept_variant_type(value, abstract_types)
 
         vtype = attval.value.Value.VariantType
         if vtype == ua.VariantType.Null:
             # Node had a null value, many nodes are initialized with that value
             # we should check what the real type is
-            dtype_av = node.attributes.get(ua.AttributeIds.DataType)
-            if dtype_av is None:
+            if declared is None:
                 return True
-            dtype_attr = dtype_av.value
-            if dtype_attr is None or dtype_attr.Value is None:
-                return True
-            dtype = dtype_attr.Value.Value
-            if (
-                isinstance(dtype, ua.NodeId)
-                and dtype.NamespaceIndex == 0
-                and isinstance(dtype.Identifier, int)
-                and dtype.Identifier <= 25
-                and dtype.Identifier != ua.ObjectIds.BaseDataType
-            ):
-                vtype = ua.VariantType(dtype.Identifier)
+            if self._is_builtin_data_type(declared):
+                vtype = ua.VariantType(declared.Identifier)
             else:
                 # FIXME: should find the correct variant type given data type but
                 # this is a bit complicated so trusting the first write
                 return True
-        if value.Value is None or value.Value.VariantType == vtype:
+        return self._accept_variant_type(value, {vtype})
+
+    @staticmethod
+    def _declared_data_type(node: NodeData) -> ua.NodeId | None:
+        dtype_av = node.attributes.get(ua.AttributeIds.DataType)
+        if dtype_av is None or dtype_av.value is None or dtype_av.value.Value is None:
+            return None
+        dtype = dtype_av.value.Value.Value
+        return dtype if isinstance(dtype, ua.NodeId) else None
+
+    @staticmethod
+    def _is_builtin_data_type(dtype: ua.NodeId) -> bool:
+        return (
+            dtype.NamespaceIndex == 0
+            and isinstance(dtype.Identifier, int)
+            and dtype.Identifier <= 25
+            and dtype.Identifier != ua.ObjectIds.BaseDataType
+        )
+
+    @staticmethod
+    def _accept_variant_type(value: ua.DataValue, accepted: Collection[ua.VariantType]) -> bool:
+        assert value.Value is not None
+        if value.Value.VariantType in accepted:
             return True
         _logger.warning(
             "Write refused: Variant: %s with type %s does not have expected type: %s",
             value.Value,
             value.Value.VariantType,
-            vtype,
+            accepted,
         )
         return False
 
