@@ -709,8 +709,10 @@ class MethodService:
     async def _call(self, method: ua.CallMethodRequest) -> ua.CallMethodResult:
         self.logger.info("Calling: %s", method)
         res = ua.CallMethodResult()
-        if method.ObjectId not in self._aspace or method.MethodId not in self._aspace:
-            res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNodeIdInvalid)
+        if method.ObjectId not in self._aspace:
+            res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNodeIdUnknown)
+        elif method.MethodId not in self._aspace:
+            res.StatusCode = ua.StatusCode(ua.StatusCodes.BadMethodInvalid)
         else:
             node = self._aspace[method.MethodId]
             if node.call is None:
