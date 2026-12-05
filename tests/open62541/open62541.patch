@@ -1,0 +1,35 @@
+diff --git a/plugins/crypto/openssl/ua_pki_openssl.c b/plugins/crypto/openssl/ua_pki_openssl.c
+index 3b98785..cc1ae88 100644
+--- a/plugins/crypto/openssl/ua_pki_openssl.c
++++ b/plugins/crypto/openssl/ua_pki_openssl.c
+@@ -776,7 +776,7 @@ UA_CertificateVerification_VerifyApplicationURI (const UA_CertificateVerificatio
+     for (i = 0; i < sk_GENERAL_NAME_num (pNames); i++) {
+          GENERAL_NAME * value = sk_GENERAL_NAME_value (pNames, i);
+          if (value->type == GEN_URI) {
+-             subjectURI.length = (size_t) (value->d.ia5->length);
++             subjectURI.length = (size_t) ASN1_STRING_length(value->d.ia5);
+              subjectURI.data = (UA_Byte *) UA_malloc (subjectURI.length);
+              if (subjectURI.data == NULL) {
+                  UA_LOG_ERROR(cv->logging, UA_LOGCATEGORY_USERLAND, "Error Empty subjectURI");
+@@ -784,7 +784,7 @@ UA_CertificateVerification_VerifyApplicationURI (const UA_CertificateVerificatio
+                  sk_GENERAL_NAME_pop_free(pNames, GENERAL_NAME_free);
+                  return UA_STATUSCODE_BADSECURITYCHECKSFAILED;
+              }
+-             (void) memcpy (subjectURI.data, value->d.ia5->data, subjectURI.length);
++             (void) memcpy (subjectURI.data, ASN1_STRING_get0_data(value->d.ia5), subjectURI.length);
+              break;
+          }
+ 
+diff --git a/src/server/ua_subscription.h b/src/server/ua_subscription.h
+index 44aed88..8ec7bdf 100644
+--- a/src/server/ua_subscription.h
++++ b/src/server/ua_subscription.h
+@@ -343,7 +343,7 @@ typedef struct UA_ConditionSource UA_ConditionSource;
+ 
+ #define UA_EVENTFILTER_MAXELEMENTS 64 /* Max operator elements */
+ #define UA_EVENTFILTER_MAXOPERANDS 64 /* Max operands per operator */
+-#define UA_EVENTFILTER_MAXSELECT   64 /* Max select clauses */
++#define UA_EVENTFILTER_MAXSELECT   256 /* Max select clauses */
+ 
+ UA_StatusCode
+ UA_MonitoredItem_addEvent(UA_Server *server, UA_MonitoredItem *mon,

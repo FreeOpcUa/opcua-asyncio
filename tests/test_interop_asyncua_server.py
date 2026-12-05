@@ -4,11 +4,13 @@ Interoperability tests of the server against a C client built on open62541.
 Start the example server and run:
 
     (cd examples && uv run python server-example.py)
-    uv run pytest tests/test_open62541_client.py
+    uv run pytest tests/test_interop_asyncua_server.py
 
-The checks live in tests/open62541_client/client.c, one TEST(...) per check. The client is built with
-cmake; open62541 is taken from the system when installed, otherwise downloaded and built on the first run.
-The whole module is skipped when cmake is missing or no server answers at EXAMPLE_SERVER_URL.
+The checks live in tests/open62541/client.c, one TEST(...) per check. The client is built with cmake, which
+downloads and builds open62541 on the first run. The whole module is skipped when cmake is missing or no server
+answers at EXAMPLE_SERVER_URL.
+
+tests/test_interop_asyncua_client.py is the opposite direction: the asyncua client against a third-party server.
 """
 
 import os
@@ -22,7 +24,7 @@ from urllib.parse import urlparse
 import pytest
 
 URL = os.environ.get("EXAMPLE_SERVER_URL", "opc.tcp://localhost:4840/freeopcua/server/")
-CLIENT_DIR = Path(__file__).parent / "open62541_client"
+CLIENT_DIR = Path(__file__).parent / "open62541"
 BUILD_DIR = CLIENT_DIR / "build"
 CHECKS = re.findall(r"^TEST\((\w+)\)", (CLIENT_DIR / "client.c").read_text(), re.MULTILINE)
 RESULT_LINE = re.compile(r"^RESULT (\w+) (.*)$", re.MULTILINE)
