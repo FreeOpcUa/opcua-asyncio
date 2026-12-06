@@ -385,7 +385,17 @@ class HistoryManager:
         return result
 
     def _is_historized(self, nodeid: ua.NodeId) -> bool:
-        return any(node.nodeid == nodeid for node in self._handlers)
+        return any(node.nodeid == nodeid for node in self._handlers) or self._is_marked_historizing(nodeid)
+
+    def _is_marked_historizing(self, nodeid: ua.NodeId) -> bool:
+        aspace = self.iserver.aspace
+        historizing = aspace.read_attribute_value(nodeid, ua.AttributeIds.Historizing)
+        if historizing.Value is not None and historizing.Value.Value is True:
+            return True
+        access_level = aspace.read_attribute_value(nodeid, ua.AttributeIds.AccessLevel)
+        if access_level.Value is None or not isinstance(access_level.Value.Value, int):
+            return False
+        return bool(ua.ua_binary.test_bit(access_level.Value.Value, ua.AccessLevel.HistoryRead))
 
     async def _read_datavalue_history(
         self, rv: ua.HistoryReadValueId, details: ua.ReadRawModifiedDetails
