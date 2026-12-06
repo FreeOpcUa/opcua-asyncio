@@ -313,9 +313,7 @@ class XMLParser:
         elif ntag == "ExpandedNodeId":
             id_el = val_el.find("uax:Identifier", self.ns)
             if id_el is not None:
-                obj.value = ua.NodeId.from_string(id_el.text)
-                if not isinstance(obj.value, ua.ExpandedNodeId):
-                    obj.value = ua.ExpandedNodeId(obj.value.Identifier, obj.value.NamespaceIndex)
+                obj.value = ua.ExpandedNodeId.from_string(id_el.text)
         elif ntag == "ExtensionObject":
             obj.value = self._parse_ext_obj(val_el)
         elif ntag == "LocalizedText":

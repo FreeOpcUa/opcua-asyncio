@@ -135,8 +135,10 @@ def string_to_val(string: str, vtype: Any) -> Any:
         val = string
     elif vtype == ua.VariantType.ByteString:
         val = string.encode(get_string_encoding(), errors="surrogateescape")
-    elif vtype in (ua.VariantType.NodeId, ua.VariantType.ExpandedNodeId):
+    elif vtype == ua.VariantType.NodeId:
         val = ua.NodeId.from_string(string)
+    elif vtype == ua.VariantType.ExpandedNodeId:
+        val = ua.ExpandedNodeId.from_string(string)
     elif vtype == ua.VariantType.QualifiedName:
         val = ua.QualifiedName.from_string(string)
     elif vtype == ua.VariantType.DateTime:

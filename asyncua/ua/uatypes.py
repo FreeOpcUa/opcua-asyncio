@@ -478,6 +478,62 @@ _TWO_BYTE, _FOUR_BYTE, _NUMERIC, _STRING, _GUID, _BYTESTRING = NodeIdType
 
 
 @_keep_slots_pickle_state
+def _parse_nodeid_string(string: str) -> tuple[Any, int, "NodeIdType | None", str | None, int | None]:
+    try:
+        return _split_nodeid_string(string)
+    except ValueError as ex:
+        raise UaStringParsingError(f"Error parsing string {string}", ex) from ex
+
+
+def _split_nodeid_string(string: str) -> tuple[Any, int, "NodeIdType | None", str | None, int | None]:
+    elements = string.split(";")
+    identifier = None
+    namespace = 0
+    ntype = None
+    srv = None
+    nsu = None
+    while elements:
+        el = elements.pop(0)  # consume exactly one part of the node name, left-to-right
+        if not el:
+            continue
+        k, v = el.split("=", 1)
+        k = k.strip()
+        if k == "ns":
+            namespace = int(v.strip())
+        elif k == "i":
+            ntype = NodeIdType.Numeric
+            identifier = int(v.strip())
+        elif k == "s":
+            ntype = NodeIdType.String
+            # As per https://reference.opcfoundation.org/Core/Part3/v105/docs/8.2.4 and https://reference.opcfoundation.org/Core/Part3/v104/docs/8.2.4,
+            # strings may contain arbitrary non-control unicode characters, even semicolons and equals.
+            # We must now consume the whole rest of the identifier.
+            identifier = String(";".join((v, *elements)))
+            elements = []  # consume everything immediately
+        elif k == "g":
+            ntype = NodeIdType.Guid
+            identifier = uuid.UUID(f"urn:uuid:{v}")
+        elif k == "b":
+            ntype = NodeIdType.ByteString
+            if v[0:2] == "0x":
+                # our custom handling, normaly all bytestring nodes are base64
+                identifier = bytes.fromhex(v[2:])
+            else:
+                try:
+                    # this should be the default case base64
+                    identifier = b64decode(v.encode("ascii"))
+                except (binascii.Error, ValueError):
+                    # fallback for backwards compatiblity just use the bytestring
+                    identifier = v.encode("ascii")
+        elif k == "srv":
+            srv = int(v.strip())
+        elif k == "nsu":
+            nsu = v
+    if identifier is None:
+        raise UaStringParsingError(f"Could not find identifier in string: {string}")
+    return identifier, namespace, ntype, nsu, srv
+
+
 @dataclass(eq=False, order=False, slots=True, frozen=True, init=False)
 class NodeId:
     """
@@ -608,60 +664,9 @@ class NodeId:
 
     @staticmethod
     def from_string(string: str) -> NodeId:
-        try:
-            return NodeId._from_string(string)
-        except ValueError as ex:
-            raise UaStringParsingError(f"Error parsing string {string}", ex) from ex
-
-    @staticmethod
-    def _from_string(string: str) -> NodeId:
-        elements = string.split(";")
-        identifier = None
-        namespace = 0
-        ntype = None
-        srv = None
-        nsu = None
-        while elements:
-            el = elements.pop(0)  # consume exactly one part of the node name, left-to-right
-            if not el:
-                continue
-            k, v = el.split("=", 1)
-            k = k.strip()
-            if k == "ns":
-                namespace = int(v.strip())
-            elif k == "i":
-                ntype = NodeIdType.Numeric
-                identifier = int(v.strip())
-            elif k == "s":
-                ntype = NodeIdType.String
-                # As per https://reference.opcfoundation.org/Core/Part3/v105/docs/8.2.4 and https://reference.opcfoundation.org/Core/Part3/v104/docs/8.2.4,
-                # strings may contain arbitrary non-control unicode characters, even semicolons and equals.
-                # We must now consume the whole rest of the identifier.
-                identifier = String(";".join((v, *elements)))
-                elements = []  # consume everything immediately
-            elif k == "g":
-                ntype = NodeIdType.Guid
-                identifier = uuid.UUID(f"urn:uuid:{v}")
-            elif k == "b":
-                ntype = NodeIdType.ByteString
-                if v[0:2] == "0x":
-                    # our custom handling, normaly all bytestring nodes are base64
-                    identifier = bytes.fromhex(v[2:])
-                else:
-                    try:
-                        # this should be the default case base64
-                        identifier = b64decode(v.encode("ascii"))
-                    except (binascii.Error, ValueError):
-                        # fallback for backwards compatiblity just use the bytestring
-                        identifier = v.encode("ascii")
-            elif k == "srv":
-                srv = int(v.strip())
-            elif k == "nsu":
-                nsu = v
-        if identifier is None:
-            raise UaStringParsingError(f"Could not find identifier in string: {string}")
+        identifier, namespace, ntype, nsu, srv = _parse_nodeid_string(string)
         if nsu is not None or srv is not None:
-            return ExpandedNodeId(identifier, namespace, ntype, NamespaceUri=nsu, ServerIndex=srv)
+            raise UaStringParsingError(f"{string} is an ExpandedNodeId, use ExpandedNodeId.from_string")
         return NodeId(identifier, namespace, ntype)
 
     def to_string(self) -> str:
@@ -778,6 +783,11 @@ class ExpandedNodeId(NodeId):
         _set_server_index(self, ServerIndex)
 
     def to_string(self) -> str:
+    @staticmethod
+    def from_string(string: str) -> ExpandedNodeId:
+        identifier, namespace, ntype, nsu, srv = _parse_nodeid_string(string)
+        return ExpandedNodeId(identifier, namespace, ntype, NamespaceUri=nsu, ServerIndex=srv or 0)
+
         nid_string = NodeId.to_string(self)
         string = [nid_string]
         if self.ServerIndex:

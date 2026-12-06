@@ -271,7 +271,7 @@ def test_nodeid_nsu():
     n2 = nodeid_from_binary(ua.utils.Buffer(data))
     assert n1 == n2
     string = n1.to_string()
-    n3 = ua.NodeId.from_string(string)
+    n3 = ua.ExpandedNodeId.from_string(string)
     assert n1 == n3
 
 
@@ -632,8 +632,6 @@ def test_nodeid_string():
     assert nid == ua.NodeId.from_string("i=45; ns=10")
     assert nid != ua.NodeId.from_string("i=45; ns=11")
     assert nid != ua.NodeId.from_string("i=5; ns=10")
-    # not sure the next one is correct...
-    assert nid == ua.NodeId.from_string("i=45; ns=10; srv=3")
     nid1 = ua.NodeId("myid.mynodeid", 7)
     assert nid1 == ua.NodeId.from_string("ns=7; s=myid.mynodeid")
     # with pytest.raises(ua.UaError):
@@ -2181,3 +2179,20 @@ def test_generated_events_declare_variant_types_for_all_fields() -> None:
     for event_class in IMPLEMENTED_EVENTS.values():
         for name, datatype in event_class().data_types.items():
             assert isinstance(datatype, ua.VariantType), f"{event_class.__name__}.{name}"
+
+
+def test_nodeid_from_string_rejects_expanded_nodeid_strings() -> None:
+    with pytest.raises(ua.UaStringParsingError):
+        ua.NodeId.from_string("i=45;nsu=urn:a")
+    with pytest.raises(ua.UaStringParsingError):
+        ua.NodeId.from_string("i=45;srv=3")
+
+
+def test_expanded_nodeid_from_string_always_returns_an_expanded_nodeid() -> None:
+    plain = ua.ExpandedNodeId.from_string("ns=2;i=45")
+    full = ua.ExpandedNodeId.from_string("ns=2;i=45;srv=3;nsu=urn:a")
+
+    assert type(plain) is ua.ExpandedNodeId
+    assert plain == ua.ExpandedNodeId(45, 2)
+    assert full == ua.ExpandedNodeId(45, 2, NamespaceUri="urn:a", ServerIndex=3)
+

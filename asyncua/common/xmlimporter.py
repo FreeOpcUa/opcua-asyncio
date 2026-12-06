@@ -560,7 +560,7 @@ class XmlImporter:
                     if hasattr(ua.ObjectIds, v2):
                         obj2 = ua.NodeId(getattr(ua.ObjectIds, v2))
                     else:
-                        obj2 = ua.NodeId.from_string(v2)
+                        obj2 = atttype.from_string(v2)
                     fargs[attname] = self._migrate_ns(obj2)
                     break
         elif issubclass(atttype, uuid.UUID):  # a Guid is encoded as <String>...</String> inside the field
