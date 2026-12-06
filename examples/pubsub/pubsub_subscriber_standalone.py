@@ -10,7 +10,7 @@ from asyncua.pubsub.udp import UdpSettings
 
 # This Parameter must match the Publisher Settings!
 CFG = {
-    "PublisherID": ua.Variant(ua.UInt16(1)),
+    "PublisherID": ua.Variant.from_python(ua.UInt16(1)),
     "WriterId": ua.UInt16(1),
     "DataSetWriterId": ua.UInt16(32),
     "url": "opc.udp://239.0.0.1:4840",

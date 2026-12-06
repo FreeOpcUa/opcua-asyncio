@@ -160,7 +160,7 @@ async def test_server_method(server):
 
     o = server.nodes.objects
     v = await o.add_method(3, "Method1", func, [ua.VariantType.Int64], [ua.VariantType.Int64])
-    result = await o.call_method(v, ua.Variant(2.1))
+    result = await o.call_method(v, ua.Variant.from_python(2.1))
     assert result == 4.2
 
 
@@ -201,7 +201,9 @@ async def test_method_called_with_wrong_argument_type_is_refused(server):
         request = ua.CallMethodRequest(o.nodeid, m.nodeid, list(values))
         return (await server.iserver.isession.call([request]))[0]
 
-    result = await call(ua.Variant(1.5, ua.VariantType.Double), ua.Variant("x"), ua.Variant("y"))
+    result = await call(
+        ua.Variant(1.5, ua.VariantType.Double), ua.Variant.from_python("x"), ua.Variant.from_python("y")
+    )
     assert result.StatusCode.value == ua.StatusCodes.BadInvalidArgument
     assert [code.value for code in result.InputArgumentResults] == [
         ua.StatusCodes.BadTypeMismatch,
@@ -210,7 +212,7 @@ async def test_method_called_with_wrong_argument_type_is_refused(server):
     ]
     assert called == []
 
-    result = await call(ua.Variant("x"), ua.Variant(3, ua.VariantType.Int16), ua.Variant(2.5))
+    result = await call(ua.Variant.from_python("x"), ua.Variant(3, ua.VariantType.Int16), ua.Variant.from_python(2.5))
     assert result.StatusCode.is_good()
     assert called == ["x"]
 
@@ -968,7 +970,7 @@ async def test_loading_shelf(tmp_path: Path):
     id = ua.NodeIds.Server_ServerStatus_SecondsTillShutdown
     sh = shelve.open(str(demo_shelf_file), "w", writeback=True)
     obj = sh[id.to_string()]
-    obj.attributes[ua.AttributeIds.Value].value = ua.DataValue(123)
+    obj.attributes[ua.AttributeIds.Value].value = ua.DataValue.from_python(123)
     sh[id.to_string()] = obj  # reassign to ensure re-pickling
     nod = obj.attributes[ua.AttributeIds.Value]
     sh.close()
@@ -1195,7 +1197,7 @@ async def test_duplicate_property_check_on_a_node_with_many_references(server: S
     await add_duplicate("Prop7")
 
     await props[8].write_attribute(
-        ua.AttributeIds.BrowseName, ua.DataValue(ua.Variant(ua.QualifiedName("Renamed", idx)))
+        ua.AttributeIds.BrowseName, ua.DataValue(ua.Variant.from_python(ua.QualifiedName("Renamed", idx)))
     )
     await add_duplicate("Renamed")
     await parent.add_property(idx, "Prop8", 8)

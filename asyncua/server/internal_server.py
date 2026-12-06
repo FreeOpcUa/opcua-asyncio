@@ -351,7 +351,7 @@ class InternalServer:
         """
         Set attribute Historizing of node to True and start storing data for history
         """
-        await node.write_attribute(ua.AttributeIds.Historizing, ua.DataValue(True))
+        await node.write_attribute(ua.AttributeIds.Historizing, ua.DataValue(ua.Variant.boolean(True)))
         await node.set_attr_bit(ua.AttributeIds.AccessLevel, ua.AccessLevel.HistoryRead)
         await node.set_attr_bit(ua.AttributeIds.UserAccessLevel, ua.AccessLevel.HistoryRead)
         await self.history_manager.historize_data_change(node, period, count)
@@ -360,7 +360,7 @@ class InternalServer:
         """
         Set attribute Historizing of node to False and stop storing data for history
         """
-        await node.write_attribute(ua.AttributeIds.Historizing, ua.DataValue(False))
+        await node.write_attribute(ua.AttributeIds.Historizing, ua.DataValue(ua.Variant.boolean(False)))
         await node.unset_attr_bit(ua.AttributeIds.AccessLevel, ua.AccessLevel.HistoryRead)
         await node.unset_attr_bit(ua.AttributeIds.UserAccessLevel, ua.AccessLevel.HistoryRead)
         await self.history_manager.dehistorize(node)

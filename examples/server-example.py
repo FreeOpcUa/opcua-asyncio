@@ -98,12 +98,12 @@ async def main():
             await myarrayvar.write_value(var)
             await mydevice_var.write_value("Running")
             await myevgen.trigger(message="This is BaseEvent")
-            await server.write_attribute_value(myvar.nodeid, ua.DataValue(0.9))
+            await server.write_attribute_value(myvar.nodeid, ua.DataValue.from_python(0.9))
 
             try:
                 while True:
                     await asyncio.sleep(0.1)
-                    await server.write_attribute_value(myvar.nodeid, ua.DataValue(sin(time.time())))
+                    await server.write_attribute_value(myvar.nodeid, ua.DataValue.from_python(sin(time.time())))
             finally:
                 consumer.cancel()
 

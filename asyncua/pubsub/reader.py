@@ -189,7 +189,7 @@ class DataSetReader(PubSubInformationModel):
                 v = unpack_uatype(VariantType(vt), buf)
                 values.append(
                     DataValue(
-                        v,
+                        Variant(v, VariantType(vt)),
                         status_to_status_code(header.Status),
                         SourceTimestamp=None,
                         ServerTimestamp=header.Timestamp,
@@ -248,7 +248,7 @@ class DataSetReader(PubSubInformationModel):
         await parent.add_reference(reader_obj, NodeId(Int32(ObjectIds.HasDataSetReader)))
         await parent.delete_reference(reader_obj, ObjectIds.HasComponent)
         # @FIXME currently the datatype is wrong in the AddressSpace! Need to change schema generator
-        await self.set_node_value("0:PublisherId", Variant(str(self._cfg.PublisherId)))
+        await self.set_node_value("0:PublisherId", Variant.from_python(str(self._cfg.PublisherId)))
         await self.set_node_value("0:WriterGroupId", self._cfg.WriterGroupId)
         await self.set_node_value("0:DataSetMetaData", self._cfg.DataSetMetaData)
         await self.set_node_value("0:DataSetFieldContentMask", self._cfg.DataSetFieldContentMask)
@@ -349,7 +349,7 @@ class ReaderGroup(PubSubInformationModel):
             await reader._init_information_model(self._node, self._server)
 
     async def handle_msg(self, msg: UadpNetworkMessage) -> None:
-        pubid = Variant(msg.Header.PublisherId)
+        pubid = Variant.from_python(msg.Header.PublisherId)
         if msg.GroupHeader is not None:
             writer_group_id = msg.GroupHeader.WriterGroupId
         else:

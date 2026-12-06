@@ -87,9 +87,9 @@ class UdpSettings:
     def get_key_value(self) -> list[KeyValuePair]:
         kvs = []
         if self.TTL is not None:
-            kvs.append(KeyValuePair(QualifiedName("ttl"), Variant(self.TTL)))
-        kvs.append(KeyValuePair(QualifiedName("reuse"), Variant(self.Reuse)))
-        kvs.append(KeyValuePair(QualifiedName("loopback"), Variant(self.Loopback)))
+            kvs.append(KeyValuePair(QualifiedName("ttl"), Variant.from_python(self.TTL)))
+        kvs.append(KeyValuePair(QualifiedName("reuse"), Variant.from_python(self.Reuse)))
+        kvs.append(KeyValuePair(QualifiedName("loopback"), Variant.from_python(self.Loopback)))
         return kvs
 
     def create_socket(

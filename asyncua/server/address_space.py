@@ -724,6 +724,8 @@ class NodeManagementService:
             value = getattr(node_attributes, name)
             if name == "DataTypeDefinition" and not isinstance(value, ua.DataTypeDefinition):
                 variant = ua.Variant(None, ua.VariantType.Null)
+            elif name == "Value":
+                variant = ua.Variant(value.Value, value.VariantType, is_array=False)
             else:
                 variant = ua.Variant(value, vtype, is_array=is_array)
             if name == "Value" and add_timestamps:

@@ -181,7 +181,7 @@ def _arg_to_variant(
         val = ptype(val)
     if varianttype:
         return ua.Variant(val, varianttype)
-    return ua.Variant(val)
+    return ua.Variant.from_python(val)
 
 
 def _val_to_variant(val: str, args: argparse.Namespace) -> ua.Variant:

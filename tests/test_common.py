@@ -684,12 +684,12 @@ async def test_variant_array_variable_data_type(opc):
     mixed = await objects.add_variable(
         3,
         "mixedvariantarray",
-        ua.Variant([ua.Variant.int32(1), ua.Variant("a")], ua.VariantType.Variant),
+        ua.Variant([ua.Variant.int32(1), ua.Variant.from_python("a")], ua.VariantType.Variant),
     )
     assert ua.NodeIds.BaseDataType == await empty.read_data_type()
     assert ua.NodeIds.BaseDataType == await mixed.read_data_type()
     assert [] == await empty.read_value()
-    assert [ua.Variant.int32(1), ua.Variant("a")] == await mixed.read_value()
+    assert [ua.Variant.int32(1), ua.Variant.from_python("a")] == await mixed.read_value()
     await opc.opc.delete_nodes([empty, mixed])
 
 
@@ -833,7 +833,7 @@ async def test_bad_node(opc):
 
 async def test_value(opc):
     o = opc.opc.nodes.objects
-    var = ua.Variant(ua.Double(1.98))
+    var = ua.Variant.from_python(ua.Double(1.98))
     v = await o.add_variable(3, "VariableValue", var)
     assert 1.98 == await v.read_value()
     dvar = ua.DataValue(var)
@@ -863,7 +863,7 @@ async def test_write_value(opc):
 
 async def test_write_value_statuscode_bad(opc):
     o = opc.opc.nodes.objects
-    var = ua.Variant("Some value that should not be set!")
+    var = ua.Variant.from_python("Some value that should not be set!")
     dvar = ua.DataValue(None, StatusCode=ua.StatusCode.BadDeviceFailure)
     v = await o.add_variable(3, "VariableValueBad", var)
     await v.write_value(dvar)
@@ -936,13 +936,13 @@ async def test_method_no_arg(opc):
 async def test_method_array(opc):
     o = opc.opc.nodes.objects
     m = await o.get_child("2:ServerMethodArray")
-    result = await o.call_method(m, "sin", ua.Variant(math.pi))
+    result = await o.call_method(m, "sin", ua.Variant.from_python(math.pi))
     assert result < 0.01
     with pytest.raises(ua.UaStatusCodeError) as exc_info:
-        await o.call_method(m, "cos", ua.Variant(math.pi))
+        await o.call_method(m, "cos", ua.Variant.from_python(math.pi))
     assert ua.StatusCodes.BadInvalidArgument == exc_info.type.code
     with pytest.raises(ua.UaStatusCodeError) as exc_info:
-        await o.call_method(m, "panic", ua.Variant(math.pi))
+        await o.call_method(m, "panic", ua.Variant.from_python(math.pi))
     assert ua.StatusCodes.BadOutOfMemory == exc_info.type.code
 
 

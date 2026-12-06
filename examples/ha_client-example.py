@@ -66,7 +66,7 @@ async def server_var_update(server, myvar):
     """
     while True:
         await asyncio.sleep(1)
-        await server.write_attribute_value(myvar.nodeid, ua.DataValue(time.time()))
+        await server.write_attribute_value(myvar.nodeid, ua.DataValue.from_python(time.time()))
 
 
 async def main():

@@ -1043,8 +1043,7 @@ class Variant:
     """
     Create an OPC-UA Variant object.
     if no argument a Null Variant is created.
-    if not variant type is given, attempts to guess type from python type
-    if a variant is given as value, the new objects becomes a copy of the argument
+    A value needs its VariantType; Variant.from_python guesses it from the python type.
 
     :ivar Value:
     :vartype Value: Any supported type
@@ -1069,18 +1068,12 @@ class Variant:
             else:
                 object.__setattr__(self, "is_array", False)
 
-        if isinstance(self.Value, Variant):
-            object.__setattr__(self, "VariantType", self.Value.VariantType)
-            object.__setattr__(self, "Value", self.Value.Value)
-
         if not isinstance(self.VariantType, (VariantType, VariantTypeCustom)):
-            if self.VariantType is None:
-                object.__setattr__(self, "VariantType", self._guess_type(self.Value))
-            else:
-                if hasattr(VariantType, self.VariantType.__name__):
-                    object.__setattr__(self, "VariantType", VariantType[self.VariantType.__name__])
-                else:
-                    raise ValueError("VariantType argument must be an instance of VariantType")
+            if self.VariantType is not None or self.Value is not None:
+                raise UaError(
+                    f"Variant needs a VariantType, got {self.VariantType!r}; use Variant.from_python to guess it"
+                )
+            object.__setattr__(self, "VariantType", VariantType.Null)
 
         if self.Value is None and not self.is_array:
             # only some types of Variants can be NULL when not in an array
@@ -1342,8 +1335,10 @@ class DataValue:
     def __post_init__(
         self,
     ) -> None:
-        if not isinstance(self.Value, Variant):
-            object.__setattr__(self, "Value", Variant(self.Value))
+        if self.Value is None:
+            object.__setattr__(self, "Value", Variant())
+        elif not isinstance(self.Value, Variant):
+            raise UaError("DataValue needs a Variant, use DataValue.from_python for a python value")
 
     def to_python(self) -> Any:
         return None if self.Value is None else self.Value.Value

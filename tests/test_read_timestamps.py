@@ -18,7 +18,7 @@ async def test_value_stored_without_timestamp_is_read_with_server_timestamp_on_r
     server, timestamps: ua.TimestampsToReturn, expected: bool
 ) -> None:
     node = await server.nodes.objects.add_variable(2, f"NoTimestamp{timestamps.name}", 1.0)
-    await server.write_attribute_value(node.nodeid, ua.DataValue(2.0))
+    await server.write_attribute_value(node.nodeid, ua.DataValue.from_python(2.0))
     read_value = ua.ReadValueId(NodeId=node.nodeid, AttributeId=ua.AttributeIds.Value)
     params = ua.ReadParameters(TimestampsToReturn=timestamps, NodesToRead=[read_value])
     [value] = await server.iserver.isession.read(params)

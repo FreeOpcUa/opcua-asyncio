@@ -297,7 +297,7 @@ class PubSubConnection(PubSubInformationModel):
         await parent_pubsub.delete_reference(con_var, ObjectIds.HasComponent)
         await self._init_node(con_var, server)
         # @FIXME currently the datatype is wrong in the AddressSpace! Need to change schema generator
-        await self.set_node_value("0:PublisherId", Variant(str(self._cfg.PublisherId)))
+        await self.set_node_value("0:PublisherId", Variant.from_python(str(self._cfg.PublisherId)))
         await self.set_node_value("0:TransportProfileUri", self._cfg.TransportProfileUri)
         await self.set_node_value(
             "0:ConnectionProperties",

@@ -113,7 +113,7 @@ if __name__ == "__main__":
             myarrayvar.write_value(var)
             mydevice_var.write_value("Running")
             myevgen.trigger(message="This is BaseEvent")
-            server.write_attribute_value(myvar.nodeid, ua.DataValue(9.9))
+            server.write_attribute_value(myvar.nodeid, ua.DataValue.from_python(9.9))
 
             embed()
             vup.stop()

@@ -12,7 +12,7 @@ from asyncua import Node, Server, pubsub, ua
 # This Parameter must match the Publisher Settings!
 @dataclass
 class PubSubCFG:
-    PublisherID: ua.Variant = field(default_factory=lambda: ua.Variant(ua.UInt16(1)))
+    PublisherID: ua.Variant = field(default_factory=lambda: ua.Variant.from_python(ua.UInt16(1)))
     WriterId: ua.UInt16 = field(default_factory=lambda: ua.UInt16(1))
     DataSetWriterId: ua.UInt16 = field(default_factory=lambda: ua.UInt16(32))
     Url: str = "opc.udp://239.0.0.1:4840"

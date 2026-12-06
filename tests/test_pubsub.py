@@ -51,14 +51,16 @@ def _get_test_msg() -> UadpNetworkMessage:
     datasets = [
         UadpDataSetVariant(
             Header=UadpDataSetMessageHeader(True, UInt16(5), DateTime.now(UTC), None, UInt16(StatusCodes.Good)),
-            Data=[Variant(123), Variant(True), Variant("1234565456")],
+            Data=[Variant.from_python(123), Variant.from_python(True), Variant.from_python("1234565456")],
         ),
         UadpDataSetDataValue(
             Header=UadpDataSetMessageHeader(True, UInt16(5), DateTime.now(UTC), None, UInt16(StatusCodes.Good)),
             Data=[
-                DataValue(Variant(123), StatusCode(UInt32(StatusCodes.Good)), None, DateTime.now(UTC)),
-                DataValue(Variant(True), StatusCode(UInt32(StatusCodes.Good)), None, DateTime.now(UTC)),
-                DataValue(Variant("1234565456"), StatusCode(UInt32(StatusCodes.Good)), None, DateTime.now(UTC)),
+                DataValue(Variant.from_python(123), StatusCode(UInt32(StatusCodes.Good)), None, DateTime.now(UTC)),
+                DataValue(Variant.from_python(True), StatusCode(UInt32(StatusCodes.Good)), None, DateTime.now(UTC)),
+                DataValue(
+                    Variant.from_python("1234565456"), StatusCode(UInt32(StatusCodes.Good)), None, DateTime.now(UTC)
+                ),
                 DataValue(None, StatusCode(UInt32(StatusCodes.BadNodeIdUnknown)), None, DateTime.now(UTC)),
             ],
         ),
@@ -143,10 +145,10 @@ async def test_full_simple():
     pds = await create_published_dataset()
     source = pds.get_source()
     source.datasources["Simple"] = {
-        "Int32": DataValue(Variant(Int32(1))),
-        "String": DataValue(Variant("0")),
-        "Bool": DataValue(Variant(True)),
-        "ArrayInt16": DataValue(Variant([UInt16(123), UInt16(234)])),
+        "Int32": DataValue(Variant.from_python(Int32(1))),
+        "String": DataValue(Variant.from_python("0")),
+        "Bool": DataValue(Variant.from_python(True)),
+        "ArrayInt16": DataValue(Variant.from_python([UInt16(123), UInt16(234)])),
     }
     sink = OnDataReceived()
     pub_writer = pubsub.WriterGroup.new_uadp(
@@ -167,7 +169,7 @@ async def test_full_simple():
         reader=[
             DataSetReader.new(
                 name="SimpleDataSetReader",
-                publisherId=Variant(CFG["PublisherId"]),
+                publisherId=Variant.from_python(CFG["PublisherId"]),
                 writer_group_id=CFG["WriterGroupId"],
                 dataset_writer_id=CFG["DataSetWriterId"],
                 meta=await pds.get_meta(),
@@ -189,10 +191,12 @@ async def test_full_simple():
         await asyncio.sleep(0.5)
         for x in range(10):
             i32 = Int32(x)
-            source.datasources["Simple"]["Int32"] = DataValue(Variant(i32))
-            source.datasources["Simple"]["String"] = DataValue(Variant(str(i32)))
-            source.datasources["Simple"]["Bool"] = DataValue(Variant((i32 % 2) > 0))
-            source.datasources["Simple"]["ArrayInt16"] = DataValue(Variant([UInt16(1), UInt16(2), UInt16(3)]))
+            source.datasources["Simple"]["Int32"] = DataValue(Variant.from_python(i32))
+            source.datasources["Simple"]["String"] = DataValue(Variant.from_python(str(i32)))
+            source.datasources["Simple"]["Bool"] = DataValue(Variant.from_python((i32 % 2) > 0))
+            source.datasources["Simple"]["ArrayInt16"] = DataValue(
+                Variant.from_python([UInt16(1), UInt16(2), UInt16(3)])
+            )
             await asyncio.sleep(0.2)
             for key in source.datasources:
                 assert source.datasources[key] == sink.values[key]
@@ -238,7 +242,7 @@ async def test_datasource_and_subscribed_dataset(
     server: Server, pubsub_dest_nodes: list[Node], pusbsub_src_nodes: list[Node]
 ):
     ps = await server.get_pubsub()
-    pubid = Variant(UInt32(1))
+    pubid = Variant.from_python(UInt32(1))
     writer_group_id = UInt16(2)
     datasetwriter_id = UInt16(32)
     dataset = pubsub.DataSetMeta.Create(String("Simple"))
@@ -328,7 +332,7 @@ async def test_dataset_writer_seq_no_wraps_at_uint16_max():
     dataset.add_field(pubsub.DataSetField.CreateScalar(String("Val"), VariantType.Int32))
     pds = pubsub.PublishedDataSet.Create(String("Test"), dataset)
     source = pds.get_source()
-    source.datasources["Test"] = {"Val": DataValue(Variant(Int32(42)))}
+    source.datasources["Test"] = {"Val": DataValue(Variant.from_python(Int32(42)))}
 
     msg1 = await writer.generate_uadp_dataset(pds)
     assert writer._seq_no == 65535
@@ -414,7 +418,7 @@ async def test_raw_dataset_status_is_status_code():
     dataset = DataSetMeta.Create(String("Raw"))
     dataset.add_field(pubsub.DataSetField.CreateScalar(String("Val"), VariantType.Int32))
     reader = DataSetReader.new(
-        publisherId=Variant(UInt16(1)),
+        publisherId=Variant.from_python(UInt16(1)),
         writer_group_id=UInt16(1),
         dataset_writer_id=UInt16(1),
         meta=dataset,

@@ -97,7 +97,7 @@ def test_expanded_nodeid_without_uri_and_server_index_decodes_as_expanded_nodeid
 
 @pytest.mark.parametrize("nodeid", [ua.TwoByteNodeId(7), ua.FourByteNodeId(7, 2), ua.StringNodeId("a", 2)])
 def test_variant_guesses_nodeid_type_for_nodeid_subclasses(nodeid: ua.NodeId) -> None:
-    v = ua.Variant(nodeid)
+    v = ua.Variant.from_python(nodeid)
     assert v.VariantType == ua.VariantType.NodeId
     v2 = variant_from_binary(ua.utils.Buffer(variant_to_binary(v)))
     assert v2.Value == nodeid
@@ -455,7 +455,7 @@ def test_variant_dimensions():
         [[1.0, 1.0, 1.0, 1.0], [2.0, 2.0, 2.0, 2.0], [3.0, 3.0, 3.0, 3.0]],
         [[5.0, 5.0, 5.0, 5.0], [7.0, 8.0, 9.0, 01.0], [1.0, 1.0, 1.0, 1.0]],
     ]
-    v = ua.Variant(arry)
+    v = ua.Variant.from_python(arry)
     assert [2, 3, 4] == v.Dimensions
     v2 = variant_from_binary(ua.utils.Buffer(variant_to_binary(v)))
     assert v == v2
@@ -532,7 +532,7 @@ def test_diagnostic_info_rejects_excessive_nesting():
 
 
 def test_nested_values_within_limit_decode():
-    v = ua.Variant(ua.Variant(ua.Variant(1, ua.VariantType.Int32)))
+    v = ua.Variant(1, ua.VariantType.Int32)
     assert variant_from_binary(ua.utils.Buffer(variant_to_binary(v))) == v
     kvp = variant_from_binary(ua.utils.Buffer(_nested_key_value_pairs(5)))
     for _ in range(5):
@@ -726,7 +726,7 @@ def test_extension_object():
     assert type(obj) is type(obj2)
     assert obj.UserName == obj2.UserName
     assert obj.Password == obj2.Password
-    v1 = ua.Variant(obj)
+    v1 = ua.Variant.from_python(obj)
     v2 = variant_from_binary(ua.utils.Buffer(variant_to_binary(v1)))
     assert type(v1) is type(v2)
     assert v1.VariantType == v2.VariantType
@@ -895,11 +895,11 @@ def test_qualified_name():
 
 
 def test_datavalue():
-    dv = ua.DataValue(123, SourceTimestamp=datetime.now(UTC))
-    assert dv.Value == ua.Variant(123)
+    dv = ua.DataValue.from_python(123, source_timestamp=datetime.now(UTC))
+    assert dv.Value == ua.Variant.from_python(123)
     assert type(dv.Value) is ua.Variant
-    dv = ua.DataValue("abc", SourceTimestamp=datetime.now(UTC))
-    assert dv.Value == ua.Variant("abc")
+    dv = ua.DataValue.from_python("abc", source_timestamp=datetime.now(UTC))
+    assert dv.Value == ua.Variant.from_python("abc")
     assert isinstance(dv.SourceTimestamp, datetime)
 
 
@@ -908,18 +908,16 @@ def test_variant():
     assert dv.Value is True
     assert isinstance(dv.Value, bool)
     now = datetime.now(UTC)
-    v = ua.Variant(now)
+    v = ua.Variant.from_python(now)
     assert v.Value == now
     assert v.VariantType == ua.VariantType.DateTime
     v2 = variant_from_binary(ua.utils.Buffer(variant_to_binary(v)))
     assert v.Value == v2.Value
     assert v.VariantType == v2.VariantType
-    # commonity method:
-    assert v == ua.Variant(v)
 
 
 def test_variant_array():
-    v = ua.Variant([1, 2, 3, 4, 5])
+    v = ua.Variant.from_python([1, 2, 3, 4, 5])
     assert v.Value[1] == 2
     # assert v.VarianType, ua.VariantType.Int64) # we do not care, we should aonly test for sutff that matter
     v2 = variant_from_binary(ua.utils.Buffer(variant_to_binary(v)))
@@ -928,7 +926,7 @@ def test_variant_array():
     assert v2.Dimensions is None
 
     now = datetime.now(UTC)
-    v = ua.Variant([now])
+    v = ua.Variant.from_python([now])
     assert v.Value[0] == now
     assert v.VariantType == ua.VariantType.DateTime
     v2 = variant_from_binary(ua.utils.Buffer(variant_to_binary(v)))
@@ -938,7 +936,7 @@ def test_variant_array():
 
 
 def test_variant_array_dim():
-    v = ua.Variant([1, 2, 3, 4, 5, 6], Dimensions=[2, 3])
+    v = ua.Variant.array(ua.VariantType.Int64, [1, 2, 3, 4, 5, 6], [2, 3])
     assert v.Value[1] == 2
     assert v.Dimensions == [2, 3]
 
@@ -1038,7 +1036,7 @@ def test_where_clause():
     op.BrowsePath.append(ua.QualifiedName("property", 2))
     el.FilterOperands.append(op)
     for i in range(10):
-        op = ua.LiteralOperand(Value=ua.Variant(i))
+        op = ua.LiteralOperand(Value=ua.Variant.from_python(i))
         el.FilterOperands.append(op)
     el.FilterOperator = ua.FilterOperator.InList
     cf.Elements.append(el)
@@ -1077,7 +1075,7 @@ def test_identity():
 
 def test_variant_intenum():
     ase = ua.AxisScaleEnumeration(ua.AxisScaleEnumeration.Linear)  # Just pick an existing IntEnum class
-    vAse = ua.Variant(ase)
+    vAse = ua.Variant.from_python(ase)
     assert vAse.VariantType == ua.VariantType.Int32
 
 
@@ -1611,21 +1609,17 @@ def test_list_of_subtyped_structures_roundtrip():
 
 
 def test_builtin_type_variant():
-    v = ua.Variant(ua.Int16(4))
+    v = ua.Variant.from_python(ua.Int16(4))
     assert v.VariantType == ua.VariantType.Int16
-    v = ua.Variant(ua.UInt64(4))
+    v = ua.Variant.from_python(ua.UInt64(4))
     assert v.VariantType == ua.VariantType.UInt64
     b = variant_to_binary(v)
     v2 = variant_from_binary(ua.utils.Buffer(b))
     assert v == v2
-    v = ua.Variant(ua.Byte(4))
+    v = ua.Variant.from_python(ua.Byte(4))
     assert v.VariantType == ua.VariantType.Byte
-    v = ua.Variant(ua.ByteString(b"hj"))
+    v = ua.Variant.from_python(ua.ByteString(b"hj"))
     assert v.VariantType == ua.VariantType.ByteString
-    v = ua.Variant(4, ua.Byte)
-    assert v.VariantType == ua.VariantType.Byte
-    v = ua.Variant(None, ua.String)
-    assert v.VariantType == ua.VariantType.String
 
 
 def test_option_set_size():
@@ -1846,13 +1840,13 @@ async def test_absolute_deadband_compares_against_last_reported_value() -> None:
     "dv",
     [
         ua.DataValue(ua.Variant.double(1.5)),
-        ua.DataValue(ua.Variant(True), SourceTimestamp=datetime.now(UTC), ServerPicoseconds=3),
-        ua.DataValue(ua.Variant("text"), StatusCode=ua.StatusCode.UncertainLastUsableValue),
+        ua.DataValue(ua.Variant.from_python(True), SourceTimestamp=datetime.now(UTC), ServerPicoseconds=3),
+        ua.DataValue(ua.Variant.from_python("text"), StatusCode=ua.StatusCode.UncertainLastUsableValue),
         ua.DataValue(ua.Variant(None, ua.VariantType.Null), StatusCode=ua.StatusCode.BadNoData),
         ua.DataValue(ua.Variant([1, 2, 3], ua.VariantType.Int32)),
         ua.DataValue(ua.Variant([[1, 2], [3, 4]], ua.VariantType.Int32)),
-        ua.DataValue(ua.Variant(ua.Argument(Name="a"))),
-        ua.DataValue(ua.Variant(ua.NodeId(4, 2))),
+        ua.DataValue(ua.Variant.from_python(ua.Argument(Name="a"))),
+        ua.DataValue(ua.Variant.from_python(ua.NodeId(4, 2))),
     ],
 )
 def test_monitored_item_snapshot_is_an_independent_equal_copy(dv: ua.DataValue) -> None:
@@ -1914,7 +1908,7 @@ def test_statuscode_is_frozen():
     )
     assert pickle.loads(pickled_before_freeze) == status
     assert status.__getstate__() == (None, {"value": status.value})
-    assert variant_to_binary(ua.Variant(status)) == b"\x13\x00\x00\x34\x80"
+    assert variant_to_binary(ua.Variant.from_python(status)) == b"\x13\x00\x00\x34\x80"
 
 
 _GUID = uuid.UUID("12345678-1234-5678-1234-567812345678")
@@ -2024,7 +2018,7 @@ def test_statuscode_constants_are_declared_for_type_checkers():
 def test_statuscode_constants_do_not_change_instances():
     assert not hasattr(ua.StatusCode(), "__dict__")
     assert ua_binary.get_safe_type_hints(ua.StatusCode, {"ua": ua}) == {"value": ua.UInt32}
-    value = ua.DataValue(ua.Variant(1.5), ua.StatusCode.BadNodeIdUnknown)
+    value = ua.DataValue(ua.Variant.from_python(1.5), ua.StatusCode.BadNodeIdUnknown)
     assert struct_from_binary(ua.DataValue, ua.utils.Buffer(struct_to_binary(value))) == value
 
 
@@ -2037,10 +2031,10 @@ def test_statuscode_from_name():
 
 def test_to_python():
     assert ua.Variant(3, ua.VariantType.Int32).to_python() == 3
-    assert ua.Variant([1.5, 2.5]).to_python() == [1.5, 2.5]
+    assert ua.Variant.from_python([1.5, 2.5]).to_python() == [1.5, 2.5]
     assert ua.Variant().to_python() is None
-    assert ua.DataValue(ua.Variant("a")).to_python() == "a"
-    assert ua.DataValue(5).to_python() == 5
+    assert ua.DataValue(ua.Variant.from_python("a")).to_python() == "a"
+    assert ua.DataValue.from_python(5).to_python() == 5
     assert ua.DataValue().to_python() is None
     empty = ua.DataValue()
     empty.Value = None
@@ -2231,3 +2225,20 @@ def test_argument_scalar_and_array() -> None:
     assert (scalar.Name, scalar.DataType, scalar.ValueRank) == ("count", ua.NodeIds.Int32, -1)
     assert (array.Name, array.ValueRank, array.ArrayDimensions) == (None, 1, [0])
     assert struct_from_binary(ua.Argument, ua.utils.Buffer(struct_to_binary(array))).ValueRank == 1
+
+
+def test_variant_needs_a_variant_type_for_a_value() -> None:
+    assert ua.Variant().VariantType == ua.VariantType.Null
+    assert ua.Variant(None).VariantType == ua.VariantType.Null
+    with pytest.raises(ua.UaError):
+        ua.Variant(3)
+    with pytest.raises(ua.UaError):
+        ua.Variant(4, ua.Byte)
+    with pytest.raises(ua.UaError):
+        ua.Variant(ua.Variant(3, ua.VariantType.Int64))
+
+
+def test_datavalue_needs_a_variant() -> None:
+    assert ua.DataValue().Value == ua.Variant()
+    with pytest.raises(ua.UaError):
+        ua.DataValue(3)

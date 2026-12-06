@@ -66,7 +66,7 @@ def test_write_index_range_in_a_string() -> None:
 )
 def test_write_index_range_errors(patch: object, index_range: str, status: int) -> None:
     with pytest.raises(IndexRangeError) as error:
-        write_index_range(ARRAY, ua.DataValue(ua.Variant(patch)), index_range)
+        write_index_range(ARRAY, ua.DataValue(ua.Variant.from_python(patch)), index_range)
     assert error.value.code == status
 
 

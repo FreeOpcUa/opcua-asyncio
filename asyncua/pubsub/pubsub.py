@@ -177,6 +177,6 @@ class PubSub(PubSubInformationModel):
         cfg = PubSubConfigurationDataType(
             [pds._data for pds in self._pds], [con._cfg for con in self._con], self._enabled
         )
-        data = to_binary(UABinaryFileDataType, UABinaryFileDataType(Body=Variant(cfg)))
+        data = to_binary(UABinaryFileDataType, UABinaryFileDataType(Body=Variant.from_python(cfg)))
         async with await anyio.open_file(file, mode="wb") as f:
             await f.write(data)

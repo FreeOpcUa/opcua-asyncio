@@ -275,7 +275,7 @@ async def test_subscription_monitored_item(opc: Opc):
 
     # modify v1 and check we get value
     # Instead of  v1.write_value([5]) use the datavalue to prevent setting a source stamp
-    await v1.write_value(ua.DataValue([5]))
+    await v1.write_value(ua.DataValue.from_python([5]))
 
     # first change will trigger an event (now the new sourcetimestamp becomes not set)
     node, val, _data = await myhandler.result()
@@ -284,7 +284,7 @@ async def test_subscription_monitored_item(opc: Opc):
     myhandler.reset()  # reset future object
 
     # second update; again use the datavalue to prevent setting a source stamp
-    await v1.write_value(ua.DataValue([6]))
+    await v1.write_value(ua.DataValue.from_python([6]))
 
     # seccond change will trigger based on value (no change in sourcetimestamp)
     node, val, _data = await myhandler.result()
@@ -942,7 +942,7 @@ async def test_events_CustomEvent_CustomFilter(opc):
     el = ua.ContentFilterElement()
     el.FilterOperator = ua.FilterOperator.OfType
     op = ua.LiteralOperand()
-    op.Value = ua.Variant(etype.nodeid)  # Define type
+    op.Value = ua.Variant.from_python(etype.nodeid)  # Define type
     el.FilterOperands.append(op)
     efilter.WhereClause.Elements.append(el)
     # Create Subscription

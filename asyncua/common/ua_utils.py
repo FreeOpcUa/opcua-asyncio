@@ -31,7 +31,7 @@ def value_to_datavalue(val: Any, varianttype: ua.VariantType | None = None) -> u
         return val
     if isinstance(val, ua.Variant):
         return ua.DataValue(val, SourceTimestamp=datetime.now(UTC))
-    return ua.DataValue(ua.Variant(val, varianttype), SourceTimestamp=datetime.now(UTC))
+    return ua.DataValue.from_python(val, varianttype, source_timestamp=datetime.now(UTC))
 
 
 def val_to_string(val: Any, truncate: bool = False) -> str:

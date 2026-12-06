@@ -441,7 +441,7 @@ async def test_xml_string(opc, tmpdir):
 
 async def test_xml_string_with_null_description(opc, tmpdir):
     o = await opc.opc.nodes.objects.add_variable(2, "xmlstring", "mystring")
-    await o.write_attribute(ua.AttributeIds.Description, ua.DataValue(ua.Variant(ua.LocalizedText())))
+    await o.write_attribute(ua.AttributeIds.Description, ua.DataValue(ua.Variant.from_python(ua.LocalizedText())))
     o2 = await _test_xml_var_type(opc, tmpdir, o, "string")
     assert await o.read_description() == await o2.read_description()
     await opc.opc.delete_nodes([o, o2])
@@ -765,15 +765,15 @@ async def _test_xml_var_type(opc, tmpdir, node: Node, typename: str, test_equali
     "datatype, value",
     [
         (ua.ObjectIds.BaseDataType, ua.Variant(5, ua.VariantType.Int32)),
-        (ua.ObjectIds.BaseDataType, ua.Variant("text")),
-        (ua.ObjectIds.BaseDataType, ua.Variant(ua.LocalizedText("text", "en"))),
+        (ua.ObjectIds.BaseDataType, ua.Variant.from_python("text")),
+        (ua.ObjectIds.BaseDataType, ua.Variant.from_python(ua.LocalizedText("text", "en"))),
         (ua.ObjectIds.BaseDataType, ua.Variant([1, 2, 3], ua.VariantType.UInt16)),
-        (ua.ObjectIds.BaseDataType, ua.Variant(ua.Range(1.0, 2.0))),
-        (ua.ObjectIds.Number, ua.Variant(1.5)),
+        (ua.ObjectIds.BaseDataType, ua.Variant.from_python(ua.Range(1.0, 2.0))),
+        (ua.ObjectIds.Number, ua.Variant.from_python(1.5)),
         (ua.ObjectIds.Integer, ua.Variant(-7, ua.VariantType.Int64)),
         (ua.ObjectIds.UInteger, ua.Variant(7, ua.VariantType.UInt32)),
-        (ua.ObjectIds.Structure, ua.Variant([ua.Range(1.0, 2.0), ua.Range(3.0, 4.0)])),
-        (ua.ObjectIds.Structure, ua.Variant([ua.Argument(Name="arg"), ua.EUInformation(UnitId=3)])),
+        (ua.ObjectIds.Structure, ua.Variant.from_python([ua.Range(1.0, 2.0), ua.Range(3.0, 4.0)])),
+        (ua.ObjectIds.Structure, ua.Variant.from_python([ua.Argument(Name="arg"), ua.EUInformation(UnitId=3)])),
     ],
 )
 async def test_xml_var_with_abstract_datatype(opc, tmpdir, datatype, value):
@@ -791,7 +791,7 @@ async def test_xml_var_with_abstract_datatype_custom_struct(opc, tmpdir):
     o = await opc.opc.nodes.objects.add_variable(
         idx,
         "abstract_datatype_struct",
-        ua.Variant(ua.get_type(struct.nodeid)(MyInt32=5)),
+        ua.Variant.from_python(ua.get_type(struct.nodeid)(MyInt32=5)),
         datatype=ua.NodeId(ua.ObjectIds.BaseDataType),
     )
     await _test_xml_var_type(opc, tmpdir, o, "abstract_datatype_struct")

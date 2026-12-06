@@ -42,7 +42,7 @@ class State:
 
     def __init__(self, id: Any, name: str | None = None, number: int | None = None, node: Node | None = None) -> None:
         if id is not None:
-            self.id: Any = ua.Variant(id)
+            self.id: Any = ua.Variant.from_python(id)
         else:
             self.id = (
                 id  # in this case it needs to be added with add_state which takes the nodeid returen from add_state
@@ -70,7 +70,7 @@ class Transition:
 
     def __init__(self, id: Any, name: str | None = None, number: int | None = None, node: Node | None = None) -> None:
         if id is not None:
-            self.id: Any = ua.Variant(id)
+            self.id: Any = ua.Variant.from_python(id)
         else:
             self.id = id
         self.name = name

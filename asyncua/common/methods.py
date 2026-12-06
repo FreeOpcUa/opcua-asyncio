@@ -130,6 +130,6 @@ def to_variant(*args: Any) -> list[ua.Variant]:
     uaargs: list[ua.Variant] = []
     for arg in args:
         if not isinstance(arg, ua.Variant):
-            arg = ua.Variant(arg)
+            arg = ua.Variant.from_python(arg)
         uaargs.append(arg)
     return uaargs

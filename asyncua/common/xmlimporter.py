@@ -603,10 +603,12 @@ class XmlImporter:
             if hasattr(ua.ua_binary.Primitives, vtype):
                 return ua.Variant(obj.value, getattr(ua.VariantType, vtype))
             if vtype == "LocalizedText":
-                return ua.Variant([ua.LocalizedText(Text=item["Text"], Locale=item["Locale"]) for item in obj.value])
+                return ua.Variant.from_python(
+                    [ua.LocalizedText(Text=item["Text"], Locale=item["Locale"]) for item in obj.value]
+                )
             if vtype in ["ExpandedNodeId", "QualifiedName", "XmlElement", "StatusCode"]:
-                return ua.Variant(obj.value)
-            return ua.Variant([getattr(ua, vtype)(v) for v in obj.value])
+                return ua.Variant.from_python(obj.value)
+            return ua.Variant.from_python([getattr(ua, vtype)(v) for v in obj.value])
         if obj.valuetype == "ExtensionObject":
             extobj = await self._make_ext_obj(obj.value)
             return ua.Variant(extobj, getattr(ua.VariantType, obj.valuetype))
@@ -618,7 +620,7 @@ class XmlImporter:
             ltext = ua.LocalizedText(**dict(obj.value))
             return ua.Variant(ltext, ua.VariantType.LocalizedText)
         if obj.valuetype == "NodeId":
-            return ua.Variant(ua.NodeId.from_string(obj.value))
+            return ua.Variant.nodeid(ua.NodeId.from_string(obj.value))
         return ua.Variant(obj.value, getattr(ua.VariantType, obj.valuetype))
 
     async def add_variable_type(self, obj, no_namespace_migration=False):

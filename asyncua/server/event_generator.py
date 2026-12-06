@@ -97,7 +97,7 @@ class EventGenerator:
         """
         Trigger the event. This will send a notification to all subscribed clients
         """
-        self.event.EventId = ua.Variant(uuid.uuid4().hex.encode("utf-8"), ua.VariantType.ByteString)
+        self.event.EventId = uuid.uuid4().hex.encode("utf-8")
         if time_attr:
             self.event.Time = time_attr
         else:

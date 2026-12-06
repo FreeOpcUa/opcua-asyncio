@@ -28,25 +28,25 @@ def init_data_source(source: pubsub.PubSubDataSource):
     source.datasources["Simple"] = {}
     # Create the values for the Dataset
     source.datasources["Simple"]["Int32"] = ua.DataValue(
-        ua.Variant(ua.Int32(1)),
+        ua.Variant.from_python(ua.Int32(1)),
         ua.StatusCode(ua.status_codes.StatusCodes.Good),
         ua.DateTime.utcnow(),
         ua.DateTime.utcnow(),
     )
     source.datasources["Simple"]["String"] = ua.DataValue(
-        ua.Variant("0"),
+        ua.Variant.from_python("0"),
         ua.StatusCode(ua.status_codes.StatusCodes.Good),
         ua.DateTime.utcnow(),
         ua.DateTime.utcnow(),
     )
     source.datasources["Simple"]["Bool"] = ua.DataValue(
-        ua.Variant(True),
+        ua.Variant.from_python(True),
         ua.StatusCode(ua.status_codes.StatusCodes.Good),
         ua.DateTime.utcnow(),
         ua.DateTime.utcnow(),
     )
     source.datasources["Simple"]["ArrayInt16"] = ua.DataValue(
-        ua.Variant([ua.UInt16(123), ua.UInt16(234)]),
+        ua.Variant.from_python([ua.UInt16(123), ua.UInt16(234)]),
         ua.StatusCode(ua.status_codes.StatusCodes.Good),
         ua.DateTime.utcnow(),
         ua.DateTime.utcnow(),
@@ -86,18 +86,18 @@ async def main():
             i32 += 1
             # Update all Values
             source.datasources["Simple"]["Int32"] = ua.DataValue(
-                i32, SourceTimestamp=datetime.now(), ServerTimestamp=datetime.now()
+                ua.Variant.int32(i32), SourceTimestamp=datetime.now(), ServerTimestamp=datetime.now()
             )
             source.datasources["Simple"]["String"] = ua.DataValue(
-                str(i32), SourceTimestamp=datetime.now(), ServerTimestamp=datetime.now()
+                ua.Variant.string(str(i32)), SourceTimestamp=datetime.now(), ServerTimestamp=datetime.now()
             )
             source.datasources["Simple"]["Bool"] = ua.DataValue(
-                (i32 % 2) > 0,
+                ua.Variant.boolean((i32 % 2) > 0),
                 SourceTimestamp=datetime.now(),
                 ServerTimestamp=datetime.now(),
             )
             source.datasources["Simple"]["ArrayInt16"] = ua.DataValue(
-                Variant([ua.UInt16(1), ua.UInt16(2), ua.UInt16(3)]),
+                Variant.from_python([ua.UInt16(1), ua.UInt16(2), ua.UInt16(3)]),
                 SourceTimestamp=datetime.now(),
                 ServerTimestamp=datetime.now(),
             )
