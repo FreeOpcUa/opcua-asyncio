@@ -500,6 +500,48 @@ def test_reshape_rejects_oversized_dimensions():
         _reshape([1, 2, 3], [50_000_000])
 
 
+def _nested_key_value_pairs(levels: int) -> bytes:
+    # KeyValuePair.Value is a Variant, so a Variant can hold an ExtensionObject that holds a Variant.
+    encoding_id = nodeid_to_binary(ua.NodeId(ua.ObjectIds.KeyValuePair_Encoding_DefaultBinary))
+    data = b"\x00"
+    for _ in range(levels):
+        body = b"\x00\x00\xff\xff\xff\xff" + data  # QualifiedName(0, None), then Value
+        data = b"\x16" + encoding_id + b"\x01" + ua_binary.Primitives.Int32.pack(len(body)) + body
+    return data
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(b"\x18" * 20_000 + b"\x00", id="variant-in-variant"),
+        pytest.param(b"\x98\x01\x00\x00\x00" * 20_000 + b"\x00", id="variant-array-in-variant"),
+        pytest.param(b"\x17\x01" * 20_000 + b"\x00", id="datavalue-in-variant"),
+        pytest.param(_nested_key_value_pairs(2_000), id="extensionobject-in-variant"),
+    ],
+)
+def test_variant_rejects_excessive_nesting(data):
+    with pytest.raises(ua.UaError, match="MAX_DECODE_NESTING_DEPTH"):
+        variant_from_binary(ua.utils.Buffer(data))
+    assert ua_binary._decode_depth.value == 0
+
+
+def test_diagnostic_info_rejects_excessive_nesting():
+    with pytest.raises(ua.UaError, match="MAX_DECODE_NESTING_DEPTH"):
+        struct_from_binary(ua.DiagnosticInfo, ua.utils.Buffer(b"\x40" * 20_000 + b"\x00"))
+    assert ua_binary._decode_depth.value == 0
+
+
+def test_nested_values_within_limit_decode():
+    v = ua.Variant(ua.Variant(ua.Variant(1, ua.VariantType.Int32)))
+    assert variant_from_binary(ua.utils.Buffer(variant_to_binary(v))) == v
+    kvp = variant_from_binary(ua.utils.Buffer(_nested_key_value_pairs(5)))
+    for _ in range(5):
+        kvp = kvp.Value.Value
+    assert kvp == ua.Variant()
+    diag = struct_from_binary(ua.DiagnosticInfo, ua.utils.Buffer(b"\x40" * 50 + b"\x00"))
+    assert diag.InnerDiagnosticInfo is not None
+
+
 def test_custom_variant():
     with pytest.raises(ua.UaError):
         v = ua.Variant(b"ljsdfljds", ua.VariantTypeCustom(89))

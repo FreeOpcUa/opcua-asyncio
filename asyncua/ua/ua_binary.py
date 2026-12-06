@@ -9,6 +9,7 @@ import functools
 import logging
 import struct
 import sys
+import threading
 import typing
 import uuid
 from collections.abc import Callable, Iterable, Sequence
@@ -673,6 +674,37 @@ def _scalar_variant_without_checks(value: Any, vtype: ua.VariantType | ua.Varian
     return variant
 
 
+MAX_DECODE_NESTING_DEPTH: int = 100
+"""Upper bound on how deep decoded values may nest.
+
+A Variant can hold a Variant or a DataValue, an ExtensionObject body can hold a
+Variant, and a DiagnosticInfo can hold an InnerDiagnosticInfo. Each level costs
+only a few bytes, so without a bound a small message raises RecursionError deep
+inside decoding. Override at import time if you legitimately exchange more deeply
+nested values.
+"""
+
+
+class _DecodeDepth(threading.local):
+    # Per thread is enough: decoding never awaits, so tasks cannot interleave inside it.
+    value = 0
+
+
+_decode_depth = _DecodeDepth()
+
+
+def _nested_decode(deserialize: Callable[..., T], *args: Any) -> T:
+    # Only the decode steps that can nest call this; scalars and primitive arrays never touch the counter.
+    depth = _decode_depth.value
+    if depth >= MAX_DECODE_NESTING_DEPTH:
+        raise UaError(f"Decoded value nests deeper than MAX_DECODE_NESTING_DEPTH={MAX_DECODE_NESTING_DEPTH}")
+    _decode_depth.value = depth + 1
+    try:
+        return deserialize(*args)
+    finally:
+        _decode_depth.value = depth
+
+
 def variant_from_binary(data: Buffer | IO) -> ua.Variant:
     dimensions = None
     array = False
@@ -680,10 +712,14 @@ def variant_from_binary(data: Buffer | IO) -> ua.Variant:
     int_type = encoding & 0b00111111
     vtype = _VARIANT_TYPES[int_type] if int_type <= 25 else ua.datatype_to_varianttype(int_type)
     if test_bit(encoding, 7):
-        value = unpack_uatype_array(vtype, data)
+        unpack = unpack_uatype_array
         array = True
     else:
-        value = unpack_uatype(vtype, data)
+        unpack = unpack_uatype
+    if int_type == 23 or int_type == 24:  # DataValue or Variant: the value holds a Variant
+        value = _nested_decode(unpack, vtype, data)
+    else:
+        value = unpack(vtype, data)
     if test_bit(encoding, 6):
         dimensions = unpack_uatype_array(ua.VariantType.Int32, data)
         if value is not None:
@@ -745,7 +781,7 @@ def extensionobject_from_binary(data: Buffer) -> Any:
         cls = ua.extension_objects_by_typeid[typeid]
         if body is None:
             raise UaError(f"parsing ExtensionObject {cls.__name__} without data")
-        return from_binary(cls, body)
+        return _nested_decode(from_binary, cls, body)
     if body is not None:
         body_data = body.read(len(body))
     else:
@@ -834,7 +870,7 @@ def _create_type_deserializer(uatype: Any, dataclazz: type) -> Callable[[Buffer 
         # Self-recursive scalar field (e.g. DiagnosticInfo.InnerDiagnosticInfo): defer the
         # inner deserializer lookup until decode time so building the outer deserializer
         # doesn't infinitely re-enter.
-        return lambda data: _create_dataclass_deserializer(uatype)(data)
+        return lambda data: _nested_decode(_create_dataclass_deserializer(uatype), data)
     if hasattr(ua.VariantType, uatype.__name__):
         vtype = getattr(ua.VariantType, uatype.__name__)
         return _create_uatype_deserializer(vtype)
