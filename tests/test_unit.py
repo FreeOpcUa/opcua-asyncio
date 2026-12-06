@@ -135,6 +135,17 @@ def test_variant_empty_list():
     assert v2.Dimensions == [0]
 
 
+def test_variant_empty_list_without_explicit_type():
+    v = ua.Variant([])
+    assert v.VariantType == ua.VariantType.Null
+    assert v.is_array
+
+    data = variant_to_binary(v)
+    v2 = variant_from_binary(ua.utils.Buffer(data))
+    assert v2.Value == []
+    assert v2.is_array
+
+
 def test_custom_structs(tmpdir):
     c = StructGenerator()
     c.make_model_from_file(EXAMPLE_BSD_PATH)

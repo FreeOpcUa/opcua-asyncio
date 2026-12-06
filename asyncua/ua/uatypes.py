@@ -1198,12 +1198,9 @@ class Variant:
         return cls(None, VariantType.Null)
 
     def _guess_type(self, val: Any) -> _VariantTypeUnion:
-        error_val = None
-        if isinstance(val, (list, tuple)):
-            error_val = val
         while isinstance(val, (list, tuple)):
             if len(val) == 0:
-                raise UaError(f"could not guess UA type of variable {error_val}")
+                return VariantType.Null
             val = val[0]
         # now check if this is one our buildin types
         type_name = type(val).__name__
