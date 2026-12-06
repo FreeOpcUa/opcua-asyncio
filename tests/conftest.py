@@ -77,6 +77,9 @@ class ServerProcess(Process):
         await add_server_methods(srv)
         await add_server_custom_enum_struct(srv)
         async with srv:
+            await srv.historize_node_data_change(
+                await srv.nodes.objects.add_variable("ns=2;s=Historized", "Historized", 0), count=10
+            )
             with self.cond:
                 self.cond.notify_all()
             while not self.stop_ev.is_set():

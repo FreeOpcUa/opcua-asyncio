@@ -10,6 +10,7 @@ from asyncua.tools import uacall, uaclient, uadiscover, uahistoryread, uals, uar
 
 ROOT_NODE = "i=85"
 RW_NODE = "i=3078"
+HISTORIZED_NODE = "ns=2;s=Historized"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
@@ -28,7 +29,7 @@ def test_cli_tools(running_server):
     tool_opts[uaread] = rw_opts
     tool_opts[uals] = rw_opts
     tool_opts[uawrite] = write_opts
-    tool_opts[uahistoryread] = rw_opts
+    tool_opts[uahistoryread] = [*default_opts, "-n", HISTORIZED_NODE]
     tool_opts[uaclient] = default_opts
     tool_opts[uadiscover] = default_opts
     tool_opts[uacall] = call_opts
@@ -42,9 +43,7 @@ def test_cli_tools(running_server):
                     exception = future.exception()
                     # py3.6 returns SystemExit(0,)
                     str_exp = repr(exception).replace(",", "")
-                    # i=3078 is not historized, so reading its history fails
-                    expected = "SystemExit(1)" if tool is uahistoryread else "SystemExit(0)"
-                    assert str_exp == expected
+                    assert str_exp == "SystemExit(0)"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
