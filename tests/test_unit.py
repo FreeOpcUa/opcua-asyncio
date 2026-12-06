@@ -426,6 +426,20 @@ def test_string_to_variant_localized_text_with_none2():
     assert obj == string_to_val(string, ua.VariantType.LocalizedText)
 
 
+@pytest.mark.parametrize(
+    "obj",
+    [
+        ua.LocalizedText("my name is ..."),
+        ua.LocalizedText("my name is ...", "en-US"),
+        ua.LocalizedText(None, "en-US"),
+        ua.LocalizedText(),
+        ua.LocalizedText("it's mine", "en-US"),
+    ],
+)
+def test_string_to_val_localized_text_roundtrip(obj):
+    assert obj == string_to_val(val_to_string(obj), ua.VariantType.LocalizedText)
+
+
 def test_string_to_val_xml_element():
     string = "<p> titi toto </p>"
     obj = ua.XmlElement(string)

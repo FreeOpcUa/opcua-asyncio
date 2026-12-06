@@ -912,10 +912,9 @@ class LocalizedText:
 
     @staticmethod
     def from_string(string: str) -> LocalizedText:
-        m = re.match(r"^LocalizedText\(Locale='(.*)', Text='(.*)'\)$", string)
+        m = re.match(r"""^LocalizedText\(Locale=(None|'.*'|".*"), Text=(None|'.*'|".*")\)$""", string)
         if m:
-            text = m.group(2) if m.group(2) != str(None) else None
-            locale = m.group(1) if m.group(1) != str(None) else None
+            locale, text = (None if group.strip("'\"") == str(None) else group[1:-1] for group in m.groups())
             return LocalizedText(Text=text, Locale=locale)
         return LocalizedText(string)
 
