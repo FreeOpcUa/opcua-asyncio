@@ -227,7 +227,7 @@ class AttributeService:
         wants_server_timestamp = params.TimestampsToReturn in (ua.TimestampsToReturn.Server, ua.TimestampsToReturn.Both)
         res: list[ua.DataValue] = []
         for readvalue in params.NodesToRead:
-            denial = None if user.role == UserRole.Admin else self._read_denial(readvalue)
+            denial = self.read_denial(readvalue, user)
             if denial is not None:
                 res.append(ua.DataValue(StatusCode=ua.StatusCode(denial)))
                 continue
@@ -263,6 +263,11 @@ class AttributeService:
                 dv = dataclasses.replace(dv, ServerTimestamp=datetime.now(UTC), ServerPicoseconds=None)
             res.append(await self._aspace.write_attribute_value(writevalue.NodeId, writevalue.AttributeId, dv))
         return res
+
+    def read_denial(self, readvalue: ua.ReadValueId, user: User) -> int | None:
+        if user.role == UserRole.Admin:
+            return None
+        return self._read_denial(readvalue)
 
     def _read_denial(self, readvalue: ua.ReadValueId) -> int | None:
         if readvalue.AttributeId != ua.AttributeIds.Value or not self._is_variable(readvalue.NodeId):

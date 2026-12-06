@@ -299,7 +299,9 @@ class InternalSession(AbstractSession):
         self, params: ua.CreateMonitoredItemsParameters
     ) -> list[ua.MonitoredItemCreateResult]:
         """Returns Future"""
-        subscription_result = await self.subscription_service.create_monitored_items(params)
+        subscription_result = await self.subscription_service.create_monitored_items(
+            params, lambda readvalue: self.iserver.attribute_service.read_denial(readvalue, self.user)
+        )
         await self.iserver.callback_service.dispatch(
             CallbackType.ItemSubscriptionCreated, ServerItemCallback(params, subscription_result, None, self.external)
         )

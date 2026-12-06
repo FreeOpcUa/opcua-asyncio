@@ -7,6 +7,7 @@ from __future__ import annotations
 import copy
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from logging import Logger
 from typing import TYPE_CHECKING, Any
@@ -73,6 +74,9 @@ class MonitoredItemValues:
         return self.old_dvalue
 
 
+ReadDenial = Callable[[ua.ReadValueId], int | None]
+
+
 class MonitoredItemService:
     """
     Implements monitored item service for one subscription
@@ -94,14 +98,14 @@ class MonitoredItemService:
         self.delete_monitored_items([mdata.monitored_item_id for mdata in self._monitored_items.values()])
 
     async def create_monitored_items(
-        self, params: ua.CreateMonitoredItemsParameters
+        self, params: ua.CreateMonitoredItemsParameters, read_denial: ReadDenial | None = None
     ) -> list[ua.MonitoredItemCreateResult]:
         results: list[ua.MonitoredItemCreateResult] = []
         for item in params.ItemsToCreate:
             if item.ItemToMonitor.AttributeId == ua.AttributeIds.EventNotifier:
                 result = self._create_events_monitored_item(item)
             else:
-                result = await self._create_data_change_monitored_item(item)
+                result = await self._create_data_change_monitored_item(item, read_denial)
             results.append(result)
         return results
 
@@ -183,7 +187,7 @@ class MonitoredItemService:
         return result
 
     async def _create_data_change_monitored_item(
-        self, params: ua.MonitoredItemCreateRequest
+        self, params: ua.MonitoredItemCreateRequest, read_denial: ReadDenial | None
     ) -> ua.MonitoredItemCreateResult:
         self.logger.info(
             "request to subscribe to datachange for node %s and attribute %s",
@@ -192,6 +196,10 @@ class MonitoredItemService:
         )
 
         result, mdata = self._make_monitored_item_common(params)
+        denial = read_denial(params.ItemToMonitor) if read_denial is not None else None
+        if denial is not None:
+            result.StatusCode = ua.StatusCode(denial)
+            return result
         result.StatusCode, handle = self.aspace.add_datachange_callback(
             params.ItemToMonitor.NodeId, params.ItemToMonitor.AttributeId, self.datachange_callback
         )

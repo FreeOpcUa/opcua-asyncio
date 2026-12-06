@@ -14,6 +14,7 @@ from asyncua.common import uamethod, utils
 
 from .address_space import AddressSpace
 from .internal_subscription import InternalSubscription
+from .monitored_item_service import ReadDenial
 
 if TYPE_CHECKING:
     from .internal_server import InternalServer
@@ -134,12 +135,14 @@ class SubscriptionService:
         return len(self.subscriptions), results
 
     async def create_monitored_items(
-        self, params: ua.CreateMonitoredItemsParameters
+        self, params: ua.CreateMonitoredItemsParameters, read_denial: ReadDenial | None = None
     ) -> list[ua.MonitoredItemCreateResult]:
         self.logger.info("create monitored items")
         if params.SubscriptionId not in self.subscriptions:
             raise utils.ServiceError(ua.StatusCodes.BadSubscriptionIdInvalid)
-        return await self.subscriptions[params.SubscriptionId].monitored_item_srv.create_monitored_items(params)
+        return await self.subscriptions[params.SubscriptionId].monitored_item_srv.create_monitored_items(
+            params, read_denial
+        )
 
     def modify_monitored_items(self, params: ua.ModifyMonitoredItemsParameters) -> list[ua.MonitoredItemModifyResult]:
         self.logger.info("modify monitored items")
