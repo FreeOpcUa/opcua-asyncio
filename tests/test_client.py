@@ -148,6 +148,28 @@ async def test_read_value_respects_the_access_levels(server, client):
         await client.get_node(f.nodeid).read_value()
 
 
+async def test_monitored_item_respects_the_access_levels(server, client):
+    f = await server.nodes.objects.add_folder(3, "monitored_item_respects_the_access_levels")
+    write_only = await f.add_variable(3, "write_only", 1)
+    await write_only.write_attribute(
+        ua.AttributeIds.AccessLevel, ua.DataValue(ua.Variant(ua.AccessLevel.CurrentWrite.mask, ua.VariantType.Byte))
+    )
+    user_denied = await f.add_variable(3, "user_denied", 2)
+    await user_denied.write_attribute(ua.AttributeIds.UserAccessLevel, ua.DataValue(ua.Variant(0, ua.VariantType.Byte)))
+    readable = await f.add_variable(3, "readable", 3)
+
+    sub = await client.create_subscription(50, None)
+    with pytest.raises(ua.uaerrors.BadNotReadable):
+        await sub.subscribe_data_change(client.get_node(write_only.nodeid))
+    with pytest.raises(ua.uaerrors.BadUserAccessDenied):
+        await sub.subscribe_data_change(client.get_node(user_denied.nodeid))
+    await sub.subscribe_data_change(client.get_node(readable.nodeid))
+    await sub.delete()
+    internal_sub = await server.create_subscription(50, None)
+    await internal_sub.subscribe_data_change(write_only)
+    await internal_sub.delete()
+
+
 @pytest.mark.parametrize(
     ("datatype", "initial", "accepted", "refused"),
     [
