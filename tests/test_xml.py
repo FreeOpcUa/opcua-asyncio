@@ -919,6 +919,37 @@ async def test_xml_struct_bytestring_fields(opc, tmpdir):
     await opc.opc.delete_nodes([node2])
 
 
+async def test_xml_struct_with_struct_array_field(opc, tmpdir):
+    idx = 1
+    item, _ = await new_struct(
+        opc.opc,
+        idx,
+        "MyArrayItem",
+        [
+            new_struct_field("A", ua.VariantType.Int32),
+            new_struct_field("Names", ua.VariantType.String, array=True),
+        ],
+    )
+    await new_struct(
+        opc.opc,
+        idx,
+        "MyArrayHolder",
+        [
+            new_struct_field("Items", item, array=True),
+            new_struct_field("Single", item),
+        ],
+    )
+    await opc.opc.load_data_type_definitions()
+    value = ua.MyArrayHolder(
+        Items=[ua.MyArrayItem(A=1, Names=["x", "y"]), ua.MyArrayItem(A=2, Names=["z"])],
+        Single=ua.MyArrayItem(A=3, Names=["w"]),
+    )
+    valnode = await opc.opc.nodes.objects.add_variable(idx, "my_array_holder", ua.Variant.extension_object(value))
+    node2 = await _test_xml_var_type(opc, tmpdir, valnode, "struct_with_struct_array")
+    assert (await node2.read_value()) == value
+    await opc.opc.delete_nodes([node2])
+
+
 async def test_xml_struct_guid_fields(opc, tmpdir):
     idx = 1
     await new_struct(
