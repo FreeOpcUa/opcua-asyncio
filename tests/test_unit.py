@@ -2196,3 +2196,38 @@ def test_expanded_nodeid_from_string_always_returns_an_expanded_nodeid() -> None
     assert plain == ua.ExpandedNodeId(45, 2)
     assert full == ua.ExpandedNodeId(45, 2, NamespaceUri="urn:a", ServerIndex=3)
 
+
+def test_variant_from_python_guesses_like_the_constructor() -> None:
+    assert ua.Variant.from_python(3.4) == ua.Variant(3.4, ua.VariantType.Double)
+    assert ua.Variant.from_python(3) == ua.Variant(3, ua.VariantType.Int64)
+    assert ua.Variant.from_python([1, 2]).is_array
+    assert ua.Variant.from_python(3, ua.VariantType.UInt16).VariantType == ua.VariantType.UInt16
+    with pytest.raises(ua.UaError):
+        ua.Variant.from_python(ua.Variant(3, ua.VariantType.Int64))
+
+
+def test_variant_array_keeps_type_for_an_empty_list() -> None:
+    empty = ua.Variant.array(ua.VariantType.Double, [])
+    matrix = ua.Variant.array(ua.VariantType.Int32, [1, 2, 3, 4], [2, 2])
+
+    assert (empty.VariantType, empty.Value, empty.is_array) == (ua.VariantType.Double, [], True)
+    assert matrix.Dimensions == [2, 2]
+    assert variant_from_binary(ua.utils.Buffer(variant_to_binary(empty))) == empty
+
+
+def test_datavalue_from_python() -> None:
+    now = datetime.now(UTC)
+    dv = ua.DataValue.from_python(3, ua.VariantType.Int16, source_timestamp=now)
+
+    assert dv.Value == ua.Variant(3, ua.VariantType.Int16)
+    assert dv.SourceTimestamp == now
+    assert ua.DataValue.from_python("a").Value.VariantType == ua.VariantType.String
+
+
+def test_argument_scalar_and_array() -> None:
+    scalar = ua.Argument.scalar(ua.NodeIds.Int32, "count")
+    array = ua.Argument.array(ua.NodeIds.Double)
+
+    assert (scalar.Name, scalar.DataType, scalar.ValueRank) == ("count", ua.NodeIds.Int32, -1)
+    assert (array.Name, array.ValueRank, array.ArrayDimensions) == (None, 1, [0])
+    assert struct_from_binary(ua.Argument, ua.utils.Buffer(struct_to_binary(array))).ValueRank == 1

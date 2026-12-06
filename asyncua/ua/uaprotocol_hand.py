@@ -1,7 +1,7 @@
 import struct
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 from asyncua.common import utils
 from asyncua.ua import uaprotocol_auto as auto
@@ -280,6 +280,14 @@ class ViewAttributes(auto.ViewAttributes):
 @dataclass(slots=True)
 class Argument(auto.Argument):
     ValueRank: auto.Int32 = -1
+
+    @classmethod
+    def scalar(cls, datatype: uatypes.NodeId, name: str | None = None) -> Self:
+        return cls(Name=name, DataType=datatype, ValueRank=uatypes.ValueRank.Scalar)
+
+    @classmethod
+    def array(cls, datatype: uatypes.NodeId, name: str | None = None) -> Self:
+        return cls(Name=name, DataType=datatype, ValueRank=uatypes.ValueRank.OneDimension, ArrayDimensions=[0])
 
 
 @dataclass(slots=True)

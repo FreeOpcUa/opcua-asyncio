@@ -11,6 +11,7 @@ import re
 import types
 import uuid
 from base64 import b64decode, b64encode
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import IntEnum
@@ -477,7 +478,6 @@ class NodeIdType(IntEnum):
 _TWO_BYTE, _FOUR_BYTE, _NUMERIC, _STRING, _GUID, _BYTESTRING = NodeIdType
 
 
-@_keep_slots_pickle_state
 def _parse_nodeid_string(string: str) -> tuple[Any, int, "NodeIdType | None", str | None, int | None]:
     try:
         return _split_nodeid_string(string)
@@ -534,6 +534,7 @@ def _split_nodeid_string(string: str) -> tuple[Any, int, "NodeIdType | None", st
     return identifier, namespace, ntype, nsu, srv
 
 
+@_keep_slots_pickle_state
 @dataclass(eq=False, order=False, slots=True, frozen=True, init=False)
 class NodeId:
     """
@@ -782,12 +783,12 @@ class ExpandedNodeId(NodeId):
         _set_namespace_uri(self, NamespaceUri)
         _set_server_index(self, ServerIndex)
 
-    def to_string(self) -> str:
     @staticmethod
     def from_string(string: str) -> ExpandedNodeId:
         identifier, namespace, ntype, nsu, srv = _parse_nodeid_string(string)
         return ExpandedNodeId(identifier, namespace, ntype, NamespaceUri=nsu, ServerIndex=srv or 0)
 
+    def to_string(self) -> str:
         nid_string = NodeId.to_string(self)
         string = [nid_string]
         if self.ServerIndex:
@@ -1207,7 +1208,25 @@ class Variant:
     def null(cls) -> Self:
         return cls(None, VariantType.Null)
 
-    def _guess_type(self, val: Any) -> _VariantTypeUnion:
+    @classmethod
+    def from_python(cls, value: Any, varianttype: "ua.VariantType | None" = None) -> Self:
+        """
+        Create a Variant from a python value, guessing the VariantType when it is not given.
+        """
+        if isinstance(value, Variant):
+            raise UaError("value is already a Variant")
+        if varianttype is None:
+            varianttype = cls._guess_type(value)
+        return cls(value, varianttype)
+
+    @classmethod
+    def array(
+        cls, varianttype: "ua.VariantType", values: Sequence[Any], dimensions: "list[ua.Int32] | None" = None
+    ) -> Self:
+        return cls(list(values), varianttype, dimensions, is_array=True)
+
+    @staticmethod
+    def _guess_type(val: Any) -> _VariantTypeUnion:
         error_val = None
         if isinstance(val, (list, tuple)):
             error_val = val
@@ -1328,6 +1347,18 @@ class DataValue:
 
     def to_python(self) -> Any:
         return None if self.Value is None else self.Value.Value
+
+    @classmethod
+    def from_python(
+        cls,
+        value: Any,
+        varianttype: "ua.VariantType | None" = None,
+        source_timestamp: "ua.DateTime | None" = None,
+    ) -> Self:
+        """
+        Create a DataValue from a python value, guessing the VariantType when it is not given.
+        """
+        return cls(Variant.from_python(value, varianttype), SourceTimestamp=source_timestamp)
 
 
 @dataclass(slots=True)
