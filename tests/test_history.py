@@ -126,6 +126,19 @@ async def test_history_read_of_variable_that_is_not_historized(history_server):
         await var.read_raw_history(None, None, 10)
 
 
+async def test_history_read_of_variable_marked_historizing_but_not_registered(history_server):
+    var = await history_server.srv.nodes.objects.add_variable(2, "MarkedHistorizing", 1.0)
+    await var.write_attribute(ua.AttributeIds.Historizing, ua.DataValue(ua.Variant(True, ua.VariantType.Boolean)))
+    assert await var.read_raw_history(None, None, 10) == []
+
+    with_access_bit = await history_server.srv.nodes.objects.add_variable(2, "MarkedHistoryRead", 1.0)
+    access_level = ua.AccessLevel.CurrentRead.mask | ua.AccessLevel.HistoryRead.mask
+    await with_access_bit.write_attribute(
+        ua.AttributeIds.AccessLevel, ua.DataValue(ua.Variant(access_level, ua.VariantType.Byte))
+    )
+    assert await with_access_bit.read_raw_history(None, None, 10) == []
+
+
 async def test_history_var_read_repeated_continuation_point():
     """
     Some servers do not treat numvalues=0 as "as many as you can" and answer
