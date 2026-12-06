@@ -371,6 +371,8 @@ async def test_republish_returns_buffered_notification() -> None:
 
         msg = await client.uaclient.session.republish(sub.subscription_id, fake_seq)
         assert int(msg.SequenceNumber) == fake_seq
+        again = await client.uaclient.session.republish(sub.subscription_id, fake_seq)
+        assert int(again.SequenceNumber) == fake_seq
         with pytest.raises(ua.uaerrors.BadMessageNotAvailable):
             await client.uaclient.session.republish(sub.subscription_id, fake_seq + 1)
         with pytest.raises(ua.uaerrors.BadSubscriptionIdInvalid):
