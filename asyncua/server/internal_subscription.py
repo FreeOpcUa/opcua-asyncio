@@ -274,7 +274,7 @@ class InternalSubscription:
 
     def republish(self, nb: int) -> ua.NotificationMessage:
         # self.logger.info("re-publish request for ack %s in subscription %s", nb, self)
-        result = self._not_acknowledged_results.pop(nb, None)
+        result = self._not_acknowledged_results.get(nb)
         if result:
             self.logger.info("re-publishing ack %s in subscription %s", nb, self)
             return result.NotificationMessage
