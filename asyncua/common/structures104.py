@@ -533,8 +533,7 @@ async def load_custom_struct_xml_import(node_id: ua.NodeId, attrs: ua.DataTypeAt
     existing = getattr(ua, name, None)
     if existing is not None and getattr(existing, "data_type", None) == node_id:
         return existing
-    # FIXME : mypy attribute not defined
-    sdef = attrs.DataTypeDefinition  # type: ignore[attr-defined]
+    sdef: ua.StructureDefinition = attrs.DataTypeDefinition
     env = _generate_object(name, sdef, data_type=node_id)
     struct = env[name]
     ua.register_extension_object(name, sdef.DefaultEncodingId, struct, node_id)
