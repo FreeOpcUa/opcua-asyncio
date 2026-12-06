@@ -1287,7 +1287,7 @@ def create_standard_address_space_Services_5(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('SuppressCertificateExpired'), LocalizedText('SuppressHostNameInvalid'), LocalizedText('SuppressRevocationStatusUnknown'), LocalizedText('SuppressIssuerCertificateExpired'), LocalizedText('SuppressIssuerRevocationStatusUnknown'), LocalizedText('CheckRevocationStatusOnline'), LocalizedText('CheckRevocationStatusOffline')],
+        Value=ua.Variant([LocalizedText('SuppressCertificateExpired'), LocalizedText('SuppressHostNameInvalid'), LocalizedText('SuppressRevocationStatusUnknown'), LocalizedText('SuppressIssuerCertificateExpired'), LocalizedText('SuppressIssuerRevocationStatusUnknown'), LocalizedText('CheckRevocationStatusOnline'), LocalizedText('CheckRevocationStatusOffline')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[7],
         )

@@ -5764,7 +5764,7 @@ def create_standard_address_space_Services_4(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Active'), LocalizedText('Unacknowledged'), LocalizedText('Unconfirmed')],
+        Value=ua.Variant([LocalizedText('Active'), LocalizedText('Unacknowledged'), LocalizedText('Unconfirmed')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[3],
         )

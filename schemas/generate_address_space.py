@@ -152,13 +152,16 @@ class CodeGenerator:
         # Avoid syntax error if last chunk had no node
         indent = "   "
         if file_item_count == 0:
-            self.writecode(indent, 'pass')
+            self.writecode(indent, "pass")
 
         self.create_output(None)
-        imports = [f'from .standard_address_space_services_{i} import create_standard_address_space_Services_{i}' for i in range(1, file_count+1)]
-        self.make_header("", '\n'.join(imports))
+        imports = [
+            f"from .standard_address_space_services_{i} import create_standard_address_space_Services_{i}"
+            for i in range(1, file_count + 1)
+        ]
+        self.make_header("", "\n".join(imports))
         for i in range(1, file_count + 1):
-            self.writecode(indent, f'create_standard_address_space_Services_{i}(server)')
+            self.writecode(indent, f"create_standard_address_space_Services_{i}(server)")
         if self.output_file is not None:
             self.output_file.close()
 
@@ -179,7 +182,7 @@ class CodeGenerator:
         else:
             suffix = ""
         filename = f"{root}{suffix}{ext}"
-        self.output_file = open(filename, 'w', encoding='utf-8')
+        self.output_file = open(filename, "w", encoding="utf-8")
         if suffix != "":
             self.make_header(suffix)
 
@@ -219,9 +222,10 @@ class CodeGenerator:
             f"""from asyncua.ua import NodeClass, LocalizedText\n"""
             f"""\n"""
             f"""\n"""
-            f'''{imports}\n'''
-            f'''\n'''
-            f'''def create_standard_address_space_{self.part!s}{suffix}(server):''')
+            f"""{imports}\n"""
+            f"""\n"""
+            f"""def create_standard_address_space_{self.part!s}{suffix}(server):"""
+        )
 
     def make_node_code(self, obj: Any, indent: str) -> None:
         self.nodes[obj.nodeid] = obj
@@ -299,7 +303,9 @@ class CodeGenerator:
                 self.writecode(indent, "    ua.VariantType.ExtensionObject),")
             elif obj.valuetype == "ListOfLocalizedText":
                 value = ["LocalizedText({0})".format(repr(d["Text"])) for d in obj.value]
-                self.writecode(indent, "    Value=[{}],".format(", ".join(value)))
+                self.writecode(
+                    indent, "    Value=ua.Variant([{}], ua.VariantType.LocalizedText),".format(", ".join(value))
+                )
             elif obj.valuetype == "LocalizedText":
                 self.writecode(
                     indent,

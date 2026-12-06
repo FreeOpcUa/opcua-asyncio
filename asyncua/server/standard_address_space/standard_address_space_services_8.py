@@ -4855,7 +4855,7 @@ def create_standard_address_space_Services_8(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Basic'), LocalizedText('Advanced'), LocalizedText('Info'), LocalizedText('Log'), LocalizedText('Debug')],
+        Value=ua.Variant([LocalizedText('Basic'), LocalizedText('Advanced'), LocalizedText('Info'), LocalizedText('Log'), LocalizedText('Debug')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[5],
         )
@@ -4967,7 +4967,7 @@ def create_standard_address_space_Services_8(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Information'), LocalizedText('Error')],
+        Value=ua.Variant([LocalizedText('Information'), LocalizedText('Error')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[2],
         )

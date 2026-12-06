@@ -5951,7 +5951,7 @@ def create_standard_address_space_Services_6(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Disabled'), LocalizedText('Paused'), LocalizedText('Operational'), LocalizedText('Error'), LocalizedText('PreOperational')],
+        Value=ua.Variant([LocalizedText('Disabled'), LocalizedText('Paused'), LocalizedText('Operational'), LocalizedText('Error'), LocalizedText('PreOperational')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[5],
         )
@@ -6011,7 +6011,7 @@ def create_standard_address_space_Services_6(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('PromotedField')],
+        Value=ua.Variant([LocalizedText('PromotedField')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[1],
         )
@@ -6169,7 +6169,7 @@ def create_standard_address_space_Services_6(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Idle'), LocalizedText('Executing'), LocalizedText('Done')],
+        Value=ua.Variant([LocalizedText('Idle'), LocalizedText('Executing'), LocalizedText('Done')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[3],
         )
@@ -6229,7 +6229,7 @@ def create_standard_address_space_Services_6(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('StatusCode'), LocalizedText('SourceTimestamp'), LocalizedText('ServerTimestamp'), LocalizedText('SourcePicoSeconds'), LocalizedText('ServerPicoSeconds'), LocalizedText('RawData')],
+        Value=ua.Variant([LocalizedText('StatusCode'), LocalizedText('SourceTimestamp'), LocalizedText('ServerTimestamp'), LocalizedText('SourcePicoSeconds'), LocalizedText('ServerPicoSeconds'), LocalizedText('RawData')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[6],
         )
@@ -6541,7 +6541,7 @@ def create_standard_address_space_Services_6(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Disabled'), LocalizedText('LastUsableValue'), LocalizedText('OverrideValue')],
+        Value=ua.Variant([LocalizedText('Disabled'), LocalizedText('LastUsableValue'), LocalizedText('OverrideValue')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[3],
         )
@@ -6671,7 +6671,7 @@ def create_standard_address_space_Services_6(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Undefined'), LocalizedText('AscendingWriterId'), LocalizedText('AscendingWriterIdSingle')],
+        Value=ua.Variant([LocalizedText('Undefined'), LocalizedText('AscendingWriterId'), LocalizedText('AscendingWriterIdSingle')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[3],
         )
@@ -6703,7 +6703,7 @@ def create_standard_address_space_Services_6(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('PublisherId'), LocalizedText('GroupHeader'), LocalizedText('WriterGroupId'), LocalizedText('GroupVersion'), LocalizedText('NetworkMessageNumber'), LocalizedText('SequenceNumber'), LocalizedText('PayloadHeader'), LocalizedText('Timestamp'), LocalizedText('PicoSeconds'), LocalizedText('DataSetClassId'), LocalizedText('PromotedFields')],
+        Value=ua.Variant([LocalizedText('PublisherId'), LocalizedText('GroupHeader'), LocalizedText('WriterGroupId'), LocalizedText('GroupVersion'), LocalizedText('NetworkMessageNumber'), LocalizedText('SequenceNumber'), LocalizedText('PayloadHeader'), LocalizedText('Timestamp'), LocalizedText('PicoSeconds'), LocalizedText('DataSetClassId'), LocalizedText('PromotedFields')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[11],
         )
@@ -6749,7 +6749,7 @@ def create_standard_address_space_Services_6(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Timestamp'), LocalizedText('PicoSeconds'), LocalizedText('Status'), LocalizedText('MajorVersion'), LocalizedText('MinorVersion'), LocalizedText('SequenceNumber')],
+        Value=ua.Variant([LocalizedText('Timestamp'), LocalizedText('PicoSeconds'), LocalizedText('Status'), LocalizedText('MajorVersion'), LocalizedText('MinorVersion'), LocalizedText('SequenceNumber')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[6],
         )
@@ -6809,7 +6809,7 @@ def create_standard_address_space_Services_6(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('NetworkMessageHeader'), LocalizedText('DataSetMessageHeader'), LocalizedText('SingleDataSetMessage'), LocalizedText('PublisherId'), LocalizedText('DataSetClassId'), LocalizedText('ReplyTo'), LocalizedText('WriterGroupName')],
+        Value=ua.Variant([LocalizedText('NetworkMessageHeader'), LocalizedText('DataSetMessageHeader'), LocalizedText('SingleDataSetMessage'), LocalizedText('PublisherId'), LocalizedText('DataSetClassId'), LocalizedText('ReplyTo'), LocalizedText('WriterGroupName')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[7],
         )
@@ -6855,7 +6855,7 @@ def create_standard_address_space_Services_6(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('DataSetWriterId'), LocalizedText('MetaDataVersion'), LocalizedText('SequenceNumber'), LocalizedText('Timestamp'), LocalizedText('Status'), LocalizedText('MessageType'), LocalizedText('DataSetWriterName'), LocalizedText('FieldEncoding1'), LocalizedText('PublisherId'), LocalizedText('WriterGroupName'), LocalizedText('MinorVersion'), LocalizedText('FieldEncoding2')],
+        Value=ua.Variant([LocalizedText('DataSetWriterId'), LocalizedText('MetaDataVersion'), LocalizedText('SequenceNumber'), LocalizedText('Timestamp'), LocalizedText('Status'), LocalizedText('MessageType'), LocalizedText('DataSetWriterName'), LocalizedText('FieldEncoding1'), LocalizedText('PublisherId'), LocalizedText('WriterGroupName'), LocalizedText('MinorVersion'), LocalizedText('FieldEncoding2')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[12],
         )
@@ -7083,7 +7083,7 @@ def create_standard_address_space_Services_6(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('NotSpecified'), LocalizedText('BestEffort'), LocalizedText('AtLeastOnce'), LocalizedText('AtMostOnce'), LocalizedText('ExactlyOnce')],
+        Value=ua.Variant([LocalizedText('NotSpecified'), LocalizedText('BestEffort'), LocalizedText('AtLeastOnce'), LocalizedText('AtMostOnce'), LocalizedText('ExactlyOnce')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[5],
         )

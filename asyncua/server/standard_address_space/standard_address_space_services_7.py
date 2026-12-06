@@ -5049,7 +5049,7 @@ def create_standard_address_space_Services_7(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('ElementAdd'), LocalizedText('ElementMatch'), LocalizedText('ElementModify'), LocalizedText('ElementRemove'), LocalizedText('ReferenceWriter'), LocalizedText('ReferenceReader'), LocalizedText('ReferenceWriterGroup'), LocalizedText('ReferenceReaderGroup'), LocalizedText('ReferenceConnection'), LocalizedText('ReferencePubDataset'), LocalizedText('ReferenceSubDataset'), LocalizedText('ReferenceSecurityGroup'), LocalizedText('ReferencePushTarget')],
+        Value=ua.Variant([LocalizedText('ElementAdd'), LocalizedText('ElementMatch'), LocalizedText('ElementModify'), LocalizedText('ElementRemove'), LocalizedText('ReferenceWriter'), LocalizedText('ReferenceReader'), LocalizedText('ReferenceWriterGroup'), LocalizedText('ReferenceReaderGroup'), LocalizedText('ReferenceConnection'), LocalizedText('ReferencePubDataset'), LocalizedText('ReferenceSubDataset'), LocalizedText('ReferenceSecurityGroup'), LocalizedText('ReferencePushTarget')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[13],
         )

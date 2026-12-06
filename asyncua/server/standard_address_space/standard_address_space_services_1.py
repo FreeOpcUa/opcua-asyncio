@@ -6054,7 +6054,7 @@ def create_standard_address_space_Services_1(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('PrimaryWithBackup'), LocalizedText('PrimaryOnly'), LocalizedText('BackupReady'), LocalizedText('BackupNotReady')],
+        Value=ua.Variant([LocalizedText('PrimaryWithBackup'), LocalizedText('PrimaryOnly'), LocalizedText('BackupReady'), LocalizedText('BackupNotReady')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[4],
         )
