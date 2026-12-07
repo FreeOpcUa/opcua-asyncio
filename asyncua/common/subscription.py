@@ -36,9 +36,9 @@ class SubscriptionItemData:
 
     def __init__(self) -> None:
         self.node: Node | None = None
-        self.client_handle: int | None = None
+        self.client_handle: int = 0
         self.server_handle: int | None = None
-        self.attribute: ua.AttributeIds | None = None
+        self.attribute: int | None = None
         self.mfilter: ua.MonitoringFilter | ua.ExtensionObject | None = None
         self.queuesize: int = 0
         self.monitoring_mode: ua.MonitoringMode = ua.MonitoringMode.Reporting
@@ -530,7 +530,7 @@ class Subscription:
 
         mirs: list[ua.MonitoredItemCreateRequest] = []
         for item in saved_monitored_items:
-            if item.node is None or item.attribute is None or item.client_handle is None:
+            if item.node is None or item.attribute is None:
                 self.logger.warning("Skipping monitored item with missing fields during recreate")
                 continue
             rv = ua.ReadValueId()
@@ -760,7 +760,7 @@ class Subscription:
         if recreate_count != self._recreate_count:
             self._forget_monitored_items(params.ItemsToCreate, recreate_count)
             raise ua.UaStatusCodeError(ua.StatusCodes.BadSubscriptionIdInvalid)
-        mids = []
+        mids: list[int | ua.StatusCode] = []
         # process result, add server_handle, or remove it if failed
         for idx, result in enumerate(results):
             mi = params.ItemsToCreate[idx]
@@ -850,13 +850,13 @@ class Subscription:
         self,
         new_queuesize: int,
         new_samp_time: float,
-        mod_filter: ua.MonitoringFilter | ua.EventFilter | None,
-        client_handle: int | None,
+        mod_filter: ua.MonitoringFilter | ua.ExtensionObject | None,
+        client_handle: int,
     ) -> ua.MonitoringParameters:
         req_params = ua.MonitoringParameters()
         req_params.ClientHandle = client_handle
         req_params.QueueSize = new_queuesize
-        req_params.Filter = mod_filter
+        req_params.Filter = ua.ExtensionObject() if mod_filter is None else mod_filter
         req_params.SamplingInterval = new_samp_time
         return req_params
 
