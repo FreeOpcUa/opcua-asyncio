@@ -125,7 +125,7 @@ class DataTypeDictionaryBuilder:
         dict_node_id: ua.NodeId | None = None,
     ) -> None:
         self._server = server
-        self._session_server = server.get_node(ua.ObjectIds.RootFolder).session
+        self._session_server = server.get_node(ua.NodeIds.RootFolder).session
         self._idx = idx
         self.ns_urn = ns_urn
         self.dict_name = dict_name

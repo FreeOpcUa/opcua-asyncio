@@ -96,11 +96,13 @@ Accessing Nodes
 As mentioned above, the Node class provides access to a lot of functionality, on the server
 and client side. Therefore, both, the server and client, provide a :code:`get_node` method:
 :meth:`asyncua.client.client.Client.get_node` & :meth:`asyncua.server.server.Server.get_node`.
-These functions can be used to get a node by it's NodeId, for example:
+These functions take a NodeId; :code:`get_node_from_string` takes its string form instead, for example:
 
 .. code-block::
 
-    >>> client.get_node("ns=2;i=2")
+    >>> client.get_node(ua.NodeId(2, 2))
+    Node(NodeId(Identifier=2, NamespaceIndex=2, NodeIdType=<NodeIdType.Numeric: 2>))
+    >>> client.get_node_from_string("ns=2;i=2")
     Node(NodeId(Identifier=2, NamespaceIndex=2, NodeIdType=<NodeIdType.Numeric: 2>))
 
 Note that using :code:`get_node` does not check if the node actually exists! The method
@@ -113,7 +115,7 @@ The node now can be used to read / write / ... data from the server:
 
 .. code-block::
 
-    >>> node = client.get_node("ns=2;i=2")
+    >>> node = client.get_node_from_string("ns=2;i=2")
     >>> name = (await node.read_browse_name()).Name
     >>> value = (await node.read_value())
     >>> print(f"{name} = {value}")

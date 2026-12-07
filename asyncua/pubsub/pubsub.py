@@ -12,12 +12,11 @@ from typing import TYPE_CHECKING
 import anyio
 
 from ..common.utils import Buffer
-from ..ua import PubSubConfigurationDataType, String
-from ..ua.object_ids import ObjectIds
+from ..ua import NodeIds, PubSubConfigurationDataType, String
 from ..ua.ua_binary import extensionobject_from_binary, to_binary
 from ..ua.uaerrors import BadInvalidArgument, UaError
 from ..ua.uaprotocol_auto import PubSubState, UABinaryFileDataType
-from ..ua.uatypes import NodeId, QualifiedName, Variant
+from ..ua.uatypes import QualifiedName, Variant
 from .connection import PubSubConnection
 from .dataset import PublishedDataSet
 from .information_model import PubSubInformationModel
@@ -65,7 +64,7 @@ class PubSub(PubSubInformationModel):
         if self._server is None:
             raise RuntimeError("Server is not initialized")
         if self._node is None:
-            self._node = self._server.get_node(NodeId(ObjectIds.PublishSubscribe))
+            self._node = self._server.get_node(NodeIds.PublishSubscribe)
             await self._init_node(self._node, self._server)
         node = self._node
         if node is None:

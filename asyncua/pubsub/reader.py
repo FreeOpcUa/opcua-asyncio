@@ -236,7 +236,7 @@ class DataSetReader(PubSubInformationModel):
         """
         Inits the information model
         """
-        reader_grp_type = server.get_node(NodeId(Int32(ObjectIds.DataSetReaderType)))
+        reader_grp_type = server.get_node(NodeIds.DataSetReaderType)
         nodes = await instantiate_util.instantiate(
             parent,
             reader_grp_type,
@@ -284,7 +284,7 @@ class DataSetReader(PubSubInformationModel):
             if isinstance(self._subscribed, SubScribedTargetVariables):
                 nodes = await instantiate_util.instantiate(
                     self._node,
-                    server.get_node(NodeId(ObjectIds.TargetVariablesType)),
+                    server.get_node(NodeIds.TargetVariablesType),
                     bname=QualifiedName("SubscribedDataSet", 0),
                     dname=LocalizedText("SubscribedDataSet"),
                     idx=1,
@@ -297,7 +297,7 @@ class DataSetReader(PubSubInformationModel):
             elif isinstance(self._subscribed, SubscribedDataSetMirror):
                 nodes = await instantiate_util.instantiate(
                     self._node,
-                    server.get_node(NodeId(ObjectIds.SubscribedDataSetMirrorType)),
+                    server.get_node(NodeIds.SubscribedDataSetMirrorType),
                     bname=QualifiedName("SubscribedDataSet", 0),
                     dname=LocalizedText("SubscribedDataSet"),
                     idx=1,
@@ -403,7 +403,7 @@ class ReaderGroup(PubSubInformationModel):
         """
         Inits the information model
         """
-        reader_grp_type = server.get_node(NodeId(Int32(ObjectIds.ReaderGroupType)))
+        reader_grp_type = server.get_node(NodeIds.ReaderGroupType)
         nodes = await instantiate_util.instantiate(
             parent,
             reader_grp_type,

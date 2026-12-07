@@ -721,7 +721,7 @@ class XmlImporter:
                 elif self.session.nodes.base_structure_type in path:
                     attrs.DataTypeDefinition = self._get_sdef(obj)
                     is_struct = True
-                elif (uinteger := self.session.get_node(ua.ObjectIds.UInteger)) in path:
+                elif (uinteger := self.session.get_node(ua.NodeIds.UInteger)) in path:
                     attrs.DataTypeDefinition = self._get_edef(obj)
                     is_enum = True
                     is_option_set = True

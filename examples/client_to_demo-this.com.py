@@ -17,8 +17,8 @@ async def main():
     client.name = "TOTO"
     client.application_uri = "urn:freeopcua:clientasync"
     async with client:
-        struct = client.get_node("ns=3;s=ControllerConfigurations")
-        # struct = client.get_node("ns=2;i=10239")
+        struct = client.get_node_from_string("ns=3;s=ControllerConfigurations")
+        # struct = client.get_node_from_string("ns=2;i=10239")
         before = await struct.read_value()
         # data = await client.load_type_definitions()  # scan server for custom structures and import them. legacy code
         data = await client.load_data_type_definitions()  # scan server for custom structures and import them

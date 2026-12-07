@@ -102,7 +102,7 @@ async def add_server_methods(srv):
     def func4(parent):
         return None
 
-    base_otype = srv.get_node(ua.ObjectIds.BaseObjectType)
+    base_otype = srv.get_node(ua.NodeIds.BaseObjectType)
     custom_otype = await base_otype.add_object_type(2, "ObjectWithMethodsType")
     await custom_otype.add_method(2, "ServerMethodDefault", func4)
     await (await custom_otype.add_method(2, "ServerMethodMandatory", func4)).set_modelling_rule(True)
@@ -182,11 +182,11 @@ async def test_node_bytestring(opc):
         ua.QualifiedName("toto", 2),
         ua.Variant.from_python(ua.UInt16(9)),
     )
-    node = opc.opc.get_node("ns=2;b=VarByteString")
+    node = opc.opc.get_node_from_string("ns=2;b=VarByteString")
     assert node == var
-    node = opc.opc.get_node(f"ns=2;b={b64encode(b'VarByteString').decode()}")
+    node = opc.opc.get_node_from_string(f"ns=2;b={b64encode(b'VarByteString').decode()}")
     assert node == var
-    node = opc.opc.get_node(f"ns=2;b=0x{b'VarByteString'.hex()}")
+    node = opc.opc.get_node_from_string(f"ns=2;b=0x{b'VarByteString'.hex()}")
     assert node == var
 
 
@@ -266,10 +266,13 @@ async def test_delete_nodes_recursive2(opc):
     await opc.opc.delete_nodes([fold])
 
 
+async def test_get_node_from_string(opc):
+    assert opc.opc.get_node_from_string("i=85") == opc.opc.nodes.objects
+    assert opc.opc.get_node_from_string("ns=2;s=Name").nodeid == ua.NodeId.string("Name", 2)
+
+
 async def test_delete_references(opc):
-    newtype = await opc.opc.get_node(ua.ObjectIds.HierarchicalReferences).add_reference_type(
-        0, "HasSuperSecretVariable"
-    )
+    newtype = await opc.opc.get_node(ua.NodeIds.HierarchicalReferences).add_reference_type(0, "HasSuperSecretVariable")
 
     obj = opc.opc.nodes.objects
     fold = await obj.add_folder(2, "FolderToRef")
@@ -353,10 +356,9 @@ async def test_reference_with_nodeid_reftype(opc):
     """Test that add_reference/get_referenced_nodes/delete_reference accept ua.NodeId as reftype.
 
     Regression test for https://github.com/FreeOpcUa/opcua-asyncio/issues/1896
-    where the type annotation enforced int, but _to_nodeid() already supports
-    Node, ua.NodeId, str, and int at runtime.
+    where the type annotation enforced int.
     """
-    newtype = await opc.opc.get_node(ua.ObjectIds.HierarchicalReferences).add_reference_type(0, "HasNodeIdRefType")
+    newtype = await opc.opc.get_node(ua.NodeIds.HierarchicalReferences).add_reference_type(0, "HasNodeIdRefType")
     reftype_nodeid = newtype.nodeid  # ua.NodeId, not int
 
     obj = opc.opc.nodes.objects
@@ -378,14 +380,16 @@ async def test_reference_with_nodeid_reftype(opc):
 @pytest.mark.parametrize(
     "nodeid, is_abstract, symmetric",
     [
-        (ua.ObjectIds.References, True, True),
-        (ua.ObjectIds.HierarchicalReferences, True, False),
-        (ua.ObjectIds.Organizes, False, False),
-        (ua.ObjectIds.HasSubtype, False, False),
-        (ua.ObjectIds.AssociatedWith, False, True),
+        (ua.NodeIds.References, True, True),
+        (ua.NodeIds.HierarchicalReferences, True, False),
+        (ua.NodeIds.Organizes, False, False),
+        (ua.NodeIds.HasSubtype, False, False),
+        (ua.NodeIds.AssociatedWith, False, True),
     ],
 )
-async def test_standard_reference_type_attributes(opc: Any, nodeid: int, is_abstract: bool, symmetric: bool) -> None:
+async def test_standard_reference_type_attributes(
+    opc: Any, nodeid: ua.NodeId, is_abstract: bool, symmetric: bool
+) -> None:
     node = opc.opc.get_node(nodeid)
     assert is_abstract == (await node.read_attribute(ua.AttributeIds.IsAbstract)).Value.Value
     assert symmetric == (await node.read_attribute(ua.AttributeIds.Symmetric)).Value.Value
@@ -394,12 +398,12 @@ async def test_standard_reference_type_attributes(opc: Any, nodeid: int, is_abst
 @pytest.mark.parametrize(
     "nodeid, is_abstract",
     [
-        (ua.ObjectIds.BaseVariableType, True),
-        (ua.ObjectIds.BaseDataVariableType, False),
-        (ua.ObjectIds.PropertyType, False),
+        (ua.NodeIds.BaseVariableType, True),
+        (ua.NodeIds.BaseDataVariableType, False),
+        (ua.NodeIds.PropertyType, False),
     ],
 )
-async def test_standard_variable_type_is_abstract(opc: Any, nodeid: int, is_abstract: bool) -> None:
+async def test_standard_variable_type_is_abstract(opc: Any, nodeid: ua.NodeId, is_abstract: bool) -> None:
     node = opc.opc.get_node(nodeid)
     assert is_abstract == (await node.read_attribute(ua.AttributeIds.IsAbstract)).Value.Value
 
@@ -1102,7 +1106,7 @@ async def test_method_tuple(opc):
 
 async def test_method_none(opc):
     # this test calls the function linked to the type's method..
-    o = await opc.opc.get_node(ua.ObjectIds.BaseObjectType).get_child(ua.QualifiedName("ObjectWithMethodsType", 2))
+    o = await opc.opc.get_node(ua.NodeIds.BaseObjectType).get_child(ua.QualifiedName("ObjectWithMethodsType", 2))
     m = await o.get_child(ua.QualifiedName("ServerMethodDefault", 2))
     result = await o.call_method(m.nodeid)
     assert [] == result
@@ -1167,10 +1171,10 @@ async def test_modelling_rules(opc):
     assert 0 == len(refs)
 
     refs = await v.get_referenced_nodes(refs=ua.NodeIds.HasModellingRule)
-    assert opc.opc.get_node(ua.ObjectIds.ModellingRule_Mandatory) == refs[0]
+    assert opc.opc.get_node(ua.NodeIds.ModellingRule_Mandatory) == refs[0]
 
     refs = await p.get_referenced_nodes(refs=ua.NodeIds.HasModellingRule)
-    assert opc.opc.get_node(ua.ObjectIds.ModellingRule_Optional) == refs[0]
+    assert opc.opc.get_node(ua.NodeIds.ModellingRule_Optional) == refs[0]
 
     await p.remove_modelling_rule()
     refs = await p.get_referenced_nodes(refs=ua.NodeIds.HasModellingRule)
@@ -1216,7 +1220,7 @@ async def test_add_node_with_type(opc):
     o = await f.add_object(3, "MyObject2", ua.NodeId(ua.ObjectIds.BaseObjectType, 0))
     assert ua.NodeIds.BaseObjectType == await o.read_type_definition()
 
-    base_otype = opc.opc.get_node(ua.ObjectIds.BaseObjectType)
+    base_otype = opc.opc.get_node(ua.NodeIds.BaseObjectType)
     custom_otype = await base_otype.add_object_type(2, "MyFooObjectType2")
 
     o = await f.add_object(3, "MyObject3", custom_otype.nodeid)
@@ -1309,7 +1313,7 @@ async def test_path(opc):
     assert [opc.opc.nodes.root, opc.opc.nodes.objects, of, op] == path
     path = await op.get_path(2)
     assert [of, op] == path
-    target = opc.opc.get_node("i=13387")
+    target = opc.opc.get_node_from_string("i=13387")
     path = await target.get_path()
     assert [
         opc.opc.nodes.root,
@@ -1317,7 +1321,7 @@ async def test_path(opc):
         opc.opc.nodes.object_types,
         opc.opc.nodes.base_object_type,
         opc.opc.nodes.folder_type,
-        opc.opc.get_node(ua.ObjectIds.FileDirectoryType),
+        opc.opc.get_node(ua.NodeIds.FileDirectoryType),
         target,
     ] == path
 
@@ -1456,7 +1460,7 @@ async def test_instantiate_string_nodeid(opc):
 
 
 async def test_instantiate_abstract(opc):
-    finit_statemachine_type = opc.opc.get_node("ns=0;i=2771")  # IsAbstract=True
+    finit_statemachine_type = opc.opc.get_node_from_string("ns=0;i=2771")  # IsAbstract=True
     with pytest.raises(ua.UaError):
         _ = await instantiate(
             opc.opc.nodes.objects,
@@ -1520,13 +1524,13 @@ async def test_enum(opc):
 
 
 async def test_supertypes(opc):
-    nint32 = opc.opc.get_node(ua.ObjectIds.Int32)
+    nint32 = opc.opc.get_node(ua.NodeIds.Int32)
     node = await ua_utils.get_node_supertype(nint32)
-    assert opc.opc.get_node(ua.ObjectIds.Integer) == node
+    assert opc.opc.get_node(ua.NodeIds.Integer) == node
 
     nodes = await ua_utils.get_node_supertypes(nint32)
-    assert opc.opc.get_node(ua.ObjectIds.Number) == nodes[1]
-    assert opc.opc.get_node(ua.ObjectIds.Integer) == nodes[0]
+    assert opc.opc.get_node(ua.NodeIds.Number) == nodes[1]
+    assert opc.opc.get_node(ua.NodeIds.Integer) == nodes[0]
 
     # test custom
     dtype = await nint32.add_data_type(0, "MyCustomDataType")
@@ -1540,7 +1544,7 @@ async def test_supertypes(opc):
 
 
 async def test_base_data_type(opc):
-    nint32 = opc.opc.get_node(ua.ObjectIds.Int32)
+    nint32 = opc.opc.get_node(ua.NodeIds.Int32)
     dtype = await nint32.add_data_type(0, "MyCustomDataType")
     dtype2 = await dtype.add_data_type(0, "MyCustomDataType2")
     assert nint32 == await ua_utils.get_base_data_type(dtype)
@@ -1549,7 +1553,7 @@ async def test_base_data_type(opc):
     ext = await opc.opc.nodes.objects.add_variable(0, "MyExtensionObject", ua.Argument())
     d = await ext.read_data_type()
     d = opc.opc.get_node(d)
-    assert opc.opc.get_node(ua.ObjectIds.Structure) == await ua_utils.get_base_data_type(d)
+    assert opc.opc.get_node(ua.NodeIds.Structure) == await ua_utils.get_base_data_type(d)
     assert ua.VariantType.ExtensionObject == await ua_utils.data_type_to_variant_type(d)
     await opc.opc.delete_nodes([ext])
 
@@ -2328,7 +2332,7 @@ async def test_sub_class(opc):
 
 async def test_object_meth_args(opc):
     # Test if InputArguments and OutputArguments are create in an instantiated object
-    base_otype = opc.opc.get_node(ua.ObjectIds.BaseObjectType)
+    base_otype = opc.opc.get_node(ua.NodeIds.BaseObjectType)
     custom_otype = await base_otype.add_object_type(2, "ObjectWithMethodTestArgs")
 
     @uamethod
@@ -2353,7 +2357,7 @@ async def test_alias(opc):
     Testing renaming buildin datatypes like UInt32, str and test it in a struct
     """
     idx = 4
-    parent = opc.opc.get_node(ua.ObjectIds.String)
+    parent = opc.opc.get_node(ua.NodeIds.String)
     dt_str = await parent.add_data_type_with_id(ua.NodeId(NamespaceIndex=idx), ua.QualifiedName("MyString"))
 
     data_type, _ = await new_struct(

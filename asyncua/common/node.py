@@ -37,21 +37,6 @@ def _check_results(results: list[ua.StatusCode], reqlen: int = 1) -> None:
         r.check()
 
 
-def _to_nodeid(nodeid: Node | ua.NodeId | str | int) -> ua.NodeId:
-    """
-    Convert the inputs still accepted by Client.get_node, Server.get_node and subscriptions to a NodeId.
-    """
-    if isinstance(nodeid, int):
-        return ua.NodeId(nodeid)
-    if isinstance(nodeid, Node):
-        return nodeid.nodeid
-    if isinstance(nodeid, ua.NodeId):
-        return nodeid
-    if isinstance(nodeid, str):
-        return ua.NodeId.from_string(nodeid)
-    raise ua.UaError(f"Could not resolve '{nodeid}' to a type id")
-
-
 def _hierarchical_path(path: Sequence[ua.QualifiedName]) -> ua.RelativePath:
     return ua.RelativePath(
         Elements=[

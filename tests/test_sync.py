@@ -141,7 +141,7 @@ def test_sync_async_client_method(client, idx):
 
 
 def test_sync_client_get_node(client, idx):
-    node = client.get_node(85)
+    node = client.get_node(ua.NodeIds.ObjectsFolder)
     assert node == client.nodes.objects
     nodes = node.get_children()
     assert len(nodes) > 2
@@ -205,8 +205,8 @@ def test_sync_write_values(client: Client):
 
 def test_sync_client_browse_nodes(client: Client, idx):
     nodes = [
-        client.get_node("ns=0;i=2267"),
-        client.get_node("ns=0;i=2259"),
+        client.get_node_from_string("ns=0;i=2267"),
+        client.get_node_from_string("ns=0;i=2259"),
     ]
     results = client.browse_nodes(nodes)
     assert len(results) == 2
@@ -220,7 +220,7 @@ def test_sync_client_browse_nodes(client: Client, idx):
 
 
 def test_sync_server_get_node(server, idx):
-    node = server.get_node(85)
+    node = server.get_node(ua.NodeIds.ObjectsFolder)
     assert node == server.nodes.objects
     nodes = node.get_children()
     assert len(nodes) > 2
@@ -234,8 +234,8 @@ def test_sync_server_get_node(server, idx):
     assert vars[0].read_value() == 6.7
 
 
-def test_sync_server_get_node_accepts_a_sync_node(server):
-    assert server.get_node(server.nodes.objects) == server.nodes.objects
+def test_sync_server_get_node_from_string(server):
+    assert server.get_node_from_string("i=85") == server.nodes.objects
 
 
 async def test_sync_server_creating_shelf_files_works(tloop: ThreadLoop, tmp_path: Path) -> None:

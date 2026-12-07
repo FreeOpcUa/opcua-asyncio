@@ -284,8 +284,8 @@ class PubSubConnection(PubSubInformationModel):
         """
         Inits the information model
         """
-        parent_pubsub = server.get_node(NodeId(Int32(ObjectIds.PublishSubscribe)))
-        con_type = server.get_node(NodeId(Int32(ObjectIds.PubSubConnectionType)))
+        parent_pubsub = server.get_node(NodeIds.PublishSubscribe)
+        con_type = server.get_node(NodeIds.PubSubConnectionType)
         objs = await instantiate(
             parent_pubsub,
             con_type,
@@ -321,7 +321,7 @@ class PubSubConnection(PubSubInformationModel):
         await self.set_node_value("0:Address/0:Url", con_addr.Url)
         meth = await instantiate(
             con_var,
-            server.get_node(NodeId(Int32(ObjectIds.PubSubConnectionType_AddReaderGroup))),
+            server.get_node(NodeIds.PubSubConnectionType_AddReaderGroup),
             idx=1,
             bname=QualifiedName("AddReaderGroup", 0),
             dname=LocalizedText("AddReaderGroup"),
@@ -329,7 +329,7 @@ class PubSubConnection(PubSubInformationModel):
         server.link_method(meth[0], self._add_reader_group)
         meth = await instantiate(
             con_var,
-            server.get_node(NodeId(Int32(ObjectIds.PubSubConnectionType_AddWriterGroup))),
+            server.get_node(NodeIds.PubSubConnectionType_AddWriterGroup),
             idx=1,
             bname=QualifiedName("AddWriterGroup", 0),
             dname=LocalizedText("AddWriterGroup"),
@@ -337,7 +337,7 @@ class PubSubConnection(PubSubInformationModel):
         server.link_method(meth[0], self._add_writer_group)
         meth = await instantiate(
             con_var,
-            server.get_node(NodeId(Int32(ObjectIds.PubSubConnectionType_RemoveGroup))),
+            server.get_node(NodeIds.PubSubConnectionType_RemoveGroup),
             idx=1,
             bname=QualifiedName("RemoveGroup", 0),
             dname=LocalizedText("RemoveGroup"),

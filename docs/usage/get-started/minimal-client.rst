@@ -40,7 +40,7 @@ of the variable. The :meth:`~asyncua.common.node.Node.get_descendant` method of 
     in the background to resolve the path to a node. Extensive usage of this method can
     create a lot of network traffic which is not strictly required if the node id is known.
     If you know the node id it's better to use the :meth:`~asyncua.client.client.Client.get_node`
-    method of the client. For example :code:`client.get_node("ns=2;i=2")` or
+    method of the client. For example :code:`client.get_node_from_string("ns=2;i=2")` or
     :code:`client.get_node(ua.NodeId(2, 2))` could be used in the example.
     Note that the latter call is not :code:`async`!
 

@@ -13,7 +13,7 @@ from ..common import instantiate_util
 from ..common.methods import uamethod
 from ..common.node import Node
 from ..pubsub.information_model import PubSubInformationModel
-from ..ua import DataSetMetaDataType, FieldMetaData, LocalizedText, ObjectIds, String
+from ..ua import DataSetMetaDataType, FieldMetaData, LocalizedText, NodeIds, String
 from ..ua.attribute_ids import AttributeIds
 from ..ua.status_codes import StatusCodes
 from ..ua.ua_binary import pack_uatype
@@ -376,7 +376,7 @@ class PublishedDataSet(PubSubInformationModel):
             self._source = PubSubDataSourceDict(self.dataset)
 
     async def _init_information_model(self, parent: Node, server: Server) -> None:
-        pds_type = server.get_node(NodeId(Int32(ObjectIds.PublishedDataItemsType)))
+        pds_type = server.get_node(NodeIds.PublishedDataItemsType)
         instance = await instantiate_util.instantiate(
             parent,
             pds_type,
@@ -485,7 +485,7 @@ class PublishedDataItems(PubSubInformationModel):
         self._server = server
 
     async def _init_information_model(self, parent: Node, server: Server) -> None:
-        pds_type = server.get_node(NodeId(Int32(ObjectIds.PublishedDataItemsType)))
+        pds_type = server.get_node(NodeIds.PublishedDataItemsType)
         instance = await instantiate_util.instantiate(
             parent,
             pds_type,
@@ -517,7 +517,7 @@ class PublishedDataItems(PubSubInformationModel):
         )
         meth = await instantiate_util.instantiate(
             pds_obj,
-            server.get_node(NodeId(Int32(ObjectIds.PublishedDataItemsType_AddVariables))),
+            server.get_node(NodeIds.PublishedDataItemsType_AddVariables),
             idx=1,
             bname=QualifiedName("AddVariables", 0),
             dname=LocalizedText("AddVariables"),
@@ -525,7 +525,7 @@ class PublishedDataItems(PubSubInformationModel):
         server.link_method(meth[0], self._add_variables)
         meth = await instantiate_util.instantiate(
             pds_obj,
-            server.get_node(NodeId(Int32(ObjectIds.PublishedDataItemsType_RemoveVariables))),
+            server.get_node(NodeIds.PublishedDataItemsType_RemoveVariables),
             idx=1,
             bname=QualifiedName("RemoveVariables", 0),
             dname=LocalizedText("RemoveVariables"),

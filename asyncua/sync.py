@@ -398,9 +398,11 @@ class Client:
     @syncmethod
     def get_namespace_index(self, uri: str) -> int: ...
 
-    def get_node(self, nodeid: SyncNode | ua.NodeId | str | int) -> SyncNode:
-        aio_nodeid = nodeid.aio_obj if isinstance(nodeid, SyncNode) else nodeid
-        return SyncNode(self.tloop, self.aio_obj.get_node(aio_nodeid))
+    def get_node(self, nodeid: ua.NodeId) -> SyncNode:
+        return SyncNode(self.tloop, self.aio_obj.get_node(nodeid))
+
+    def get_node_from_string(self, nodeid: str) -> SyncNode:
+        return SyncNode(self.tloop, self.aio_obj.get_node_from_string(nodeid))
 
     def get_root_node(self) -> SyncNode:
         return SyncNode(self.tloop, self.aio_obj.get_root_node())
@@ -762,9 +764,11 @@ class Server:
         self, etype: Any | None = None, emitting_node: ua.NodeId | int = ua.ObjectIds.Server
     ) -> EventGenerator: ...
 
-    def get_node(self, nodeid: SyncNode | ua.NodeId | str | int) -> SyncNode:
-        aio_nodeid = nodeid.aio_obj if isinstance(nodeid, SyncNode) else nodeid
-        return SyncNode(self.tloop, self.aio_obj.get_node(aio_nodeid))
+    def get_node(self, nodeid: ua.NodeId) -> SyncNode:
+        return SyncNode(self.tloop, self.aio_obj.get_node(nodeid))
+
+    def get_node_from_string(self, nodeid: str) -> SyncNode:
+        return SyncNode(self.tloop, self.aio_obj.get_node_from_string(nodeid))
 
     @syncmethod
     def import_xml(

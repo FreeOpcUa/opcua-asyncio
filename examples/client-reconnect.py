@@ -17,7 +17,7 @@ async def main():
     await client.connect(auto_reconnect=True, reconnect_max_delay=2.0)
     try:
         async with await client.create_subscription(500) as sub:
-            node = client.get_node(ua.ObjectIds.Server_ServerStatus_CurrentTime)
+            node = client.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
             await sub.subscribe_data_change(node)
             async for event in sub:
                 match event:

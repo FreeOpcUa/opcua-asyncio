@@ -86,7 +86,7 @@ async def test_enumstrings_getvalue(server, client):
     All due the server trace is also visible on the console.
     The client only 'sees' an TimeoutError
     """
-    nenumstrings = client.get_node(ua.ObjectIds.AxisScaleEnumeration_EnumStrings)
+    nenumstrings = client.get_node(ua.NodeIds.AxisScaleEnumeration_EnumStrings)
     await nenumstrings.read_value()
 
 
@@ -242,8 +242,8 @@ async def test_read_and_write_status_check(server, client):
 
 async def test_browse_nodes(server, client):
     nodes = [
-        client.get_node("ns=0;i=2267"),
-        client.get_node("ns=0;i=2259"),
+        client.get_node_from_string("ns=0;i=2267"),
+        client.get_node_from_string("ns=0;i=2259"),
     ]
     results = await client.browse_nodes(nodes)
     assert len(results) == 2

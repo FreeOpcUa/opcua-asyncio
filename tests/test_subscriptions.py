@@ -750,17 +750,17 @@ async def test_subscribe_events_to_wrong_node(opc):
 
 
 async def test_get_event_attributes_from_type_node_BaseEvent(opc):
-    etype = opc.opc.get_node(ua.ObjectIds.BaseEventType)
+    etype = opc.opc.get_node(ua.NodeIds.BaseEventType)
     properties = await asyncua.common.events.get_event_properties_from_type_node(etype)
     for child in await etype.get_properties():
         assert child in properties
 
 
 async def test_get_event_attributes_from_type_node_AlarmConditionType(opc):
-    alarmType = opc.opc.get_node(ua.ObjectIds.AlarmConditionType)
-    ackType = opc.opc.get_node(ua.ObjectIds.AcknowledgeableConditionType)
-    condType = opc.opc.get_node(ua.ObjectIds.ConditionType)
-    baseType = opc.opc.get_node(ua.ObjectIds.BaseEventType)
+    alarmType = opc.opc.get_node(ua.NodeIds.AlarmConditionType)
+    ackType = opc.opc.get_node(ua.NodeIds.AcknowledgeableConditionType)
+    condType = opc.opc.get_node(ua.NodeIds.ConditionType)
+    baseType = opc.opc.get_node(ua.NodeIds.BaseEventType)
     allProperties = await asyncua.common.events.get_event_properties_from_type_node(alarmType)
     propertiesToCheck = await alarmType.get_properties()
     propertiesToCheck.extend(await ackType.get_properties())
@@ -778,8 +778,8 @@ async def test_get_event_attributes_from_type_node_AlarmConditionType(opc):
 
 
 async def test_get_filter(opc):
-    auditType = opc.opc.get_node(ua.ObjectIds.AuditEventType)
-    baseType = opc.opc.get_node(ua.ObjectIds.BaseEventType)
+    auditType = opc.opc.get_node(ua.NodeIds.AuditEventType)
+    baseType = opc.opc.get_node(ua.NodeIds.BaseEventType)
     properties = await baseType.get_properties()
     properties.extend(await auditType.get_properties())
     evfilter = await asyncua.common.events.get_filter_from_event_type([auditType])
@@ -788,8 +788,8 @@ async def test_get_filter(opc):
 
 
 async def test_get_filter_from_ConditionType(opc):
-    condType = opc.opc.get_node(ua.ObjectIds.ConditionType)
-    baseType = opc.opc.get_node(ua.ObjectIds.BaseEventType)
+    condType = opc.opc.get_node(ua.NodeIds.ConditionType)
+    baseType = opc.opc.get_node(ua.NodeIds.BaseEventType)
     properties = await baseType.get_properties()
     properties.extend(await condType.get_properties())
     variables = await baseType.get_variables()
@@ -809,8 +809,8 @@ async def test_get_filter_from_ConditionType(opc):
     # Check for additional NodeId attribute, which is not directly contained in ConditionType
     assert len([o for o in evfilter.SelectClauses if o.AttributeId == ua.AttributeIds.NodeId]) == 1
     # Check some subtypes in where clause
-    alarmType = opc.opc.get_node(ua.ObjectIds.AlarmConditionType)
-    systemType = opc.opc.get_node(ua.ObjectIds.SystemOffNormalAlarmType)
+    alarmType = opc.opc.get_node(ua.NodeIds.AlarmConditionType)
+    systemType = opc.opc.get_node(ua.NodeIds.SystemOffNormalAlarmType)
     filterOperands = evfilter.WhereClause.Elements[0].FilterOperands
     operandNodeIds = [f.Value.Value for f in filterOperands if type(f) is ua.uaprotocol_auto.LiteralOperand]
     assert alarmType.nodeid in operandNodeIds
@@ -821,7 +821,7 @@ async def test_get_filter_from_ConditionType(opc):
 
 async def test_get_event_contains_object(opc):
     """Shelving State is a object this should be in the filter list!"""
-    alarm_type = opc.opc.get_node(ua.ObjectIds.AlarmConditionType)
+    alarm_type = opc.opc.get_node(ua.NodeIds.AlarmConditionType)
     evfilter = await asyncua.common.events.get_filter_from_event_type([alarm_type])
     browsePathList = [o.BrowsePath for o in evfilter.SelectClauses if o.BrowsePath]
     browsePathId = [ua.QualifiedName("ShelvingState"), ua.QualifiedName("CurrentState"), ua.QualifiedName("Id")]
@@ -830,7 +830,7 @@ async def test_get_event_contains_object(opc):
 
 async def test_get_filter_typedefinitionid_is_defining_type(opc):
     """Select clauses must use the EventType that introduces each field (Part 4 SimpleAttributeOperand)."""
-    alarm_type = opc.opc.get_node(ua.ObjectIds.AlarmConditionType)
+    alarm_type = opc.opc.get_node(ua.NodeIds.AlarmConditionType)
     evfilter = await asyncua.common.events.get_filter_from_event_type([alarm_type])
     type_by_path = {
         tuple(bp.Name for bp in op.BrowsePath): op.TypeDefinitionId for op in evfilter.SelectClauses if op.BrowsePath
@@ -899,9 +899,9 @@ async def test_get_event_from_type_node_CustomEvent(opc):
         [("PropertyNum", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
     properties = await asyncua.common.events.get_event_properties_from_type_node(etype)
-    for child in await opc.opc.get_node(ua.ObjectIds.BaseEventType).get_properties():
+    for child in await opc.opc.get_node(ua.NodeIds.BaseEventType).get_properties():
         assert child in properties
-    for child in await opc.opc.get_node(ua.ObjectIds.AuditEventType).get_properties():
+    for child in await opc.opc.get_node(ua.NodeIds.AuditEventType).get_properties():
         assert child in properties
     for child in await opc.opc.get_node(etype.nodeid).get_properties():
         assert child in properties

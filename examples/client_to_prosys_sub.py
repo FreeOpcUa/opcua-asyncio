@@ -12,7 +12,7 @@ async def main() -> None:
     client = Client(url=URL)
     await client.connect(auto_reconnect=True, reconnect_max_delay=5.0)
     try:
-        node = client.get_node(NODE_ID)
+        node = client.get_node_from_string(NODE_ID)
         async with await client.create_subscription(500) as sub:
             await sub.subscribe_data_change(node)
             async for event in sub:

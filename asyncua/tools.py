@@ -98,7 +98,7 @@ def parse_args(parser: argparse.ArgumentParser, requirenodeid: bool = False) -> 
 
 
 async def get_node(client: Client, args: argparse.Namespace) -> Node:
-    node = client.get_node(args.nodeid)
+    node = client.get_node_from_string(args.nodeid)
     if args.path:
         path = args.path.split(",")
         if node.nodeid == ua.NodeId(84, 0) and path[0] == "0:Root":

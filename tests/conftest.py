@@ -255,7 +255,7 @@ class HistoryServer:
 async def create_srv_events(history_server: HistoryServer):
     history_server.ev_values = [i for i in range(20)]
     srv_evgen = await history_server.srv.get_event_generator()
-    history_server.srv_node = history_server.srv.get_node(ua.ObjectIds.Server)
+    history_server.srv_node = history_server.srv.get_node(ua.NodeIds.Server)
     await history_server.srv.historize_node_event(history_server.srv_node, period=None)
     for i in history_server.ev_values:
         srv_evgen.event.Severity = history_server.ev_values[i]

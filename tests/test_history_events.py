@@ -168,7 +168,7 @@ async def test_history_ev_rehistorize_with_new_event_type(storage: str) -> None:
         evtype = await srv.create_custom_event_type(
             idx, "RehistorizeEvent", properties=[("Code", ua.VariantType.String)]
         )
-        node = srv.get_node(ua.ObjectIds.Server)
+        node = srv.get_node(ua.NodeIds.Server)
         base_evgen = await srv.get_event_generator(emitting_node=node)
         await srv.historize_node_event(node, period=None)
         await base_evgen.trigger(message="before")

@@ -265,7 +265,7 @@ class Reconciliator:
         attr_to_nodes = defaultdict(list)
         for node in node_to_add:
             node_attr = vs_ideal.nodes[node]
-            node_obj = client.get_node(node)
+            node_obj = client.get_node_from_string(node)
             attr_to_nodes[node_attr].append(node_obj)
         for node_attr, nodes_obj in attr_to_nodes.items():
             # some servers are sensitive to the number of MI per request

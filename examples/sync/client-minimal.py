@@ -16,7 +16,7 @@ if __name__ == "__main__":
 
         # get a specific node knowing its node id
         # var = client.get_node(ua.NodeId(1002, 2))
-        # var = client.get_node("ns=3;i=2002")
+        # var = client.get_node_from_string("ns=3;i=2002")
         # print(var)
         # var.read_data_value() # get value of node as a DataValue object
         # var.read_value() # get value of node as a python builtin

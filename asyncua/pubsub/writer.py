@@ -422,7 +422,7 @@ class WriterGroup(PubSubInformationModel):
         raise Exception("Configuration error")
 
     async def _init_information_model(self, parent: Node, server: Server, pubsub: IPubSub) -> None:
-        writer_grp_type = server.get_node(NodeId(Int32(ObjectIds.WriterGroupType)))
+        writer_grp_type = server.get_node(NodeIds.WriterGroupType)
         self._ps = pubsub
         nodes = await instantiate_util.instantiate(
             parent,

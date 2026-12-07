@@ -216,7 +216,7 @@ async def test_notifications_are_reported_with_their_item_count(server):
     observer = RecordingObserver()
     async with Client(f"opc.tcp://127.0.0.1:{port_num}") as client:
         client.uaclient.observer = observer
-        node = client.get_node(ua.ObjectIds.Server_ServerStatus_CurrentTime)
+        node = client.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
         subscription = await client.create_subscription(50, mock.MagicMock())
         await subscription.subscribe_data_change(node)
         await asyncio.sleep(0.5)

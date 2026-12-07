@@ -61,7 +61,7 @@ async def test_event_of_a_subtype_is_stored(sqlite_server: Server) -> None:
     idx = await srv.register_namespace("urn:test:history")
     emitter = await srv.nodes.objects.add_object(idx, "Boiler")
     await emitter.set_event_notifier([ua.EventNotifier.SubscribeToEvents, ua.EventNotifier.HistoryRead])
-    condition_type = srv.get_node(ua.ObjectIds.ConditionType)
+    condition_type = srv.get_node(ua.NodeIds.ConditionType)
     await emitter.add_reference(condition_type.nodeid, ua.NodeIds.GeneratesEvent)
     await srv.historize_node_event(emitter, period=None)
 
@@ -80,7 +80,7 @@ async def test_alarm_states_are_stored(sqlite_server: Server) -> None:
     idx = await srv.register_namespace("urn:test:history")
     emitter = await srv.nodes.objects.add_object(idx, "Tank")
     await emitter.set_event_notifier([ua.EventNotifier.SubscribeToEvents, ua.EventNotifier.HistoryRead])
-    alarm_type = srv.get_node(ua.ObjectIds.AlarmConditionType)
+    alarm_type = srv.get_node(ua.NodeIds.AlarmConditionType)
     await emitter.add_reference(alarm_type.nodeid, ua.NodeIds.GeneratesEvent)
     await srv.historize_node_event(emitter, period=None)
 

@@ -21,7 +21,7 @@ from ..common.callback import CallbackType
 from ..common.connection import TransportLimits
 from ..common.event_objects import BaseEvent
 from ..common.manage_nodes import delete_nodes
-from ..common.node import Node, _to_nodeid
+from ..common.node import Node
 from ..common.shortcuts import Shortcuts
 from ..common.structures import load_enums, load_type_definitions
 from ..common.structures104 import load_data_type_definitions
@@ -136,10 +136,10 @@ class Server:
     async def init(self, shelf_file: Path | None = None) -> None:
         await self.iserver.init(shelf_file)
         await self.set_application_uri(self._application_uri)
-        sa_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerArray))
+        sa_node = self.get_node(ua.NodeIds.Server_ServerArray)
         await sa_node.write_value([self._application_uri])
         # TODO: ServiceLevel is 255 default, should be calculated in later Versions
-        sl_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServiceLevel))
+        sl_node = self.get_node(ua.NodeIds.Server_ServiceLevel)
         await sl_node.write_value(255, ua.VariantType.Byte)
 
         await self.set_build_info(self.product_uri, self.manufacturer_name, self.name, "1.0pre", "0", datetime.now())
@@ -194,8 +194,8 @@ class Server:
         if not isinstance(build_date, datetime):
             raise TypeError(f"Expected datetime got {type(build_date)} instead!")
 
-        status_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus))
-        build_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_BuildInfo))
+        status_node = self.get_node(ua.NodeIds.Server_ServerStatus)
+        build_node = self.get_node(ua.NodeIds.Server_ServerStatus_BuildInfo)
 
         status = await status_node.read_value()
         if status is None:
@@ -214,16 +214,12 @@ class Server:
         await build_node.write_value(status.BuildInfo)
 
         # we also need to update all individual nodes :/
-        product_uri_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_BuildInfo_ProductUri))
-        product_name_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_BuildInfo_ProductName))
-        product_manufacturer_name_node = self.get_node(
-            ua.NodeId(ua.ObjectIds.Server_ServerStatus_BuildInfo_ManufacturerName)
-        )
-        product_software_version_node = self.get_node(
-            ua.NodeId(ua.ObjectIds.Server_ServerStatus_BuildInfo_SoftwareVersion)
-        )
-        product_build_number_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_BuildInfo_BuildNumber))
-        product_build_date_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_BuildInfo_BuildDate))
+        product_uri_node = self.get_node(ua.NodeIds.Server_ServerStatus_BuildInfo_ProductUri)
+        product_name_node = self.get_node(ua.NodeIds.Server_ServerStatus_BuildInfo_ProductName)
+        product_manufacturer_name_node = self.get_node(ua.NodeIds.Server_ServerStatus_BuildInfo_ManufacturerName)
+        product_software_version_node = self.get_node(ua.NodeIds.Server_ServerStatus_BuildInfo_SoftwareVersion)
+        product_build_number_node = self.get_node(ua.NodeIds.Server_ServerStatus_BuildInfo_BuildNumber)
+        product_build_date_node = self.get_node(ua.NodeIds.Server_ServerStatus_BuildInfo_BuildDate)
 
         await product_uri_node.write_value(status.BuildInfo.ProductUri)
         await product_name_node.write_value(status.BuildInfo.ProductName)
@@ -279,7 +275,7 @@ class Server:
         shall equal the ApplicationUri.
         """
         self._application_uri = uri
-        ns_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_NamespaceArray))
+        ns_node = self.get_node(ua.NodeIds.Server_NamespaceArray)
         uries = await ns_node.read_value()
         if len(uries) > 1:
             uries[1] = uri  # application uri is always namespace 1
@@ -288,7 +284,7 @@ class Server:
         await ns_node.write_value(uries)
 
         # Keep ServerArray in sync (Part 5 §6.3.1)
-        sa_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerArray))
+        sa_node = self.get_node(ua.NodeIds.Server_ServerArray)
         server_array = await sa_node.read_value()
         if server_array:
             server_array[0] = uri
@@ -585,19 +581,22 @@ class Server:
         """
         Get Root node of server. Returns a Node object.
         """
-        return self.get_node(ua.TwoByteNodeId(ua.ObjectIds.RootFolder))
+        return self.get_node(ua.NodeIds.RootFolder)
 
     def get_objects_node(self) -> Node:
         """
         Get Objects node of server. Returns a Node object.
         """
-        return self.get_node(ua.TwoByteNodeId(ua.ObjectIds.ObjectsFolder))
+        return self.get_node(ua.NodeIds.ObjectsFolder)
 
-    def get_node(self, nodeid: Node | ua.NodeId | str | int) -> Node:
+    def get_node(self, nodeid: ua.NodeId) -> Node:
+        return Node(self.iserver.isession, nodeid)
+
+    def get_node_from_string(self, nodeid: str) -> Node:
         """
-        Get a specific node using NodeId object or a string representing a NodeId
+        Get the node of a NodeId string such as "ns=2;i=3".
         """
-        return Node(self.iserver.isession, _to_nodeid(nodeid))
+        return self.get_node(ua.NodeId.from_string(nodeid))
 
     async def create_subscription(
         self,

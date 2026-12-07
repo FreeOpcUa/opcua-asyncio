@@ -28,8 +28,8 @@ async def consume_conditions(sub) -> None:
 async def main() -> None:
     url = "opc.tcp://localhost:62544/Quickstarts/AlarmConditionServer"
     async with Client(url=url) as client:
-        condition_type = client.get_node("ns=0;i=2782")
-        alarm_condition_type = client.get_node("ns=0;i=2915")
+        condition_type = client.get_node_from_string("ns=0;i=2782")
+        alarm_condition_type = client.get_node_from_string("ns=0;i=2915")
 
         async with await client.create_subscription(0) as sub:
             await sub.subscribe_alarms_and_conditions(client.nodes.server.nodeid, [alarm_condition_type.nodeid])

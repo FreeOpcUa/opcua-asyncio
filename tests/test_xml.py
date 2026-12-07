@@ -128,7 +128,7 @@ async def test_xml_import_ns_dependencies(opc):
 
 async def test_xml_export_ns_dependencies(opc, tmpdir):
     first_ns = await opc.opc.register_namespace("first_ns")
-    data_type_node = await opc.opc.get_node(ua.ObjectIds.UInt32).add_data_type(first_ns, "MyCustomUint32")
+    data_type_node = await opc.opc.get_node(ua.NodeIds.UInt32).add_data_type(first_ns, "MyCustomUint32")
     second_ns = await opc.opc.register_namespace("seconds_ns")
     node = await opc.opc.nodes.objects.add_variable(
         second_ns, "xmlcustomunit32", 0, varianttype=ua.VariantType.UInt32, datatype=data_type_node.nodeid
@@ -693,7 +693,7 @@ async def test_xml_enum_fields(opc, tmpdir):
 
 async def test_xml_custom_uint32(opc, tmpdir):
     # t = opc.opc.nodes. create_custom_data_type(2, 'MyCustomUint32', ua.ObjectIds.UInt32)
-    t = await opc.opc.get_node(ua.ObjectIds.UInt32).add_data_type(2, "MyCustomUint32")
+    t = await opc.opc.get_node(ua.NodeIds.UInt32).add_data_type(2, "MyCustomUint32")
     o = await opc.opc.nodes.objects.add_variable(
         2, "xmlcustomunit32", 0, varianttype=ua.VariantType.UInt32, datatype=t.nodeid
     )

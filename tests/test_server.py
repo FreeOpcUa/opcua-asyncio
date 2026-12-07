@@ -265,7 +265,7 @@ async def test_multiple_clients_with_subscriptions(server):
 
 
 async def test_historize_events(server):
-    srv_node = server.get_node(ua.ObjectIds.Server)
+    srv_node = server.get_node(ua.NodeIds.Server)
     assert await srv_node.read_event_notifier() == {ua.EventNotifier.SubscribeToEvents}
     srvevgen = await server.get_event_generator()
     await server.iserver.enable_history_event(srv_node, period=None)
@@ -1174,8 +1174,8 @@ async def test_browse_with_subtypes_follows_reference_type_changes(server: Serve
     idx = await server.register_namespace("http://test.org/subtype-cache")
     parent = await server.nodes.objects.add_object(idx, "SubtypeCacheParent")
     target = await server.nodes.objects.add_object(idx, "SubtypeCacheTarget")
-    reftype = await server.get_node(ua.ObjectIds.NonHierarchicalReferences).add_reference_type(idx, "SubtypeCacheRef")
-    has_child = server.get_node(ua.ObjectIds.HasChild)
+    reftype = await server.get_node(ua.NodeIds.NonHierarchicalReferences).add_reference_type(idx, "SubtypeCacheRef")
+    has_child = server.get_node(ua.NodeIds.HasChild)
     await parent.add_reference(target.nodeid, reftype.nodeid)
 
     async def related() -> list[ua.NodeId]:

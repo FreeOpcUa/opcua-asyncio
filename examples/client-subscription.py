@@ -26,7 +26,7 @@ async def main() -> None:
         async with await client.create_subscription(500) as subscription:
             nodes = [
                 var,
-                client.get_node(ua.ObjectIds.Server_ServerStatus_CurrentTime),
+                client.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime),
             ]
             await subscription.subscribe_data_change_many(nodes)
             async for event in subscription:

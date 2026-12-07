@@ -64,7 +64,7 @@ async def main():
     await server.iserver.enable_history_event(myobj, period=None)
 
     # enable history for server events; must be called after start since it uses subscription
-    server_node = server.get_node(ua.ObjectIds.Server)
+    server_node = server.get_node(ua.NodeIds.Server)
     await server.historize_node_event(server_node, period=None)
 
     try:

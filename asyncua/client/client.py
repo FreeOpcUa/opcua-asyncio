@@ -20,7 +20,7 @@ import asyncua
 from asyncua import ua
 
 from ..common.manage_nodes import delete_nodes
-from ..common.node import Node, _to_nodeid
+from ..common.node import Node
 from ..common.shortcuts import Shortcuts
 from ..common.structures import load_enums, load_type_definitions
 from ..common.structures104 import load_data_type_definitions
@@ -1242,20 +1242,23 @@ class Client:
             pass
 
     def get_root_node(self) -> Node:
-        return self.get_node(ua.TwoByteNodeId(ua.ObjectIds.RootFolder))
+        return self.get_node(ua.NodeIds.RootFolder)
 
     def get_objects_node(self) -> Node:
         _logger.info("get_objects_node")
-        return self.get_node(ua.TwoByteNodeId(ua.ObjectIds.ObjectsFolder))
+        return self.get_node(ua.NodeIds.ObjectsFolder)
 
     def get_server_node(self) -> Node:
-        return self.get_node(ua.FourByteNodeId(ua.ObjectIds.Server))
+        return self.get_node(ua.NodeIds.Server)
 
-    def get_node(self, nodeid: Node | ua.NodeId | str | int) -> Node:
+    def get_node(self, nodeid: ua.NodeId) -> Node:
+        return Node(self.uaclient.session, nodeid)
+
+    def get_node_from_string(self, nodeid: str) -> Node:
         """
-        Get node using NodeId object or a string representing a NodeId.
+        Get the node of a NodeId string such as "ns=2;i=3".
         """
-        return Node(self.uaclient.session, _to_nodeid(nodeid))
+        return self.get_node(ua.NodeId.from_string(nodeid))
 
     async def create_subscription(
         self,
@@ -1363,7 +1366,7 @@ class Client:
         return int((self.session_timeout / period) * 0.75)
 
     async def get_namespace_array(self) -> list[str]:
-        ns_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_NamespaceArray))
+        ns_node = self.get_node(ua.NodeIds.Server_NamespaceArray)
         return await ns_node.read_value()
 
     async def get_namespace_index(self, uri: str) -> int:
@@ -1403,7 +1406,7 @@ class Client:
         Register a new namespace. Nodes should in custom namespace, not 0.
         This method is mainly implemented for symmetry with server
         """
-        ns_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_NamespaceArray))
+        ns_node = self.get_node(ua.NodeIds.Server_NamespaceArray)
         uries = await ns_node.read_value()
         if uri in uries:
             return uries.index(uri)

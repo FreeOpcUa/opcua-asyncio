@@ -12,7 +12,7 @@ pytestmark = pytest.mark.asyncio
 
 @pytest.mark.parametrize("field", ["StartTime", "CurrentTime"])
 async def test_server_status_timestamps_match_components(opc: Any, field: str) -> None:
-    status_node = opc.opc.get_node(ua.ObjectIds.Server_ServerStatus)
+    status_node = opc.opc.get_node(ua.NodeIds.Server_ServerStatus)
     component = await status_node.get_child(ua.QualifiedName(field, 0))
     for _ in range(30):
         value = await status_node.read_data_value()
@@ -28,7 +28,7 @@ async def test_server_status_timestamps_match_components(opc: Any, field: str) -
 
 
 async def test_server_status_clock_updates_preserve_fields(server: Server) -> None:
-    status_node = server.get_node(ua.ObjectIds.Server_ServerStatus)
+    status_node = server.get_node(ua.NodeIds.Server_ServerStatus)
     await server.set_build_info("urn:test", "Manufacturer", "Product", "2.0", "42", datetime.now(UTC))
     before = deepcopy(await status_node.read_value())
     for _ in range(30):
@@ -52,8 +52,8 @@ async def test_server_status_start_time_and_clock_shutdown(disabled_clock: bool)
     before = datetime.now(UTC)
     await server.iserver.start()
     try:
-        status = await server.get_node(ua.ObjectIds.Server_ServerStatus).read_value()
-        start = await server.get_node(ua.ObjectIds.Server_ServerStatus_StartTime).read_value()
+        status = await server.get_node(ua.NodeIds.Server_ServerStatus).read_value()
+        start = await server.get_node(ua.NodeIds.Server_ServerStatus_StartTime).read_value()
         assert before <= status.StartTime <= datetime.now(UTC)
         assert status.StartTime == start
         assert (server.iserver.time_task is None) == disabled_clock
@@ -72,7 +72,7 @@ async def test_server_status_subscription_receives_clock_updates(opc: Any) -> No
 
     subscription = await opc.opc.create_subscription(20, Handler())
     try:
-        await subscription.subscribe_data_change(opc.opc.get_node(ua.ObjectIds.Server_ServerStatus))
+        await subscription.subscribe_data_change(opc.opc.get_node(ua.NodeIds.Server_ServerStatus))
         before = await asyncio.wait_for(values.get(), 3)
         after = await asyncio.wait_for(values.get(), 3)
         assert after.CurrentTime > before.CurrentTime

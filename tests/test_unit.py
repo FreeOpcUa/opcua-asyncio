@@ -791,33 +791,31 @@ def test_equal_nodeid():
     assert id(nid1) != id(nid2)
 
 
-def test_to_nodeid_int_ranges():
-    """_to_nodeid must encode large integer identifiers (GH-1831).
+def test_nodeid_int_ranges():
+    """NodeId must encode large integer identifiers (GH-1831).
 
     Standard reference types such as HasDictionaryEntry (17597) exceed the
     TwoByteNodeId range and previously raised ValueError.
     """
-    from asyncua.common.node import _to_nodeid
-
     # Inclusive TwoByte upper bound (0..255)
     for value in (0, 53, 255):
-        n = _to_nodeid(value)
+        n = ua.NodeId(value)
         assert n.NodeIdType == ua.NodeIdType.TwoByte
         assert n.Identifier == value
         assert n.NamespaceIndex == 0
 
     # FourByte for mid-range identifiers (256..65535), ns=0
     for value in (256, ua.ObjectIds.HasDictionaryEntry, 65535):
-        n = _to_nodeid(value)
+        n = ua.NodeId(value)
         assert n.NodeIdType == ua.NodeIdType.FourByte
         assert n.Identifier == value
 
     # Numeric for identifiers beyond uint16
-    n = _to_nodeid(65536)
+    n = ua.NodeId(65536)
     assert n.NodeIdType == ua.NodeIdType.Numeric
     assert n.Identifier == 65536
 
-    n = _to_nodeid(70000)
+    n = ua.NodeId(70000)
     assert n.NodeIdType == ua.NodeIdType.Numeric
     assert n.Identifier == 70000
 
