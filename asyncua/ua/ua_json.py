@@ -12,7 +12,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum, IntEnum, IntFlag
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import uatypes
 from .status_codes import StatusCodes
@@ -28,6 +28,9 @@ from .uatypes import (
     Variant,
     VariantType,
 )
+
+if TYPE_CHECKING:
+    from .uaprotocol_auto import FieldMetaData
 
 MIN_DATETIME = datetime(1, 1, 1, tzinfo=UTC)
 
@@ -137,6 +140,7 @@ def _is_default(value: Any, field: dataclasses.Field[Any]) -> bool:
 class JsonEncoder:
     def __init__(self, context: JsonContext | None = None) -> None:
         self.ctx = context or JsonContext()
+        self._expected_type: NodeId | None = None
 
     def encode_variant(self, variant: Variant) -> Any:
         ctx = self.ctx
@@ -168,6 +172,50 @@ class JsonEncoder:
             return [self.encode_builtin(vt, item) for item in value]
         return self.encode_builtin(vt, value)
 
+    def encode_field_variant(self, variant: Variant, field: FieldMetaData | None) -> Any:
+        wrapper, bare = self._collapse_variant(variant, field)
+        if wrapper is None:
+            return bare
+        return wrapper
+
+    def _collapse_variant(self, variant: Variant, field: FieldMetaData | None) -> tuple[dict[str, Any] | None, Any]:
+        vt = variant.VariantType
+        if field is None or not isinstance(vt, VariantType) or vt is VariantType.Null:
+            if isinstance(vt, VariantType) and vt is not VariantType.Null:
+                return self.encode_variant(variant), None
+            return None, None
+        previous = self._expected_type
+        self._expected_type = field.DataType if field.BuiltInType == int(VariantType.ExtensionObject) else None
+        try:
+            body = self._encode_variant_body(variant, flatten=True)
+        finally:
+            self._expected_type = previous
+        abstract_type = field.BuiltInType in (0, int(VariantType.Variant)) or field.BuiltInType != int(vt)
+        multi = bool(variant.Dimensions and len(variant.Dimensions) > 1)
+        any_rank = field.ValueRank in (-2, 0)
+        if not (abstract_type or multi or any_rank):
+            return None, body
+        wrapper: dict[str, Any] = {}
+        if abstract_type and not self.ctx.raw_data:
+            wrapper["UaType"] = int(vt)
+        wrapper["Value"] = body
+        if multi:
+            wrapper["Dimensions"] = list(variant.Dimensions or [])
+        return wrapper, None
+
+    def encode_field_datavalue(self, dv: DataValue, field: FieldMetaData | None) -> dict[str, Any]:
+        if field is None:
+            return self.encode_datavalue(dv)
+        result: dict[str, Any] = {}
+        if dv.Value is not None and dv.Value.VariantType is not VariantType.Null:
+            wrapper, bare = self._collapse_variant(dv.Value, field)
+            if wrapper is not None:
+                result.update(wrapper)
+            else:
+                result["Value"] = bare
+        result.update(self._datavalue_attributes(dv))
+        return result
+
     def encode_datavalue(self, dv: DataValue) -> dict[str, Any]:
         ctx = self.ctx
         result: dict[str, Any] = {}
@@ -179,6 +227,11 @@ class JsonEncoder:
                 result["Value"] = variant
             elif isinstance(variant, dict):
                 result.update(variant)
+        result.update(self._datavalue_attributes(dv))
+        return result
+
+    def _datavalue_attributes(self, dv: DataValue) -> dict[str, Any]:
+        result: dict[str, Any] = {}
         status = dv.StatusCode
         if status is not None and status.value != 0:
             result["Status"] = self.encode_statuscode(status)
@@ -346,7 +399,7 @@ class JsonEncoder:
             return body
         if self.ctx.encoding is JsonEncoding.REVERSIBLE:
             return {"TypeId": self.encode_nodeid(data_type), "Body": body} if data_type else body
-        if data_type is not None and not self.ctx.omit_type:
+        if data_type is not None and not self.ctx.omit_type and data_type != self._expected_type:
             body = {"UaTypeId": self.encode_nodeid(data_type), **body}
         return body
 
