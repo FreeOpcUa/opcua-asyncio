@@ -70,3 +70,8 @@ async def test_wrong_creds_in_uri(srv_user):
     with pytest.raises(ua.uaerrors.BadUserAccessDenied):
         await clt.connect()
     await clt.disconnect()
+
+
+def test_server_rejects_a_user_manager_without_get_user():
+    with pytest.raises(TypeError):
+        Server(user_manager=object())

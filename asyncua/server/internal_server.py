@@ -38,6 +38,12 @@ class ServerDesc:
         self.Capabilities = cap
 
 
+def _checked_user_manager(user_manager: UserManager) -> UserManager:
+    if not isinstance(user_manager, UserManager):
+        raise TypeError(f"{user_manager!r} is not a UserManager: it has no get_user method")
+    return user_manager
+
+
 class InternalServer:
     """
     There is one `InternalServer` for every `Server`.
@@ -95,7 +101,7 @@ class InternalServer:
         if user_manager is None:
             _logger.info("No user manager specified. Using default permissive manager instead.")
             user_manager = PermissiveUserManager()
-        self.user_manager = user_manager
+        self.user_manager: UserManager = _checked_user_manager(user_manager)
         self.certificate_validator: CertificateValidatorMethod | None = None
         """hook to validate a certificate, raises a ServiceError when not valid"""
         # create a session to use on server side
@@ -444,7 +450,7 @@ class InternalServer:
         set up a function which that will check for authorize users. Input function takes username
         and password as parameters and returns True of user is allowed access, False otherwise.
         """
-        self.user_manager = user_manager
+        self.user_manager = _checked_user_manager(user_manager)
 
     def decrypt_user_token(self, isession: Any, token: ua.UserNameIdentityToken) -> tuple[str, str]:
         """

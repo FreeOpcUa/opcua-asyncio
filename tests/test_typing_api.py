@@ -9,7 +9,9 @@ from asyncua import Client, Node, Server, Subscription, sync, ua, uamethod
 from asyncua.common import events
 from asyncua.common.event_objects import AlarmCondition, BaseEvent
 from asyncua.common.events import Event
+from asyncua.crypto.permission_rules import User, UserRole
 from asyncua.server.event_generator import EventGenerator
+from asyncua.server.internal_server import InternalServer
 
 
 def check_ua_constructors() -> None:
@@ -161,6 +163,30 @@ def check_sync_subscription_signatures(client: sync.Client, node: sync.SyncNode)
     assert_type(sub.subscribe_events(ua.NodeIds.Server, [ua.NodeIds.BaseEventType]), int)
     assert_type(sub.modify_monitored_item(1, 100.0), ua.MonitoredItemModifyResult)
     assert_type(sub.unsubscribe(1), None)
+
+
+class _UserManager:
+    def get_user(
+        self, iserver: InternalServer, username: str | None, password: str | None, certificate: bytes | None
+    ) -> User | None:
+        return User(role=UserRole.User) if username == "admin" else None
+
+
+class _AsyncUserManager:
+    async def get_user(
+        self,
+        iserver: InternalServer,
+        username: str | None = None,
+        password: str | None = None,
+        certificate: bytes | None = None,
+    ) -> User | None:
+        return None
+
+
+def check_plugin_implementations() -> None:
+    Server(user_manager=_UserManager())
+    Server(user_manager=_AsyncUserManager())
+    sync.Server(user_manager=_UserManager())
 
 
 def check_event_fields(event: BaseEvent, alarm: AlarmCondition) -> None:

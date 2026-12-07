@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from asyncua.crypto import uacrypto
 from asyncua.crypto.permission_rules import User, UserRole
@@ -12,24 +12,29 @@ if TYPE_CHECKING:
     from .internal_server import InternalServer
 
 
-class UserManager:
+@runtime_checkable
+class UserManager(Protocol):
+    """
+    Authenticates the user of a session. get_user is called with keyword arguments; it may be a coroutine.
+    Returning None denies the session.
+    """
+
     def get_user(
         self,
-        iserver: "InternalServer",
-        username: str | None = None,
-        password: str | None = None,
-        certificate: Any = None,
-    ) -> User | Awaitable[User | None] | None:
-        raise NotImplementedError
+        iserver: InternalServer,
+        username: str | None,
+        password: str | None,
+        certificate: bytes | None,
+    ) -> User | Awaitable[User | None] | None: ...
 
 
 class PermissiveUserManager:
     def get_user(
         self,
-        iserver: "InternalServer",
+        iserver: InternalServer,
         username: str | None = None,
         password: str | None = None,
-        certificate: Any = None,
+        certificate: bytes | None = None,
     ) -> User | None:
         """
         Default user_manager, does nothing much but check for admin
@@ -69,10 +74,10 @@ class CertificateUserManager:
 
     def get_user(
         self,
-        iserver: "InternalServer",
+        iserver: InternalServer,
         username: str | None = None,
         password: str | None = None,
-        certificate: Any = None,
+        certificate: bytes | None = None,
     ) -> User | None:
         if certificate is None:
             return None
