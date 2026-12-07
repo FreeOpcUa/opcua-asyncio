@@ -149,7 +149,10 @@ class XMLParser:
         return self.root
 
     def _tag_name(self, tag: str) -> str:
-        return self._retag.match(tag).groups()[1]
+        match = self._retag.match(tag)
+        if match is None:
+            raise ValueError(f"XML element {tag!r} has no namespace")
+        return match.group(2)
 
     def get_used_namespaces(self) -> list[str | None]:
         """

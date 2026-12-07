@@ -1219,3 +1219,12 @@ def test_xml_parser_requires_parsed_xml():
 
     with pytest.raises(RuntimeError):
         XMLParser().get_node_datas()
+
+
+def test_xml_parser_rejects_elements_without_namespace():
+    from asyncua.common.xmlparser import XMLParser
+
+    parser = XMLParser()
+    parser.parse_string("<UANodeSet><UAObject NodeId='i=1' BrowseName='Foo'/></UANodeSet>")
+    with pytest.raises(ValueError):
+        parser.get_node_datas()
