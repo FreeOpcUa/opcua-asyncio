@@ -15,7 +15,7 @@ from ..common.events import Event, select_clauses_from_evtype
 from ..common.sql_injection import validate_table_name
 from ..common.utils import Buffer
 from ..ua.ua_binary import variant_from_binary, variant_to_binary
-from .history import HistoryStorageInterface
+from .history import HistoryStorageInterface, with_source_timestamp
 
 if TYPE_CHECKING:
     from asyncua.common.node import Node
@@ -77,6 +77,7 @@ class HistorySQLite(HistoryStorageInterface):
 
     async def save_node_value(self, node_id: ua.NodeId, datavalue: ua.DataValue) -> None:
         table = self._get_table_name(node_id)
+        datavalue = with_source_timestamp(datavalue)
         # insert the data change into the database
         try:
             validate_table_name(table)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -17,6 +18,16 @@ if TYPE_CHECKING:
     from .internal_server import InternalServer
 
 _logger = logging.getLogger(__name__)
+
+
+def with_source_timestamp(datavalue: ua.DataValue) -> ua.DataValue:
+    """
+    History is indexed by SourceTimestamp, but clients may write values without one.
+    Fall back to ServerTimestamp, then to now. Returns a copy, the original is untouched.
+    """
+    if datavalue.SourceTimestamp is not None:
+        return datavalue
+    return dataclasses.replace(datavalue, SourceTimestamp=datavalue.ServerTimestamp or datetime.now(UTC))
 
 
 class UaNodeAlreadyHistorizedError(ua.UaError):
@@ -138,7 +149,7 @@ class HistoryDict(HistoryStorageInterface):
     async def save_node_value(self, node_id: ua.NodeId, datavalue: ua.DataValue) -> None:
         data = self._datachanges[node_id]
         period, count = self._datachanges_period[node_id]
-        data.append(datavalue)
+        data.append(with_source_timestamp(datavalue))
         now = datetime.now(UTC)
         if period:
             while len(data) and now - data[0].SourceTimestamp > period:  # type: ignore[operator]
