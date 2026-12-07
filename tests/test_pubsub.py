@@ -748,3 +748,16 @@ async def test_published_dataset_node_holds_its_metadata(server: Server) -> None
 
     assert await pds.get_node_value("0:DataSetMetaData") == pds.dataset.get_config()
     await ps.remove_published_dataset(String("Dataset with metadata"))
+
+
+async def test_published_dataset_node_has_one_dataset_class_id(server: Server) -> None:
+    ps = pubsub.PubSub(server=server)
+    await ps.init_information_model()
+    pds = PublishedDataSet.Create(String("Dataset with a class id"), DataSetMeta.Create(String("Class id meta")))
+
+    await ps.add_published_dataset(pds)
+
+    assert pds._node is not None
+    names = [await child.read_browse_name() for child in await pds._node.get_children()]
+    assert names.count(ua.QualifiedName("DataSetClassId", 0)) == 1
+    await ps.remove_published_dataset(String("Dataset with a class id"))
