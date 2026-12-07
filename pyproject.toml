@@ -110,10 +110,8 @@ module = "asyncua.ua"
 disable_error_code = ["assignment"]
 
 [[tool.mypy.overrides]]
-# None defaults still outside the annotation: Variant.VariantType, SequenceHeader, the ArrayDimensions
-# overrides of the attribute classes and the XML parser values; each needs an API decision
+# ArrayDimensions set to None outside its list annotation, and the untyped XML parser values
 module = [
-  "asyncua.ua.uatypes",
   "asyncua.ua.uaprotocol_hand",
   "asyncua.common.manage_nodes",
   "asyncua.common.structures104",
@@ -125,11 +123,6 @@ disable_error_code = ["assignment"]
 # Codec hot path: NodeId identifiers are a union discriminated by NodeIdType, and lru_cache keys on types
 module = "asyncua.ua.ua_binary"
 disable_error_code = ["arg-type", "assignment"]
-
-[[tool.mypy.overrides]]
-# UdpSettings.Addr/Adapter and UadpDiscoveryRequest.Type default to values outside their type; needs an API decision
-module = ["asyncua.pubsub.udp", "asyncua.pubsub.uadp"]
-disable_error_code = ["assignment"]
 
 [[tool.mypy.overrides]]
 module = ["asynctest.*", "wait_for2.*", "aiosqlite.*", "IPython.*"]
