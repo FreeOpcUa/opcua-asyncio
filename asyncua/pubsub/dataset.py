@@ -605,6 +605,9 @@ class PublishedDataItems(PubSubInformationModel):
         # @TODO return node value
         return self._data.Name
 
+    def get_config(self) -> PublishedDataSetDataType:
+        return self._data
+
     async def get_meta(self) -> DataSetMeta:
         # @TODO return node value
         return self.dataset

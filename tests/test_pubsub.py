@@ -823,3 +823,12 @@ def test_dataset_reader_takes_the_configuration_of_its_subscribed_dataset() -> N
     reader = DataSetReader(subscribed=mirror)
 
     assert reader._cfg.SubscribedDataSet is cfg
+
+
+async def test_pubsub_config_includes_published_data_items(server: Server) -> None:
+    variables = [pubsub.TargetVariable(String("Configured item"), NodeId(1), DataType=NodeId(ObjectIds.Int32))]
+    items = await pubsub.PublishedDataItems.Create(String("Configured items"), server, variables)
+    ps = pubsub.PubSub()
+    await ps.add_published_dataset(items)
+
+    assert ps.get_config().PublishedDataSets == [items.get_config()]
