@@ -587,7 +587,9 @@ class UadpNetworkMessage:
     Timestamp: DateTime | None = None
     PicoSeconds: UInt16 | None = None
     PromotedFields: list[Variant] = field(default_factory=list)
-    Payload: list[UadpDataSetMessage] | UadpDiscoveryRequest | UadpDiscoveryResponse | UadpChunk | None = None
+    Payload: list[UadpDataSetMessage] | UadpDiscoveryRequest | UadpDiscoveryResponse | UadpChunk = field(
+        default_factory=list
+    )
 
     def to_binary(self) -> bytes:
         flags = MessageHeaderFlags.NONE

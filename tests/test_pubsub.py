@@ -768,3 +768,9 @@ def test_uadp_chunk_roundtrip() -> None:
     chunk = UadpChunk(UInt16(1), UInt32(0), UInt32(3), b"abc")
 
     assert UadpChunk.from_binary(Buffer(chunk.to_binary())) == chunk
+
+
+def test_uadp_network_message_without_payload_encodes() -> None:
+    msg = UadpNetworkMessage()
+
+    assert msg.to_binary() == UadpNetworkMessage(Payload=[]).to_binary()
