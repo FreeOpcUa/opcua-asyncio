@@ -2339,3 +2339,9 @@ async def test_register_server2_sends_discovery_configuration_as_list(monkeypatc
     await client.register_server(server, config)
     assert sent[0].DiscoveryConfiguration == [config]
     assert struct_from_binary(ua.RegisterServer2Parameters, ua.utils.Buffer(struct_to_binary(sent[0]))) == sent[0]
+
+
+@pytest.mark.parametrize("url", ["opc.tcp://localhost", "opc.tcp://:4840"])
+async def test_connect_socket_rejects_url_without_host_or_port(url: str) -> None:
+    with pytest.raises(ua.UaError, match="needs a host and a port"):
+        await asyncua.Client(url).connect_socket()

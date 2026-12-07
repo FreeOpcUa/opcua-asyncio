@@ -676,7 +676,10 @@ class Client:
         connect to socket defined in url
         """
 
-        await self.uaclient.connect_socket(self.server_url.hostname, self.server_url.port)
+        host, port = self.server_url.hostname, self.server_url.port
+        if host is None or port is None:
+            raise ua.UaError(f"Server url {self.server_url.geturl()} needs a host and a port")
+        await self.uaclient.connect_socket(host, port)
 
     def disconnect_socket(self) -> None:
         if self.uaclient:

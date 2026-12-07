@@ -673,7 +673,7 @@ class UaClient:
         if self.protocol is not None:
             self.protocol.pre_request_hook = hook
 
-    async def connect_socket(self, host: str | None, port: int | None) -> None:
+    async def connect_socket(self, host: str, port: int) -> None:
         """Connect to server socket."""
         self.logger.debug("opening connection")
         self._set_state(UaClientState.CONNECTING)
