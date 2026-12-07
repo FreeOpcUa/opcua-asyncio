@@ -22,6 +22,7 @@ IgnoredStructs = [
     "RelativePathElement",
 ]
 NullDateTimeFields = [("ViewDescription", "Timestamp")]
+FieldTypeAliases = {"ExtensionObject": "ExtensionObjectField"}
 
 
 class CodeGenerator:
@@ -181,8 +182,8 @@ class CodeGenerator:
             self.write("Encoding: 'ua.UInt32' = field(default=0, repr=False, init=False, compare=False)")
 
         for field in obj.fields:
-            typestring = f"ua.{field.data_type}"
-            if field.allow_subtypes and typestring != "ua.ExtensionObject":
+            typestring = f"ua.{FieldTypeAliases.get(field.data_type, field.data_type)}"
+            if field.allow_subtypes and field.data_type != "ExtensionObject":
                 typestring = f"type[{typestring}]"
             if field.is_array():
                 typestring = f"list[{typestring}]"

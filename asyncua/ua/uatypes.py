@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import IntEnum
-from typing import TYPE_CHECKING, Any, ClassVar, Self, TypeVar, get_args, get_origin
+from typing import TYPE_CHECKING, Any, ClassVar, Self, TypeAlias, TypeVar, get_args, get_origin
 
 from asyncua.ua.object_ids import ObjectIds
 
@@ -958,6 +958,12 @@ class ExtensionObject:
 
     def __bool__(self) -> bool:
         return self.Body is not None
+
+
+if TYPE_CHECKING:
+    ExtensionObjectField: TypeAlias = Any
+else:
+    ExtensionObjectField = ExtensionObject
 
 
 class VariantType(IntEnum):
