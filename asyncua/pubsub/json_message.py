@@ -300,7 +300,7 @@ def to_bytes(obj: Any) -> bytes:
 
 def _decode_dataset_message(obj: dict[str, Any], decoder: JsonDecoder) -> JsonDataSetMsg:
     msg = JsonDataSetMsg()
-    if "Payload" not in obj and not _has_header_keys(obj):
+    if not _has_header_keys(obj):
         msg.RawPayload = obj or None
         msg.MessageType = DATASET_KEEPALIVE if not obj else None
         return msg
@@ -338,7 +338,7 @@ _HEADER_KEYS = {
 
 
 def _has_header_keys(obj: dict[str, Any]) -> bool:
-    return bool(_HEADER_KEYS & obj.keys()) and "Payload" in obj
+    return "Payload" in obj or (bool(obj) and obj.keys() <= _HEADER_KEYS)
 
 
 def decode_message(
