@@ -28,7 +28,7 @@ async def main() -> None:
         params = ua.WriteParameters()
         params.NodesToWrite = [attr]
         for i in range(nb):
-            params.NodesToWrite[0].Value.Value.Value = i
+            attr.Value = ua.DataValue(ua.Variant.float32(float(i)))
             result = await client.uaclient.write(params)
             # result[0].check()
             # await var.write_value(i)

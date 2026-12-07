@@ -32,7 +32,7 @@ class SubHandler:
         # print("Python: New data change event", node, val, data)
 
         _node_name = await node.read_browse_name()
-        setattr(self.obj, _node_name.Name, data.monitored_item.Value.Value.Value)
+        setattr(self.obj, _node_name.Name, val)
 
 
 class UaObject:
