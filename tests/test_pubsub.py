@@ -634,3 +634,28 @@ async def test_dataset_writer_sends_only_the_fields_of_its_content_mask() -> Non
     assert msg.Data[0].StatusCode is not None
     assert msg.Data[0].SourceTimestamp is None
     assert msg.Data[0].ServerTimestamp is None
+
+
+class _StateRecorder:
+    def __init__(self) -> None:
+        self.metas: list[DataSetMeta] = []
+
+    async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+        pass
+
+    async def on_state_change(self, meta: DataSetMeta, state: ua.PubSubState) -> None:
+        self.metas.append(meta)
+
+
+async def test_dataset_reader_reports_its_metadata_on_state_change() -> None:
+    recorder = _StateRecorder()
+    meta = DataSetMeta.Create(String("Reader meta"))
+    reader = DataSetReader.new(
+        Variant.from_python(UInt16(1)), UInt16(1), UInt16(1), meta=meta, subscribed=recorder, enabled=True
+    )
+
+    await reader.start()
+    await asyncio.sleep(0.01)
+    reader._task.cancel()
+
+    assert recorder.metas == [meta]

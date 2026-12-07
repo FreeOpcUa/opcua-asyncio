@@ -207,7 +207,7 @@ class DataSetReader(PubSubInformationModel):
         await self._set_state(PubSubState.Operational)
         # Check if timeouted
         if self._subscribed:
-            await self._subscribed.on_state_change(self._cfg, PubSubState.Operational)
+            await self._subscribed.on_state_change(self._meta, PubSubState.Operational)
         while 1:
             if self._cfg.MessageReceiveTimeout == 0:
                 await asyncio.sleep(0.1)
@@ -218,7 +218,7 @@ class DataSetReader(PubSubInformationModel):
                     logger.warning("%s: Timed out", self._cfg.Name)
                     await self._set_state(PubSubState.Error)
                     if self._subscribed:
-                        await self._subscribed.on_state_change(self._cfg, PubSubState.Error)
+                        await self._subscribed.on_state_change(self._meta, PubSubState.Error)
 
     async def start(self) -> None:
         self.timeout_ev = asyncio.Event()
@@ -229,7 +229,7 @@ class DataSetReader(PubSubInformationModel):
             self._task.cancel()
             await self._set_state(PubSubState.Disabled)
             if self._subscribed:
-                await self._subscribed.on_state_change(self._cfg, PubSubState.Disabled)
+                await self._subscribed.on_state_change(self._meta, PubSubState.Disabled)
             await self._task
 
     async def _init_information_model(self, parent: Node, server: Server) -> None:
