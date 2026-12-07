@@ -839,7 +839,7 @@ class Server:
         return await delete_nodes(self.iserver.isession, nodes, recursive)
 
     async def historize_node_data_change(
-        self, node: Node | list[Node] | tuple[Node, ...], period: timedelta = timedelta(days=7), count: int = 0
+        self, node: Node | list[Node] | tuple[Node, ...], period: timedelta | None = timedelta(days=7), count: int = 0
     ) -> None:
         """
         Start historizing supplied nodes; see history module
@@ -861,7 +861,7 @@ class Server:
             await self.iserver.disable_history_data_change(n)
 
     async def historize_node_event(
-        self, node: Node | list[Node] | tuple[Node, ...], period: timedelta = timedelta(days=7), count: int = 0
+        self, node: Node | list[Node] | tuple[Node, ...], period: timedelta | None = timedelta(days=7), count: int = 0
     ) -> None:
         """
         Start historizing events from node (typically a UA object); see history module
