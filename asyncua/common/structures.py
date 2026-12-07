@@ -213,27 +213,28 @@ class StructGenerator:
         return False
 
     def _make_model(self, root: ET.Element) -> None:
-        enums = {}
+        enums: dict[str, int] = {}
         for child in root:
             if child.tag.endswith("EnumeratedType"):
-                intenum = EnumType(child.get("Name"))
+                enum_name = child.attrib["Name"]
+                intenum = EnumType(enum_name)
                 for xmlfield in child:
                     if xmlfield.tag.endswith("EnumeratedValue"):
-                        name = xmlfield.get("Name")
+                        name = xmlfield.attrib["Name"]
                         value = xmlfield.get("Value")
                         enumvalue = EnumeratedValue(name, value)
                         intenum.fields.append(enumvalue)
-                        enums[child.get("Name")] = enumvalue.Value
+                        enums[enum_name] = enumvalue.Value
                 self.model.append(intenum)
 
         for child in root:
             if child.tag.endswith("StructuredType"):
-                struct = Struct(child.get("Name"))
+                struct = Struct(child.attrib["Name"])
                 array = False
                 # these lines can be reduced in >= Python3.8 with root.iterfind("{*}Field") and similar
                 for xmlfield in child:
                     if xmlfield.tag.endswith("Field"):
-                        name = xmlfield.get("Name")
+                        name = xmlfield.attrib["Name"]
                         _clean_name = clean_name(name)
                         if self._is_array_field(name):
                             array = True
@@ -323,7 +324,7 @@ async def load_type_definitions(
             if desc.BrowseName != ua.QualifiedName("Opc.Ua"):
                 nodes.append(server.get_node(desc.NodeId))
 
-    structs_dict = {}
+    structs_dict: dict[str, Any] = {}
     generators = []
     for node in nodes:
         xml = await node.read_value()
