@@ -841,3 +841,16 @@ async def test_dict_source_publishes_a_null_variant_for_a_missing_value():
     variants, status, _ = await source.get_variant()
     assert variants == [Variant(None, VariantType.Null)]
     assert status.value == StatusCodes.BadNoDataAvailable
+
+
+def test_dataset_meta_remove_field():
+    meta = DataSetMeta.Create(
+        "Fields",
+        dataset_fields=[
+            pubsub.DataSetField.CreateScalar("Kept", VariantType.Int32),
+            pubsub.DataSetField.CreateScalar("Removed", VariantType.Int32),
+        ],
+    )
+    meta.remove_field("Removed")
+    assert meta.get_field("Removed") is None
+    assert [f.Name for f in meta.get_config().Fields] == ["Kept"]

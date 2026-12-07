@@ -224,12 +224,8 @@ class DataSetMeta:
         return next((f for f in self._fields if f.Name == name), None)
 
     def remove_field(self, field_name: str) -> None:
-        f = next((f for f in self._fields if f.Name == field_name), None)
-        if f is not None:
-            del f
-            f = next((f for f in self._meta.Fields if f.Name == field_name), None)
-            if f is not None:
-                del f
+        self._fields = [f for f in self._fields if f.Name != field_name]
+        self._meta.Fields = [f for f in self._meta.Fields if f.Name != field_name]
 
     def get_config(self) -> DataSetMetaDataType:
         return self._meta
