@@ -40,6 +40,13 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 _NsT = TypeVar("_NsT", ua.NodeId, ua.QualifiedName)
+_T = TypeVar("_T")
+
+
+def _require(value: object, expected: type[_T]) -> _T:
+    if not isinstance(value, expected):
+        raise TypeError(f"Expected {expected.__name__} in XML node data, got {value!r}")
+    return value
 
 
 def _parse_version(version_string: str) -> list[int]:
@@ -93,7 +100,7 @@ class XmlImporter:
                 namespaces_map[ns_index] = ns_server_index
         return namespaces_map
 
-    def _map_aliases(self, aliases: dict[str, str | None]) -> dict[str, ua.NodeId]:
+    def _map_aliases(self, aliases: dict[str, str]) -> dict[str, ua.NodeId]:
         """
         maps the import aliases to the correct namespaces
         """
@@ -335,7 +342,7 @@ class XmlImporter:
         new_nodes = []
         for node_datum in node_data:
             node_datum.nodeid = self._to_migrated_nodeid(node_datum.nodeid)
-            node_datum.browsename = self._migrate_ns(ua.QualifiedName.from_string(node_datum.browsename))
+            node_datum.browsename = self._migrate_ns(ua.QualifiedName.from_string(_require(node_datum.browsename, str)))
             if node_datum.parent:
                 node_datum.parent = self._to_migrated_nodeid(node_datum.parent)
             if node_datum.parentlink:
@@ -379,7 +386,7 @@ class XmlImporter:
 
     def _get_add_node_item(self, obj: NodeData, no_namespace_migration: bool = False) -> ua.AddNodesItem:
         node = ua.AddNodesItem()
-        node.NodeClass = getattr(ua.NodeClass, obj.nodetype[2:])
+        node.NodeClass = getattr(ua.NodeClass, _require(obj.nodetype, str)[2:])
         if no_namespace_migration:
             node.RequestedNewNodeId = obj.nodeid
             node.BrowseName = obj.browsename
@@ -389,13 +396,13 @@ class XmlImporter:
             if obj.typedef:
                 node.TypeDefinition = obj.typedef
         else:
-            node.RequestedNewNodeId = self._migrate_ns(obj.nodeid)
-            node.BrowseName = self._migrate_ns(obj.browsename)
+            node.RequestedNewNodeId = self._migrate_ns(_require(obj.nodeid, ua.NodeId))
+            node.BrowseName = self._migrate_ns(_require(obj.browsename, ua.QualifiedName))
             if obj.parent and obj.parentlink:
-                node.ParentNodeId = self._migrate_ns(obj.parent)
-                node.ReferenceTypeId = self._migrate_ns(obj.parentlink)
+                node.ParentNodeId = self._migrate_ns(_require(obj.parent, ua.NodeId))
+                node.ReferenceTypeId = self._migrate_ns(_require(obj.parentlink, ua.NodeId))
             if obj.typedef:
-                node.TypeDefinition = self._migrate_ns(obj.typedef)
+                node.TypeDefinition = self._migrate_ns(_require(obj.typedef, ua.NodeId))
         _logger.info(
             "Importing xml node (%s, %s) as (%s %s)",
             obj.browsename,
@@ -607,16 +614,17 @@ class XmlImporter:
         Returns the value for a Variable based on the objects value type.
         """
         _logger.debug("Setting value with type %s and value %s", obj.valuetype, obj.value)
-        if obj.valuetype == "ListOfExtensionObject":
+        valuetype = _require(obj.valuetype, str)
+        if valuetype == "ListOfExtensionObject":
             values = []
             for ext in obj.value:
                 extobj = await self._make_ext_obj(ext)
                 values.append(extobj)
             return ua.Variant(values, ua.VariantType.ExtensionObject)
-        if obj.valuetype == "ListOfGuid":
-            return ua.Variant([uuid.UUID(guid) for guid in obj.value], getattr(ua.VariantType, obj.valuetype[6:]))
-        if obj.valuetype.startswith("ListOf"):
-            vtype = obj.valuetype[6:]
+        if valuetype == "ListOfGuid":
+            return ua.Variant([uuid.UUID(guid) for guid in obj.value], getattr(ua.VariantType, valuetype[6:]))
+        if valuetype.startswith("ListOf"):
+            vtype = valuetype[6:]
             if hasattr(ua.ua_binary.Primitives, vtype):
                 return ua.Variant(obj.value, getattr(ua.VariantType, vtype))
             if vtype == "LocalizedText":
@@ -626,19 +634,19 @@ class XmlImporter:
             if vtype in ["ExpandedNodeId", "QualifiedName", "XmlElement", "StatusCode"]:
                 return ua.Variant.from_python(obj.value)
             return ua.Variant.from_python([getattr(ua, vtype)(v) for v in obj.value])
-        if obj.valuetype == "ExtensionObject":
+        if valuetype == "ExtensionObject":
             extobj = await self._make_ext_obj(obj.value)
-            return ua.Variant(extobj, getattr(ua.VariantType, obj.valuetype))
-        if obj.valuetype == "Guid":
-            return ua.Variant(uuid.UUID(obj.value), getattr(ua.VariantType, obj.valuetype))
-        if obj.valuetype == "LocalizedText":
+            return ua.Variant(extobj, getattr(ua.VariantType, valuetype))
+        if valuetype == "Guid":
+            return ua.Variant(uuid.UUID(obj.value), getattr(ua.VariantType, valuetype))
+        if valuetype == "LocalizedText":
             myargs = dict(obj.value)
             myargs.pop("Encoding", None)
             ltext = ua.LocalizedText(**dict(obj.value))
             return ua.Variant(ltext, ua.VariantType.LocalizedText)
-        if obj.valuetype == "NodeId":
+        if valuetype == "NodeId":
             return ua.Variant.nodeid(ua.NodeId.from_string(obj.value))
-        return ua.Variant(obj.value, getattr(ua.VariantType, obj.valuetype))
+        return ua.Variant(obj.value, getattr(ua.VariantType, valuetype))
 
     async def add_variable_type(self, obj: NodeData, no_namespace_migration: bool = False) -> ua.NodeId:
         node = self._get_add_node_item(obj, no_namespace_migration)
@@ -722,7 +730,7 @@ class XmlImporter:
                 attrs.DataTypeDefinition = self._get_sdef(obj)
                 is_struct = True
             else:
-                parent_node = self.session.get_node(obj.parent)
+                parent_node = self.session.get_node(_require(obj.parent, ua.NodeId))
                 path = await parent_node.get_path()
                 if self.session.nodes.option_set_type in path:
                     # nodes below option_set_type are enums, not structs
