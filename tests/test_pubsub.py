@@ -724,3 +724,16 @@ async def test_published_data_items_describes_each_variable_as_field_metadata(se
     [field] = items.dataset._fields
     assert isinstance(field.get_config(), ua.FieldMetaData)
     assert field.Name == "Described"
+
+
+async def test_published_data_items_flags_only_promoted_variables(server: Server) -> None:
+    variables = [
+        pubsub.TargetVariable(String("Promoted"), NodeId(1), DataType=NodeId(ObjectIds.Int32), Promoted=True),
+        pubsub.TargetVariable(String("Plain"), NodeId(2), DataType=NodeId(ObjectIds.Int32)),
+    ]
+
+    items = await pubsub.PublishedDataItems.Create(String("Promotion"), server, variables)
+
+    promoted, plain = items.dataset._fields
+    assert promoted.get_promoted()
+    assert not plain.get_promoted()

@@ -581,7 +581,7 @@ class PublishedDataItems(PubSubInformationModel):
             items.PublishedData.append(
                 PublishedVariableDataType(v.SourceNode, AttributeIds.Value, SubstituteValue=v.SubstituteValue)
             )
-            flags = DataSetFieldFlags(0) if v.Promoted else DataSetFieldFlags.PromotedField
+            flags = DataSetFieldFlags.PromotedField if v.Promoted else DataSetFieldFlags(0)
             meta = FieldMetaData(
                 Name=v.Name,
                 DataSetFieldId=uuid.uuid4(),
