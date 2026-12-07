@@ -1,7 +1,9 @@
 import pytest
 
+from asyncua.common.utils import Buffer
 from asyncua.ua.object_ids import ObjectIds
-from asyncua.ua.uatypes import RelativePath
+from asyncua.ua.ua_binary import struct_from_binary, struct_to_binary
+from asyncua.ua.uatypes import QualifiedName, RelativePath
 
 
 def test_relative_path():
@@ -82,7 +84,7 @@ def test_relative_path():
     assert path4.Elements[1].ReferenceTypeId.Identifier == ObjectIds.HierarchicalReferences
     assert path4.Elements[1].IncludeSubtypes is True
     assert path4.Elements[1].IsInverse is False
-    assert path4.Elements[1].TargetName is None
+    assert path4.Elements[1].TargetName == QualifiedName()
     assert path4.to_string() == "<HasChild>1:Boiler/"
 
     path5 = RelativePath.from_string("<0:HasChild>2:Wheel")
@@ -114,7 +116,7 @@ def test_relative_path():
     assert path7.Elements[0].ReferenceTypeId.Identifier == ObjectIds.HasChild
     assert path7.Elements[0].IncludeSubtypes is True
     assert path7.Elements[0].IsInverse is False
-    assert path7.Elements[0].TargetName is None
+    assert path7.Elements[0].TargetName == QualifiedName()
     assert path7.to_string() == "<HasChild>"
 
     path8 = RelativePath.from_string("<#0:HasChild>Truck")
@@ -164,3 +166,10 @@ def test_relative_path_with_invalid_format():
 
     with pytest.raises(ValueError):
         RelativePath.from_string("<0:>1:Boiler")  # Empty reference type name
+
+
+def test_relative_path_with_empty_last_target_name_is_encodable():
+    path = RelativePath.from_string("/2:A/")
+    assert path.Elements[1].TargetName == QualifiedName()
+    assert path.to_string() == "/2:A/"
+    assert struct_from_binary(RelativePath, Buffer(struct_to_binary(path))) == path

@@ -151,7 +151,7 @@ class RelativePathElementFormatter:
             ReferenceTypeId=reference_type_id,
             IsInverse=is_inverse,
             IncludeSubtypes=include_subtypes,
-            TargetName=target_name,
+            TargetName=target_name if target_name is not None else QualifiedName(),
         )
 
     def to_string(self) -> str:
