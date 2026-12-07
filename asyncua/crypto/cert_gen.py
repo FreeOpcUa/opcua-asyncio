@@ -25,7 +25,7 @@ OID_NAME_MAP: dict[str, x509.ObjectIdentifier] = {name: oid for oid, name in OID
 """ Create lookup table for x509.ObjectIdentifier based on textual name, by swapping key<>value of the available mapping"""
 
 
-def _names_to_nameattributes(names: dict[str, str]) -> list[x509.NameAttribute]:
+def _names_to_nameattributes(names: dict[str, str]) -> list[x509.NameAttribute[str]]:
     """Convert a dict with key/value of an x509.NameAttribute list
 
     Args:
@@ -84,7 +84,7 @@ def generate_self_signed_app_certificate(
         x509.Certificate: The generated certificate.
     """
     generate_ca = len(extended) == 0
-    name_attributes: list[x509.NameAttribute] = _names_to_nameattributes(names)
+    name_attributes: list[x509.NameAttribute[str]] = _names_to_nameattributes(names)
     name_attributes.insert(0, x509.NameAttribute(NameOID.COMMON_NAME, common_name))
 
     public_key = private_key.public_key()
@@ -153,7 +153,7 @@ def generate_app_certificate_signing_request(
         x509.CertificateSigningRequest: The generated certificate signing request
     """
 
-    name_attributes: list[x509.NameAttribute] = _names_to_nameattributes(names)
+    name_attributes: list[x509.NameAttribute[str]] = _names_to_nameattributes(names)
     name_attributes.insert(0, x509.NameAttribute(NameOID.COMMON_NAME, common_name))
 
     builder = x509.CertificateSigningRequestBuilder()
@@ -184,7 +184,7 @@ def generate_app_certificate_signing_request(
 
 
 def sign_certificate_request(
-    csr: x509.CertificateSigningRequest, issuer: x509.Certificate, private_key: rsa.RSAPrivateKey, days=365
+    csr: x509.CertificateSigningRequest, issuer: x509.Certificate, private_key: rsa.RSAPrivateKey, days: int = 365
 ) -> x509.Certificate:
     """Create certficate based on certificate signing request and ca
 
@@ -238,7 +238,7 @@ async def setup_self_signed_certificate(
     host_name: str,
     cert_use: list[x509.ObjectIdentifier],
     subject_attrs: dict[str, str],
-):
+) -> None:
     """Convenient helper for generating  a key and or basic certificate if needed:
     - The key/certificate doesn't exists (when key is missing, always regenerate the certificate)
     - If the certficate is invalid

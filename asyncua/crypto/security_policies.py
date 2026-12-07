@@ -5,12 +5,15 @@ import struct
 import time
 from abc import ABC, ABCMeta, abstractmethod
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from ..ua import MessageSecurityMode, SecurityPolicyType, UaError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from cryptography import x509
+    from cryptography.hazmat.primitives.asymmetric import rsa
     from cryptography.hazmat.primitives.asymmetric.types import PrivateKeyTypes
 
     from ..crypto.permission_rules import PermissionRuleset
@@ -18,6 +21,14 @@ if TYPE_CHECKING:
 from ..crypto import uacrypto
 
 _logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
+
+
+def _required(holder: _T | None, name: str) -> _T:
+    if holder is None:
+        raise AttributeError(f"{name} is not set")
+    return holder
 
 
 class Signer:
@@ -28,11 +39,11 @@ class Signer:
     __metaclass__ = ABCMeta
 
     @abstractmethod
-    def signature_size(self):
+    def signature_size(self) -> int:
         pass
 
     @abstractmethod
-    def signature(self, data):
+    def signature(self, data: bytes) -> bytes:
         pass
 
 
@@ -44,14 +55,14 @@ class Verifier:
     __metaclass__ = ABCMeta
 
     @abstractmethod
-    def signature_size(self):
+    def signature_size(self) -> int:
         pass
 
     @abstractmethod
-    def verify(self, data, signature):
+    def verify(self, data: bytes, signature: bytes) -> None:
         pass
 
-    def reset(self):
+    def reset(self) -> None:
         attrs = self.__dict__
         for k in attrs:
             attrs[k] = None
@@ -65,15 +76,15 @@ class Encryptor:
     __metaclass__ = ABCMeta
 
     @abstractmethod
-    def plain_block_size(self):
+    def plain_block_size(self) -> int:
         pass
 
     @abstractmethod
-    def encrypted_block_size(self):
+    def encrypted_block_size(self) -> int:
         pass
 
     @abstractmethod
-    def encrypt(self, data):
+    def encrypt(self, data: bytes) -> bytes:
         pass
 
 
@@ -85,18 +96,18 @@ class Decryptor:
     __metaclass__ = ABCMeta
 
     @abstractmethod
-    def plain_block_size(self):
+    def plain_block_size(self) -> int:
         pass
 
     @abstractmethod
-    def encrypted_block_size(self):
+    def encrypted_block_size(self) -> int:
         pass
 
     @abstractmethod
-    def decrypt(self, data):
+    def decrypt(self, data: bytes) -> bytes:
         pass
 
-    def reset(self):
+    def reset(self) -> None:
         attrs = self.__dict__
         for k in attrs:
             attrs[k] = None
@@ -107,22 +118,22 @@ class CryptographyNone:
     Base class for symmetric/asymmetric cryptography
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         pass
 
-    def plain_block_size(self):
+    def plain_block_size(self) -> int:
         """
         Size of plain text block for block cipher.
         """
         return 1
 
-    def encrypted_block_size(self):
+    def encrypted_block_size(self) -> int:
         """
         Size of encrypted text block for block cipher.
         """
         return 1
 
-    def padding(self, size):
+    def padding(self, size: int) -> bytes:
         """
         Create padding for a block of given size.
         plain_size = size + len(padding) + signature_size()
@@ -130,30 +141,30 @@ class CryptographyNone:
         """
         return b""
 
-    def min_padding_size(self):
+    def min_padding_size(self) -> int:
         return 0
 
-    def signature_size(self):
+    def signature_size(self) -> int:
         return 0
 
-    def signature(self, data):
+    def signature(self, data: bytes) -> bytes:
         return b""
 
-    def encrypt(self, data):
+    def encrypt(self, data: bytes) -> bytes:
         return data
 
-    def decrypt(self, data):
+    def decrypt(self, data: bytes) -> bytes:
         return data
 
-    def vsignature_size(self):
+    def vsignature_size(self) -> int:
         return 0
 
-    def verify(self, data, signature):
+    def verify(self, data: bytes, signature: bytes) -> None:
         """
         Verify signature and raise exception if signature is invalid
         """
 
-    def remove_padding(self, data):
+    def remove_padding(self, data: bytes) -> bytes:
         return data
 
 
@@ -162,13 +173,13 @@ class Cryptography(CryptographyNone):
     Security policy: Sign or SignAndEncrypt
     """
 
-    def __init__(self, mode=MessageSecurityMode.Sign):
-        self.Signer = None
-        self.Verifier = None
-        self.Prev_Verifier = None
-        self.Encryptor = None
-        self.Decryptor = None
-        self.Prev_Decryptor = None
+    def __init__(self, mode: MessageSecurityMode = MessageSecurityMode.Sign) -> None:
+        self.Signer: Signer | None = None
+        self.Verifier: Verifier | None = None
+        self.Prev_Verifier: Verifier | None = None
+        self.Encryptor: Encryptor | None = None
+        self.Decryptor: Decryptor | None = None
+        self.Prev_Decryptor: Decryptor | None = None
         # we turn this flag on to fallback on previous key
         self._use_prev_key = False
         self.key_expiration = 0.0
@@ -177,23 +188,47 @@ class Cryptography(CryptographyNone):
             raise ValueError(f"unknown security mode {mode}")
         self.is_encrypted = mode == MessageSecurityMode.SignAndEncrypt
 
-    def plain_block_size(self):
+    @property
+    def _signer(self) -> Signer:
+        return _required(self.Signer, "Signer")
+
+    @property
+    def _verifier(self) -> Verifier:
+        return _required(self.Verifier, "Verifier")
+
+    @property
+    def _prev_verifier(self) -> Verifier:
+        return _required(self.Prev_Verifier, "Prev_Verifier")
+
+    @property
+    def _encryptor(self) -> Encryptor:
+        return _required(self.Encryptor, "Encryptor")
+
+    @property
+    def _decryptor(self) -> Decryptor:
+        return _required(self.Decryptor, "Decryptor")
+
+    @property
+    def _prev_decryptor(self) -> Decryptor:
+        return _required(self.Prev_Decryptor, "Prev_Decryptor")
+
+    def plain_block_size(self) -> int:
         """
         Size of plain text block for block cipher.
         """
         if self.is_encrypted:
-            return self.Encryptor.plain_block_size()
+            return self._encryptor.plain_block_size()
         return 1
 
-    def encrypted_block_size(self):
+    def encrypted_block_size(self) -> int:
         """
         Size of encrypted text block for block cipher.
         """
         if self.is_encrypted:
-            return self.Encryptor.encrypted_block_size()
+            return self._encryptor.encrypted_block_size()
         return 1
 
-    def padding(self, size):
+    def padding(self, size: int) -> bytes:
         """
         Create padding for a block of given size.
         plain_size = size + len(padding) + signature_size()
@@ -201,53 +236,53 @@ class Cryptography(CryptographyNone):
         """
         if not self.is_encrypted:
             return b""
-        block_size = self.Encryptor.plain_block_size()
-        extrapad_size = 2 if self.Encryptor.encrypted_block_size() > 256 else 1
+        block_size = self._encryptor.plain_block_size()
+        extrapad_size = 2 if self._encryptor.encrypted_block_size() > 256 else 1
         rem = (size + self.signature_size() + extrapad_size) % block_size
         if rem != 0:
             rem = block_size - rem
         data = bytes(bytearray([rem % 256])) * (rem + 1)
-        if self.Encryptor.encrypted_block_size() > 256:
+        if self._encryptor.encrypted_block_size() > 256:
             data += bytes(bytearray([rem >> 8]))
         return data
 
-    def min_padding_size(self):
+    def min_padding_size(self) -> int:
         if self.is_encrypted:
             return 1
         return 0
 
-    def signature_size(self):
-        return self.Signer.signature_size()
+    def signature_size(self) -> int:
+        return self._signer.signature_size()
 
-    def signature(self, data):
-        return self.Signer.signature(data)
+    def signature(self, data: bytes) -> bytes:
+        return self._signer.signature(data)
 
-    def vsignature_size(self):
-        return self.Verifier.signature_size()
+    def vsignature_size(self) -> int:
+        return self._verifier.signature_size()
 
-    def verify(self, data, sig):
+    def verify(self, data: bytes, sig: bytes) -> None:
         if not self.use_prev_key:
-            self.Verifier.verify(data, sig)
+            self._verifier.verify(data, sig)
         else:
             _logger.debug("Message verification fallback: trying with previous secure channel key")
-            self.Prev_Verifier.verify(data, sig)
+            self._prev_verifier.verify(data, sig)
 
-    def encrypt(self, data):
+    def encrypt(self, data: bytes) -> bytes:
         if self.is_encrypted:
-            if not len(data) % self.Encryptor.plain_block_size() == 0:
+            if not len(data) % self._encryptor.plain_block_size() == 0:
                 raise ValueError
-            return self.Encryptor.encrypt(data)
+            return self._encryptor.encrypt(data)
         return data
 
-    def decrypt(self, data):
+    def decrypt(self, data: bytes) -> bytes:
         if self.is_encrypted:
             self.revolved_expired_key()
             if self.use_prev_key:
-                return self.Prev_Decryptor.decrypt(data)
-            return self.Decryptor.decrypt(data)
+                return self._prev_decryptor.decrypt(data)
+            return self._decryptor.decrypt(data)
         return data
 
-    def revolved_expired_key(self):
+    def revolved_expired_key(self) -> None:
         """
         Remove expired keys as soon as possible
         """
@@ -261,7 +296,7 @@ class Cryptography(CryptographyNone):
                 _logger.debug("Expired secure_channel keys removed")
 
     @property
-    def use_prev_key(self):
+    def use_prev_key(self) -> bool:
         if self._use_prev_key:
             if self.Prev_Decryptor and self.Prev_Verifier:
                 return True
@@ -269,13 +304,13 @@ class Cryptography(CryptographyNone):
         return False
 
     @use_prev_key.setter
-    def use_prev_key(self, value: bool):
+    def use_prev_key(self, value: bool) -> None:
         self._use_prev_key = value
 
-    def remove_padding(self, data):
+    def remove_padding(self, data: bytes) -> bytes:
         decryptor = self.Decryptor if not self.use_prev_key else self.Prev_Decryptor
         if self.is_encrypted:
-            if decryptor.encrypted_block_size() > 256:
+            if _required(decryptor, "Decryptor").encrypted_block_size() > 256:
                 pad_size = struct.unpack("<h", data[-2:])[0] + 2
             else:
                 pad_size = bytearray(data[-1:])[0] + 1
@@ -284,64 +319,71 @@ class Cryptography(CryptographyNone):
 
 
 class SignerRsa(Signer):
-    def __init__(self, host_privkey):
+    def __init__(self, host_privkey: rsa.RSAPrivateKey) -> None:
         self.host_privkey = host_privkey
         self.key_size = self.host_privkey.key_size // 8
 
-    def signature_size(self):
+    def signature_size(self) -> int:
         return self.key_size
 
-    def signature(self, data):
+    def signature(self, data: bytes) -> bytes:
         return uacrypto.sign_sha1(self.host_privkey, data)
 
 
 class VerifierRsa(Verifier):
-    def __init__(self, peer_cert):
+    def __init__(self, peer_cert: x509.Certificate) -> None:
         self.peer_cert = peer_cert
-        self.key_size = self.peer_cert.public_key().key_size // 8
+        self.key_size = uacrypto._rsa_public_key(self.peer_cert).key_size // 8
 
-    def signature_size(self):
+    def signature_size(self) -> int:
         return self.key_size
 
-    def verify(self, data, signature):
+    def verify(self, data: bytes, signature: bytes) -> None:
         uacrypto.verify_sha1(self.peer_cert, data, signature)
 
 
 class EncryptorRsa(Encryptor):
-    def __init__(self, peer_cert, enc_fn, padding_size):
+    def __init__(
+        self, peer_cert: x509.Certificate, enc_fn: Callable[[rsa.RSAPublicKey, bytes], bytes], padding_size: int
+    ) -> None:
         self.peer_cert = peer_cert
-        self.key_size = self.peer_cert.public_key().key_size // 8
+        self.key_size = uacrypto._rsa_public_key(self.peer_cert).key_size // 8
         self.encryptor = enc_fn
         self.padding_size = padding_size
 
-    def plain_block_size(self):
+    def plain_block_size(self) -> int:
         return self.key_size - self.padding_size
 
-    def encrypted_block_size(self):
+    def encrypted_block_size(self) -> int:
         return self.key_size
 
-    def encrypt(self, data):
+    def encrypt(self, data: bytes) -> bytes:
         encrypted = b""
         block_size = self.plain_block_size()
         for i in range(0, len(data), block_size):
-            encrypted += self.encryptor(self.peer_cert.public_key(), data[i : i + block_size])
+            encrypted += self.encryptor(uacrypto._rsa_public_key(self.peer_cert), data[i : i + block_size])
         return encrypted
 
 
 class DecryptorRsa(Decryptor):
-    def __init__(self, host_privkey, dec_fn, padding_size):
+    def __init__(
+        self,
+        host_privkey: rsa.RSAPrivateKey,
+        dec_fn: Callable[[rsa.RSAPrivateKey, bytes], bytes],
+        padding_size: int,
+    ) -> None:
         self.host_privkey = host_privkey
         self.key_size = self.host_privkey.key_size // 8
         self.decryptor = dec_fn
         self.padding_size = padding_size
 
-    def plain_block_size(self):
+    def plain_block_size(self) -> int:
         return self.key_size - self.padding_size
 
-    def encrypted_block_size(self):
+    def encrypted_block_size(self) -> int:
         return self.key_size
 
-    def decrypt(self, data):
+    def decrypt(self, data: bytes) -> bytes:
         decrypted = b""
         block_size = self.encrypted_block_size()
         for i in range(0, len(data), block_size):
@@ -350,126 +392,126 @@ class DecryptorRsa(Decryptor):
 
 
 class SignerAesCbc(Signer):
-    def __init__(self, key):
+    def __init__(self, key: bytes) -> None:
         self.key = key
 
-    def signature_size(self):
+    def signature_size(self) -> int:
         return uacrypto.sha1_size()
 
-    def signature(self, data):
+    def signature(self, data: bytes) -> bytes:
         return uacrypto.hmac_sha1(self.key, data)
 
 
 class VerifierAesCbc(Verifier):
-    def __init__(self, key):
+    def __init__(self, key: bytes) -> None:
         self.key = key
 
-    def signature_size(self):
+    def signature_size(self) -> int:
         return uacrypto.sha1_size()
 
-    def verify(self, data, signature):
+    def verify(self, data: bytes, signature: bytes) -> None:
         expected = uacrypto.hmac_sha1(self.key, data)
         if signature != expected:
             raise uacrypto.InvalidSignature
 
 
 class EncryptorAesCbc(Encryptor):
-    def __init__(self, key, init_vec):
+    def __init__(self, key: bytes, init_vec: bytes) -> None:
         self.cipher = uacrypto.cipher_aes_cbc(key, init_vec)
 
-    def plain_block_size(self):
+    def plain_block_size(self) -> int:
         return self.cipher.algorithm.key_size // 8
 
-    def encrypted_block_size(self):
+    def encrypted_block_size(self) -> int:
         return self.cipher.algorithm.key_size // 8
 
-    def encrypt(self, data):
+    def encrypt(self, data: bytes) -> bytes:
         return uacrypto.cipher_encrypt(self.cipher, data)
 
 
 class DecryptorAesCbc(Decryptor):
-    def __init__(self, key, init_vec):
+    def __init__(self, key: bytes, init_vec: bytes) -> None:
         self.cipher = uacrypto.cipher_aes_cbc(key, init_vec)
 
-    def plain_block_size(self):
+    def plain_block_size(self) -> int:
         return self.cipher.algorithm.key_size // 8
 
-    def encrypted_block_size(self):
+    def encrypted_block_size(self) -> int:
         return self.cipher.algorithm.key_size // 8
 
-    def decrypt(self, data):
+    def decrypt(self, data: bytes) -> bytes:
         return uacrypto.cipher_decrypt(self.cipher, data)
 
 
 class SignerSha256(Signer):
-    def __init__(self, host_privkey):
+    def __init__(self, host_privkey: rsa.RSAPrivateKey) -> None:
         self.host_privkey = host_privkey
         self.key_size = self.host_privkey.key_size // 8
 
-    def signature_size(self):
+    def signature_size(self) -> int:
         return self.key_size
 
-    def signature(self, data):
+    def signature(self, data: bytes) -> bytes:
         return uacrypto.sign_sha256(self.host_privkey, data)
 
 
 class VerifierSha256(Verifier):
-    def __init__(self, peer_cert):
+    def __init__(self, peer_cert: x509.Certificate) -> None:
         self.peer_cert = peer_cert
-        self.key_size = self.peer_cert.public_key().key_size // 8
+        self.key_size = uacrypto._rsa_public_key(self.peer_cert).key_size // 8
 
-    def signature_size(self):
+    def signature_size(self) -> int:
         return self.key_size
 
-    def verify(self, data, signature):
+    def verify(self, data: bytes, signature: bytes) -> None:
         uacrypto.verify_sha256(self.peer_cert, data, signature)
 
 
 class SignerHMac256(Signer):
-    def __init__(self, key):
+    def __init__(self, key: bytes) -> None:
         self.key = key
 
-    def signature_size(self):
+    def signature_size(self) -> int:
         return uacrypto.sha256_size()
 
-    def signature(self, data):
+    def signature(self, data: bytes) -> bytes:
         return uacrypto.hmac_sha256(self.key, data)
 
 
 class VerifierHMac256(Verifier):
-    def __init__(self, key):
+    def __init__(self, key: bytes) -> None:
         self.key = key
 
-    def signature_size(self):
+    def signature_size(self) -> int:
         return uacrypto.sha256_size()
 
-    def verify(self, data, signature):
+    def verify(self, data: bytes, signature: bytes) -> None:
         expected = uacrypto.hmac_sha256(self.key, data)
         if signature != expected:
             raise uacrypto.InvalidSignature
 
 
 class SignerPssSha256(Signer):
-    def __init__(self, host_privkey):
+    def __init__(self, host_privkey: rsa.RSAPrivateKey) -> None:
         self.host_privkey = host_privkey
         self.key_size = self.host_privkey.key_size // 8
 
-    def signature_size(self):
+    def signature_size(self) -> int:
         return self.key_size
 
-    def signature(self, data):
+    def signature(self, data: bytes) -> bytes:
         return uacrypto.sign_pss_sha256(self.host_privkey, data)
 
 
 class VerifierPssSha256(Verifier):
-    def __init__(self, peer_cert):
+    def __init__(self, peer_cert: x509.Certificate) -> None:
         self.peer_cert = peer_cert
-        self.key_size = self.peer_cert.public_key().key_size // 8
+        self.key_size = uacrypto._rsa_public_key(self.peer_cert).key_size // 8
 
-    def signature_size(self):
+    def signature_size(self) -> int:
         return self.key_size
 
-    def verify(self, data, signature):
+    def verify(self, data: bytes, signature: bytes) -> None:
         uacrypto.verify_pss_sha256(self.peer_cert, data, signature)
 
 
@@ -534,10 +576,10 @@ class SecurityPolicyNone(SecurityPolicy):
         self.host_certificate_chain = [uacrypto.der_from_x509(cert) for cert in host_cert_chain]
         self.permissions = permission_ruleset
 
-    def make_local_symmetric_key(self, secret, seed):
+    def make_local_symmetric_key(self, secret: bytes, seed: bytes) -> None:
         return None
 
-    def make_remote_symmetric_key(self, secret, seed, lifetime):
+    def make_remote_symmetric_key(self, secret: bytes, seed: bytes, lifetime: int) -> None:
         return None
 
 
@@ -571,15 +613,18 @@ class SecurityPolicyAes128Sha256RsaOaep(SecurityPolicy):
     AsymmetricSignatureURI = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
     secure_channel_nonce_length = 32
 
+    asymmetric_cryptography: Cryptography
+    symmetric_cryptography: Cryptography
+
     signature_key_size = 32
     symmetric_key_size = 16
 
     @staticmethod
-    def encrypt_asymmetric(pubkey, data):
+    def encrypt_asymmetric(pubkey: rsa.RSAPublicKey, data: bytes) -> bytes:
         return uacrypto.encrypt_rsa_oaep(pubkey, data)
 
     @staticmethod
-    def sign_asymmetric(privkey, data):
+    def sign_asymmetric(privkey: rsa.RSAPrivateKey, data: bytes) -> bytes:
         return uacrypto.sign_sha256(privkey, data)
 
     def __init__(
@@ -608,7 +653,7 @@ class SecurityPolicyAes128Sha256RsaOaep(SecurityPolicy):
         self.host_certificate_chain = [uacrypto.der_from_x509(cert) for cert in host_cert_chain]
         self.permissions = permission_ruleset
 
-    def make_local_symmetric_key(self, secret, seed):
+    def make_local_symmetric_key(self, secret: bytes, seed: bytes) -> None:
         # specs part 6, 6.7.5
         key_sizes = (self.signature_key_size, self.symmetric_key_size, 16)
 
@@ -616,7 +661,7 @@ class SecurityPolicyAes128Sha256RsaOaep(SecurityPolicy):
         self.symmetric_cryptography.Signer = SignerHMac256(sigkey)
         self.symmetric_cryptography.Encryptor = EncryptorAesCbc(key, init_vec)
 
-    def make_remote_symmetric_key(self, secret, seed, lifetime):
+    def make_remote_symmetric_key(self, secret: bytes, seed: bytes, lifetime: int) -> None:
         # specs part 6, 6.7.5
         key_sizes = (self.signature_key_size, self.symmetric_key_size, 16)
 
@@ -659,15 +704,18 @@ class SecurityPolicyAes256Sha256RsaPss(SecurityPolicy):
     AsymmetricSignatureURI = "http://opcfoundation.org/UA/security/rsa-pss-sha2-256"
     secure_channel_nonce_length = 32
 
+    asymmetric_cryptography: Cryptography
+    symmetric_cryptography: Cryptography
+
     signature_key_size = 32
     symmetric_key_size = 32
 
     @staticmethod
-    def encrypt_asymmetric(pubkey, data):
+    def encrypt_asymmetric(pubkey: rsa.RSAPublicKey, data: bytes) -> bytes:
         return uacrypto.encrypt_rsa_oaep_sha256(pubkey, data)
 
     @staticmethod
-    def sign_asymmetric(privkey, data):
+    def sign_asymmetric(privkey: rsa.RSAPrivateKey, data: bytes) -> bytes:
         return uacrypto.sign_pss_sha256(privkey, data)
 
     def __init__(
@@ -696,7 +744,7 @@ class SecurityPolicyAes256Sha256RsaPss(SecurityPolicy):
         self.host_certificate_chain = [uacrypto.der_from_x509(cert) for cert in host_cert_chain]
         self.permissions = permission_ruleset
 
-    def make_local_symmetric_key(self, secret, seed):
+    def make_local_symmetric_key(self, secret: bytes, seed: bytes) -> None:
         # specs part 6, 6.7.5
         key_sizes = (self.signature_key_size, self.symmetric_key_size, 16)
 
@@ -704,7 +752,7 @@ class SecurityPolicyAes256Sha256RsaPss(SecurityPolicy):
         self.symmetric_cryptography.Signer = SignerHMac256(sigkey)
         self.symmetric_cryptography.Encryptor = EncryptorAesCbc(key, init_vec)
 
-    def make_remote_symmetric_key(self, secret, seed, lifetime):
+    def make_remote_symmetric_key(self, secret: bytes, seed: bytes, lifetime: int) -> None:
         # specs part 6, 6.7.5
         key_sizes = (self.signature_key_size, self.symmetric_key_size, 16)
 
@@ -753,15 +801,18 @@ class SecurityPolicyBasic128Rsa15(SecurityPolicy):
     AsymmetricSignatureURI = "http://www.w3.org/2000/09/xmldsig#rsa-sha1"
     secure_channel_nonce_length = 16
 
+    asymmetric_cryptography: Cryptography
+    symmetric_cryptography: Cryptography
+
     signature_key_size = 16
     symmetric_key_size = 16
 
     @staticmethod
-    def encrypt_asymmetric(pubkey, data):
+    def encrypt_asymmetric(pubkey: rsa.RSAPublicKey, data: bytes) -> bytes:
         return uacrypto.encrypt_rsa15(pubkey, data)
 
     @staticmethod
-    def sign_asymmetric(privkey, data):
+    def sign_asymmetric(privkey: rsa.RSAPrivateKey, data: bytes) -> bytes:
         return uacrypto.sign_sha1(privkey, data)
 
     def __init__(
@@ -792,14 +843,14 @@ class SecurityPolicyBasic128Rsa15(SecurityPolicy):
         self.host_certificate_chain = [uacrypto.der_from_x509(cert) for cert in host_cert_chain]
         self.permissions = permission_ruleset
 
-    def make_local_symmetric_key(self, secret, seed):
+    def make_local_symmetric_key(self, secret: bytes, seed: bytes) -> None:
         key_sizes = (self.signature_key_size, self.symmetric_key_size, 16)
 
         (sigkey, key, init_vec) = uacrypto.p_sha1(secret, seed, key_sizes)
         self.symmetric_cryptography.Signer = SignerAesCbc(sigkey)
         self.symmetric_cryptography.Encryptor = EncryptorAesCbc(key, init_vec)
 
-    def make_remote_symmetric_key(self, secret, seed, lifetime):
+    def make_remote_symmetric_key(self, secret: bytes, seed: bytes, lifetime: int) -> None:
         key_sizes = (self.signature_key_size, self.symmetric_key_size, 16)
 
         (sigkey, key, init_vec) = uacrypto.p_sha1(secret, seed, key_sizes)
@@ -847,15 +898,18 @@ class SecurityPolicyBasic256(SecurityPolicy):
     AsymmetricSignatureURI = "http://www.w3.org/2000/09/xmldsig#rsa-sha1"
     secure_channel_nonce_length = 32
 
+    asymmetric_cryptography: Cryptography
+    symmetric_cryptography: Cryptography
+
     signature_key_size = 24
     symmetric_key_size = 32
 
     @staticmethod
-    def encrypt_asymmetric(pubkey, data):
+    def encrypt_asymmetric(pubkey: rsa.RSAPublicKey, data: bytes) -> bytes:
         return uacrypto.encrypt_rsa_oaep(pubkey, data)
 
     @staticmethod
-    def sign_asymmetric(privkey, data):
+    def sign_asymmetric(privkey: rsa.RSAPrivateKey, data: bytes) -> bytes:
         return uacrypto.sign_sha1(privkey, data)
 
     def __init__(
@@ -886,7 +940,7 @@ class SecurityPolicyBasic256(SecurityPolicy):
         self.host_certificate_chain = [uacrypto.der_from_x509(cert) for cert in host_cert_chain]
         self.permissions = permission_ruleset
 
-    def make_local_symmetric_key(self, secret, seed):
+    def make_local_symmetric_key(self, secret: bytes, seed: bytes) -> None:
         # specs part 6, 6.7.5
         key_sizes = (self.signature_key_size, self.symmetric_key_size, 16)
 
@@ -894,7 +948,7 @@ class SecurityPolicyBasic256(SecurityPolicy):
         self.symmetric_cryptography.Signer = SignerAesCbc(sigkey)
         self.symmetric_cryptography.Encryptor = EncryptorAesCbc(key, init_vec)
 
-    def make_remote_symmetric_key(self, secret, seed, lifetime):
+    def make_remote_symmetric_key(self, secret: bytes, seed: bytes, lifetime: float) -> None:
         # specs part 6, 6.7.5
         key_sizes = (self.signature_key_size, self.symmetric_key_size, 16)
 
@@ -941,15 +995,18 @@ class SecurityPolicyBasic256Sha256(SecurityPolicy):
     AsymmetricSignatureURI = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
     secure_channel_nonce_length = 32
 
+    asymmetric_cryptography: Cryptography
+    symmetric_cryptography: Cryptography
+
     signature_key_size = 32
     symmetric_key_size = 32
 
     @staticmethod
-    def encrypt_asymmetric(pubkey, data):
+    def encrypt_asymmetric(pubkey: rsa.RSAPublicKey, data: bytes) -> bytes:
         return uacrypto.encrypt_rsa_oaep(pubkey, data)
 
     @staticmethod
-    def sign_asymmetric(privkey, data):
+    def sign_asymmetric(privkey: rsa.RSAPrivateKey, data: bytes) -> bytes:
         return uacrypto.sign_sha256(privkey, data)
 
     def __init__(
@@ -978,7 +1035,7 @@ class SecurityPolicyBasic256Sha256(SecurityPolicy):
         self.host_certificate_chain = [uacrypto.der_from_x509(cert) for cert in host_cert_chain]
         self.permissions = permission_ruleset
 
-    def make_local_symmetric_key(self, secret, seed):
+    def make_local_symmetric_key(self, secret: bytes, seed: bytes) -> None:
         # specs part 6, 6.7.5
         key_sizes = (self.signature_key_size, self.symmetric_key_size, 16)
 
@@ -986,7 +1043,7 @@ class SecurityPolicyBasic256Sha256(SecurityPolicy):
         self.symmetric_cryptography.Signer = SignerHMac256(sigkey)
         self.symmetric_cryptography.Encryptor = EncryptorAesCbc(key, init_vec)
 
-    def make_remote_symmetric_key(self, secret, seed, lifetime):
+    def make_remote_symmetric_key(self, secret: bytes, seed: bytes, lifetime: int) -> None:
         # specs part 6, 6.7.5
         key_sizes = (self.signature_key_size, self.symmetric_key_size, 16)
 
@@ -1002,19 +1059,29 @@ class SecurityPolicyBasic256Sha256(SecurityPolicy):
         self.symmetric_cryptography.Decryptor = DecryptorAesCbc(key, init_vec)
 
 
-def encrypt_asymmetric(pubkey, data, policy_uri):
+_RsaSecurityPolicy = (
+    SecurityPolicyBasic256Sha256
+    | SecurityPolicyBasic256
+    | SecurityPolicyBasic128Rsa15
+    | SecurityPolicyAes128Sha256RsaOaep
+    | SecurityPolicyAes256Sha256RsaPss
+)
+_RSA_SECURITY_POLICIES: tuple[type[_RsaSecurityPolicy], ...] = (
+    SecurityPolicyBasic256Sha256,
+    SecurityPolicyBasic256,
+    SecurityPolicyBasic128Rsa15,
+    SecurityPolicyAes128Sha256RsaOaep,
+    SecurityPolicyAes256Sha256RsaPss,
+)
+
+
+def encrypt_asymmetric(pubkey: rsa.RSAPublicKey, data: bytes, policy_uri: str) -> tuple[bytes, str]:
     """
     Encrypt data with pubkey using an asymmetric algorithm.
     The algorithm is selected by policy_uri.
     Returns a tuple (encrypted_data, algorithm_uri)
     """
-    for cls in [
-        SecurityPolicyBasic256Sha256,
-        SecurityPolicyBasic256,
-        SecurityPolicyBasic128Rsa15,
-        SecurityPolicyAes128Sha256RsaOaep,
-        SecurityPolicyAes256Sha256RsaPss,
-    ]:
+    for cls in _RSA_SECURITY_POLICIES:
         if policy_uri == cls.URI:
             return (cls.encrypt_asymmetric(pubkey, data), cls.AsymmetricEncryptionURI)
     if not policy_uri or policy_uri == SecurityPolicyNone.URI:
@@ -1059,19 +1126,13 @@ class SecurityPolicyFactory:
         )
 
 
-def sign_asymmetric(privkey, data, policy_uri):
+def sign_asymmetric(privkey: rsa.RSAPrivateKey, data: bytes, policy_uri: str) -> tuple[bytes, str]:
     """
     Sign data with privkey using an asymmetric algorithm.
     The algorithm is selected by policy_uri.
     Returns a tuple (signature, algorithm_uri)
     """
-    for cls in [
-        SecurityPolicyBasic256Sha256,
-        SecurityPolicyBasic256,
-        SecurityPolicyBasic128Rsa15,
-        SecurityPolicyAes128Sha256RsaOaep,
-        SecurityPolicyAes256Sha256RsaPss,
-    ]:
+    for cls in _RSA_SECURITY_POLICIES:
         if policy_uri == cls.URI:
             return (cls.sign_asymmetric(privkey, data), cls.AsymmetricSignatureURI)
     if not policy_uri or policy_uri == SecurityPolicyNone.URI:
