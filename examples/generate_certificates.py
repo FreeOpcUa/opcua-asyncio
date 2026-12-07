@@ -41,6 +41,13 @@ base_private.mkdir(parents=True, exist_ok=True)
 base_certs.mkdir(parents=True, exist_ok=True)
 
 
+async def load_rsa_private_key(path: Path) -> RSAPrivateKey:
+    key = await load_private_key(path)
+    if not isinstance(key, RSAPrivateKey):
+        raise TypeError(f"{path} does not contain an RSA private key")
+    return key
+
+
 def generate_private_key_for_myserver() -> None:
     key: RSAPrivateKey = generate_private_key()
     key_file = base_private / "myserver.pem"
@@ -54,7 +61,7 @@ async def generate_self_signed_certificate() -> None:
     ]
 
     # key: RSAPrivateKey = generate_private_key()
-    key = await load_private_key(base_private / "myserver.pem")
+    key = await load_rsa_private_key(base_private / "myserver.pem")
 
     cert: x509.Certificate = generate_self_signed_app_certificate(
         key, f"myselfsignedserver@{HOSTNAME}", NAMES, subject_alt_names, extended=CLIENT_SERVER_USE
@@ -88,7 +95,7 @@ async def generate_csr() -> None:
         x509.DNSName(f"{HOSTNAME}"),
     ]
 
-    key = await load_private_key(base_private / "myserver.pem")
+    key = await load_rsa_private_key(base_private / "myserver.pem")
     csr: x509.CertificateSigningRequest = generate_app_certificate_signing_request(
         key, f"myserver@{HOSTNAME}", NAMES, subject_alt_names, extended=CLIENT_SERVER_USE
     )
@@ -100,7 +107,7 @@ async def generate_csr() -> None:
 
 async def sign_csr() -> None:
     issuer = await load_certificate(base_certs / "ca_application.der")
-    key_ca = await load_private_key(base_private / "ca_application.pem")
+    key_ca = await load_rsa_private_key(base_private / "ca_application.pem")
     csr_file: Path = base_csr / "myserver.csr"
     async with await anyio.open_file(str(csr_file), "rb") as f:
         csr = x509.load_pem_x509_csr(await f.read())
