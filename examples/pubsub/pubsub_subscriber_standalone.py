@@ -27,7 +27,7 @@ def create_meta_data():
     return dataset
 
 
-def create_reader(handler: pubsub.SubscribedDataSet):
+async def create_reader(handler: pubsub.SubscribedDataSet):
     # Register Handler to get the DataSetResults
     cfg = pubsub.ReaderGroupDataType("ReaderGroup1", True)
     reader = pubsub.ReaderGroup(cfg)
@@ -37,8 +37,8 @@ def create_reader(handler: pubsub.SubscribedDataSet):
     dsr = pubsub.DataSetReader(cfg)
     dsr.set_subscribed(handler)
     meatadata = create_meta_data()
-    dsr.set_meta_data(meatadata)
-    reader.add_dataset_reader(dsr)
+    await dsr.set_meta_data(meatadata)
+    await reader.add_dataset_reader(dsr)
     return reader
 
 
@@ -69,7 +69,7 @@ async def main():
     logging.basicConfig(level=logging.INFO)
     app = pubsub.PubSubApplication()
     con = create_connection()
-    reader = create_reader(handler)
+    reader = await create_reader(handler)
     await con.add_reader_group(reader)
     app.add_connection(con)
     async with app:
