@@ -112,8 +112,8 @@ class SymmetricAlgorithmHeader:
 
 @dataclass(slots=True)
 class SequenceHeader:
-    SequenceNumber: uatypes.UInt32 = None
-    RequestId: uatypes.UInt32 = None
+    SequenceNumber: uatypes.UInt32 = 0
+    RequestId: uatypes.UInt32 = 0
 
     @staticmethod
     def max_size() -> int:
