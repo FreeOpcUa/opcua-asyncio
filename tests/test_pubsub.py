@@ -545,3 +545,19 @@ async def test_add_writer_group_method_adds_a_writer_group(server: Server) -> No
     assert group._node.nodeid == nodeid
     assert con.get_reader_group(String("Writer added by method")) is None
     await ps.remove_connection(String("Connection with a writer group method call"))
+
+
+async def test_remove_reader_group_deletes_its_node(server: Server) -> None:
+    ps = pubsub.PubSub(server=server)
+    await ps.init_information_model()
+    con = _udp_connection("Connection with a removed reader group")
+    await ps.add_connection(con)
+    group = ReaderGroup.new(name="Removed reader group")
+    await con.add_reader_group(group)
+    assert group._node is not None
+
+    await con.remove_reader_group(String("Removed reader group"))
+
+    with pytest.raises(UaStatusCodeError):
+        await group._node.read_browse_name()
+    await ps.remove_connection(String("Connection with a removed reader group"))

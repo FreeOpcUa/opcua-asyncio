@@ -176,7 +176,6 @@ class PubSubConnection(PubSubInformationModel):
         r = self.get_reader_group(name)
         if r is not None and r._node is not None:
             await r._node.delete()
-            del r._meta
             del r
 
     async def remove_writer_group(self, name: String) -> None:
