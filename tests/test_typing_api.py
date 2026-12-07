@@ -5,7 +5,7 @@ Static checks of the public API types. mypy checks this file with no error code 
 from datetime import datetime
 from typing import Any, assert_type
 
-from asyncua import Client, Node, Server, Subscription, ua, uamethod
+from asyncua import Client, Node, Server, Subscription, sync, ua, uamethod
 from asyncua.common import events
 from asyncua.common.event_objects import AlarmCondition, BaseEvent
 from asyncua.common.events import Event
@@ -119,6 +119,48 @@ async def check_server_signatures(server: Server, node: Node, event: BaseEvent) 
     assert_type(await server.write_attribute_value(ua.NodeIds.Server, datavalue), None)
     assert_type(await server.delete_nodes([node]), tuple[list[Node], list[ua.StatusCode]])
     assert_type(await node.read_event_history_with_filter(ua.EventFilter()), list[Event])
+
+
+class _SyncHandler:
+    def datachange_notification(self, node: sync.SyncNode, val: Any, data: Any) -> None:
+        pass
+
+
+def check_sync_signatures(client: sync.Client, server: sync.Server, node: sync.SyncNode) -> None:
+    qname = ua.QualifiedName("Name", 2)
+    assert_type(client.get_node(ua.NodeIds.Server), sync.SyncNode)
+    assert_type(client.get_node_from_string("ns=2;i=3"), sync.SyncNode)
+    assert_type(client.read_values([node]), list[Any])
+    assert_type(client.try_write_values([node], [1.0]), list[ua.StatusCode])
+    assert_type(client.browse_nodes([node]), list[tuple[sync.SyncNode, ua.BrowseResult]])
+    assert_type(client.delete_nodes([node]), tuple[list[sync.SyncNode], list[ua.StatusCode]])
+    assert_type(client.get_namespace_index("urn:test"), int)
+    assert_type(server.get_node(ua.NodeIds.Server), sync.SyncNode)
+    assert_type(server.get_event_generator(ua.NodeIds.BaseEventType), sync.EventGenerator)
+    assert_type(server.create_custom_object_type(2, "Type"), sync.SyncNode)
+    assert_type(server.delete_nodes([node]), tuple[list[sync.SyncNode], list[ua.StatusCode]])
+    assert_type(node.add_variable(2, "Variable", 1.0), sync.SyncNode)
+    assert_type(node.add_object(2, "Object", ua.NodeIds.BaseObjectType), sync.SyncNode)
+    assert_type(node.add_folder_with_id(ua.NodeId.numeric(1, 2), qname), sync.SyncNode)
+    assert_type(node.read_value(), Any)
+    assert_type(node.read_value_as(int), int)
+    assert_type(node.write_value(1.0, ua.VariantType.Double), None)
+    assert_type(node.call_method(ua.NodeIds.Server, 1), list[Any])
+    assert_type(node.get_child(qname), sync.SyncNode)
+    assert_type(node.get_children(), list[sync.SyncNode])
+    assert_type(node.get_parent(), sync.SyncNode | None)
+    assert_type(sync.new_struct(server, 2, "Struct", []), tuple[sync.SyncNode, list[sync.SyncNode]])
+    assert_type(sync.instantiate(node, node), list[sync.SyncNode])
+
+
+def check_sync_subscription_signatures(client: sync.Client, node: sync.SyncNode) -> None:
+    sub = client.create_subscription(100.0, _SyncHandler())
+    assert_type(sub, sync.Subscription)
+    assert_type(sub.subscribe_data_change(node), int)
+    assert_type(sub.subscribe_data_change_many([node]), list[int | ua.UaStatusCodeError])
+    assert_type(sub.subscribe_events(ua.NodeIds.Server, [ua.NodeIds.BaseEventType]), int)
+    assert_type(sub.modify_monitored_item(1, 100.0), ua.MonitoredItemModifyResult)
+    assert_type(sub.unsubscribe(1), None)
 
 
 def check_event_fields(event: BaseEvent, alarm: AlarmCondition) -> None:
