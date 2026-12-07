@@ -789,3 +789,14 @@ async def test_json_writer_group_gets_a_node(server: Server) -> None:
 
     assert group._node is not None
     await ps.remove_connection(String("Connection with a json writer group"))
+
+
+async def test_dataset_reader_stops_its_timeout_task() -> None:
+    reader = DataSetReader.new(Variant.from_python(UInt16(1)), UInt16(1), UInt16(1), enabled=True)
+    await reader.start()
+
+    await reader.stop()
+
+    assert reader._task is not None
+    assert reader._task.cancelled()
+    assert await reader.get_state() == ua.PubSubState.Disabled

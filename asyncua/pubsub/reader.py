@@ -230,7 +230,7 @@ class DataSetReader(PubSubInformationModel):
             await self._set_state(PubSubState.Disabled)
             if self._subscribed:
                 await self._subscribed.on_state_change(self._meta, PubSubState.Disabled)
-            await self._task
+            await asyncio.wait([self._task])
 
     async def _init_information_model(self, parent: Node, server: Server) -> None:
         """
