@@ -1281,3 +1281,12 @@ async def test_xml_parser_rejects_empty_elements(content):
         parser.get_used_namespaces()
         parser.get_aliases()
         parser.get_node_datas()
+
+
+async def test_xml_importer_rejects_extension_object_without_body():
+    from asyncua.common.xmlimporter import XmlImporter
+    from asyncua.common.xmlparser import ExtObj
+
+    importer = XmlImporter.__new__(XmlImporter)
+    with pytest.raises(ValueError):
+        await importer._make_ext_obj(ExtObj())

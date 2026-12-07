@@ -494,16 +494,19 @@ class XmlImporter:
         raise Exception("Error no alias found for extension class", name)
 
     async def _make_ext_obj(self, obj: ExtObj) -> Any:
-        if obj.objname == "ByteString":
+        objname = obj.objname
+        if objname is None:
+            raise ValueError(f"ExtensionObject {obj.typeid} in XML has no Body")
+        if objname == "ByteString":
             return await self._make_binary_ext_obj(obj)
         try:
-            extclass = self._get_ext_class(obj.objname)
+            extclass = self._get_ext_class(objname)
         except Exception as exp:
             if self.auto_load_definitions:
                 await (
                     self.session.load_data_type_definitions()
                 )  # load new data type definitions since a customn class should be created
-                extclass = self._get_ext_class(obj.objname)
+                extclass = self._get_ext_class(objname)
             else:
                 raise exp
         resolved_types = get_type_hints(extclass, {"ua": ua})
