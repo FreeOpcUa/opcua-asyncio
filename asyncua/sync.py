@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from threading import Condition, Thread
 from types import TracebackType
-from typing import Any, ParamSpec, Self, TypeVar
+from typing import Any, ParamSpec, Protocol, Self, TypeVar
 
 from cryptography import x509
 
@@ -21,7 +21,8 @@ from asyncua import client, common, server, ua
 from asyncua.common import node, shortcuts, subscription, type_dictionary_builder, xmlexporter
 from asyncua.common.event_objects import BaseEvent
 from asyncua.common.events import Event
-from asyncua.crypto import uacrypto
+from asyncua.crypto import security_policies, uacrypto
+from asyncua.crypto.permission_rules import SimpleRoleRuleset
 
 _logger = logging.getLogger(__name__)
 
@@ -239,12 +240,27 @@ def instantiate(
 ) -> list[SyncNode]: ...
 
 
+class DataChangeNotificationHandler(Protocol):
+    def datachange_notification(self, node: SyncNode, val: Any, data: subscription.DataChangeNotif) -> None: ...
+
+
+class EventNotificationHandler(Protocol):
+    def event_notification(self, event: Event) -> None: ...
+
+
+class StatusChangeNotificationHandler(Protocol):
+    def status_change_notification(self, status: ua.StatusChangeNotification) -> None: ...
+
+
+SubscriptionHandler = DataChangeNotificationHandler | EventNotificationHandler | StatusChangeNotificationHandler
+
+
 class _SubHandler:
-    def __init__(self, tloop: ThreadLoop, sync_handler: Any) -> None:
+    def __init__(self, tloop: ThreadLoop, sync_handler: SubscriptionHandler) -> None:
         self.tloop: ThreadLoop = tloop
         self.sync_handler: Any = sync_handler
 
-    def datachange_notification(self, node: node.Node, val: Any, data: Any) -> None:
+    def datachange_notification(self, node: node.Node, val: Any, data: subscription.DataChangeNotif) -> None:
         self.sync_handler.datachange_notification(SyncNode(self.tloop, node), val, data)
 
     def event_notification(self, event: Event) -> None:
@@ -252,6 +268,10 @@ class _SubHandler:
 
     def status_change_notification(self, status: ua.StatusChangeNotification) -> None:
         self.sync_handler.status_change_notification(status)
+
+
+def _wrap_handler(tloop: ThreadLoop, handler: SubscriptionHandler | None) -> _SubHandler | None:
+    return _SubHandler(tloop, handler) if handler is not None else None
 
 
 class Client:
@@ -300,7 +320,13 @@ class Client:
         return self.aio_obj.session_id
 
     @syncmethod
-    def connect(self) -> None: ...
+    def connect(
+        self,
+        *,
+        auto_reconnect: bool | None = None,
+        reconnect_max_delay: float | None = None,
+        reconnect_request_timeout: float | None = None,
+    ) -> None: ...
 
     def disconnect(self) -> None:
         try:
@@ -340,11 +366,11 @@ class Client:
 
     @syncmethod
     def load_private_key(
-        self, path: str, password: str | bytes | None = None, extension: str | None = None
+        self, path: bytes | str | Path, password: str | bytes | None = None, extension: str | None = None
     ) -> None: ...
 
     @syncmethod
-    def load_client_certificate(self, path: str, extension: str | None = None) -> None: ...
+    def load_client_certificate(self, path: bytes | str | Path, extension: str | None = None) -> None: ...
 
     @syncmethod
     def setup_self_signed_certificate(
@@ -352,7 +378,7 @@ class Client:
         key_file: Path,
         cert_file: Path,
         subject_attrs: dict[str, str] | None = None,
-        extended: list[Any] | None = None,
+        extended: list[x509.ObjectIdentifier] | None = None,
         host_name: str | None = None,
     ) -> tuple[Path, Path]: ...
 
@@ -360,7 +386,7 @@ class Client:
     def load_client_chain(self, certs: Iterable[uacrypto.CertProperties]) -> None: ...
 
     @syncmethod
-    def load_type_definitions(self, nodes: list[SyncNode] | None = None) -> dict[str, type]: ...
+    def load_type_definitions(self, nodes: list[SyncNode] | None = None) -> Any: ...
 
     @syncmethod
     def load_data_type_definitions(
@@ -371,7 +397,16 @@ class Client:
     def get_namespace_array(self) -> list[str]: ...
 
     @syncmethod
-    def set_security(self) -> None: ...
+    def set_security(
+        self,
+        policy: type[security_policies.SecurityPolicy],
+        certificate: str | uacrypto.CertProperties | bytes | Path,
+        private_key: str | uacrypto.CertProperties | bytes | Path,
+        private_key_password: str | bytes | None = None,
+        server_certificate: str | uacrypto.CertProperties | bytes | None = None,
+        mode: ua.MessageSecurityMode = ua.MessageSecurityMode.SignAndEncrypt,
+        certificate_chain: Sequence[str | uacrypto.CertProperties | bytes | Path] | None = None,
+    ) -> None: ...
 
     @syncmethod
     def set_security_string(self, string: str) -> None: ...
@@ -379,16 +414,31 @@ class Client:
     @syncmethod
     def load_enums(self) -> dict[str, type]: ...
 
-    def create_subscription(self, period: float, handler: Any = None, publishing: bool = True) -> Subscription:
-        wrapped = _SubHandler(self.tloop, handler) if handler is not None else None
-        aio_sub = self.tloop.post(self.aio_obj.create_subscription(period, wrapped, publishing))
+    def create_subscription(
+        self,
+        period: float,
+        handler: SubscriptionHandler | None = None,
+        publishing: bool = True,
+        *,
+        queue_maxsize: int = 1000,
+    ) -> Subscription:
+        wrapped = _wrap_handler(self.tloop, handler)
+        aio_sub = self.tloop.post(
+            self.aio_obj.create_subscription(period, wrapped, publishing, queue_maxsize=queue_maxsize)
+        )
         return Subscription(self.tloop, aio_sub)
 
     def create_subscription_with_params(
-        self, params: ua.CreateSubscriptionParameters, handler: Any = None
+        self,
+        params: ua.CreateSubscriptionParameters,
+        handler: SubscriptionHandler | None = None,
+        *,
+        queue_maxsize: int = 1000,
     ) -> Subscription:
-        wrapped = _SubHandler(self.tloop, handler) if handler is not None else None
-        aio_sub = self.tloop.post(self.aio_obj.create_subscription_with_params(params, wrapped))
+        wrapped = _wrap_handler(self.tloop, handler)
+        aio_sub = self.tloop.post(
+            self.aio_obj.create_subscription_with_params(params, wrapped, queue_maxsize=queue_maxsize)
+        )
         return Subscription(self.tloop, aio_sub)
 
     def get_subscription_revised_params(
@@ -424,7 +474,7 @@ class Client:
     def connect_and_find_servers(self) -> list[ua.ApplicationDescription]: ...
 
     @syncmethod
-    def connect_and_find_servers_on_network(self) -> list[ua.FindServersOnNetworkResult]: ...
+    def connect_and_find_servers_on_network(self) -> ua.FindServersOnNetworkResult: ...
 
     @syncmethod
     def send_hello(self) -> None: ...
@@ -456,7 +506,7 @@ class Client:
     def find_servers(self, uris: Iterable[str] | None = None) -> list[ua.ApplicationDescription]: ...
 
     @syncmethod
-    def find_servers_on_network(self) -> list[ua.FindServersOnNetworkResult]: ...
+    def find_servers_on_network(self) -> ua.FindServersOnNetworkResult: ...
 
     @syncmethod
     def create_session(self) -> ua.CreateSessionResult: ...
@@ -718,11 +768,11 @@ class Server:
         self.stop()
 
     @syncmethod
-    def load_certificate(self, path: str, format: str | None = None) -> None: ...
+    def load_certificate(self, path_or_content: str | bytes | Path, format: str | None = None) -> None: ...
 
     @syncmethod
     def load_private_key(
-        self, path: str | Path | bytes, password: str | bytes | None = None, format: str | None = None
+        self, path_or_content: str | Path | bytes, password: str | bytes | None = None, format: str | None = None
     ) -> None: ...
 
     def set_endpoint(self, url: str) -> None:
@@ -738,7 +788,7 @@ class Server:
     def set_application_uri(self, uri: str) -> None: ...
 
     def set_security_policy(
-        self, security_policy: list[ua.SecurityPolicyType], permission_ruleset: Any | None = None
+        self, security_policy: list[ua.SecurityPolicyType], permission_ruleset: SimpleRoleRuleset | None = None
     ) -> None:
         return self.aio_obj.set_security_policy(security_policy, permission_ruleset)
 
@@ -752,7 +802,7 @@ class Server:
         return self.aio_obj.disable_clock(val)
 
     @syncmethod
-    def register_namespace(self, url: str) -> int: ...
+    def register_namespace(self, uri: str) -> int: ...
 
     @syncmethod
     def get_namespace_array(self) -> list[str]: ...
@@ -796,13 +846,13 @@ class Server:
     ) -> list[ua.NodeId]: ...
 
     @syncmethod
-    def get_namespace_index(self, url: str) -> int: ...
+    def get_namespace_index(self, uri: str) -> int: ...
 
     @syncmethod
     def load_enums(self) -> dict[str, type]: ...
 
     @syncmethod
-    def load_type_definitions(self) -> dict[str, type]: ...
+    def load_type_definitions(self, nodes: list[SyncNode] | None = None) -> Any: ...
 
     @syncmethod
     def load_data_type_definitions(self, node: SyncNode | None = None) -> dict[str, type]: ...
@@ -820,16 +870,24 @@ class Server:
     ) -> None:
         self.aio_obj.set_attribute_value_callback(nodeid, callback, attr)
 
-    def create_subscription(self, period: float, handler: Any = None) -> Subscription:
-        wrapped = _SubHandler(self.tloop, handler) if handler is not None else None
-        aio_sub = self.tloop.post(self.aio_obj.create_subscription(period, wrapped))
+    def create_subscription(
+        self, period: float, handler: SubscriptionHandler | None = None, *, queue_maxsize: int = 1000
+    ) -> Subscription:
+        wrapped = _wrap_handler(self.tloop, handler)
+        aio_sub = self.tloop.post(self.aio_obj.create_subscription(period, wrapped, queue_maxsize=queue_maxsize))
         return Subscription(self.tloop, aio_sub)
 
     def create_subscription_with_params(
-        self, params: ua.CreateSubscriptionParameters, handler: Any = None
+        self,
+        params: ua.CreateSubscriptionParameters,
+        handler: SubscriptionHandler | None = None,
+        *,
+        queue_maxsize: int = 1000,
     ) -> Subscription:
-        wrapped = _SubHandler(self.tloop, handler) if handler is not None else None
-        aio_sub = self.tloop.post(self.aio_obj.create_subscription_with_params(params, wrapped))
+        wrapped = _wrap_handler(self.tloop, handler)
+        aio_sub = self.tloop.post(
+            self.aio_obj.create_subscription_with_params(params, wrapped, queue_maxsize=queue_maxsize)
+        )
         return Subscription(self.tloop, aio_sub)
 
 
@@ -842,8 +900,10 @@ class EventGenerator:
     def event(self) -> Event:
         return self.aio_obj.event
 
-    def trigger(self, time: datetime | None = None, message: str | None = None) -> None:
-        return self.tloop.post(self.aio_obj.trigger(time, message))
+    def trigger(
+        self, time_attr: datetime | None = None, message: str | None = None, subscription_id: int | None = None
+    ) -> None:
+        return self.tloop.post(self.aio_obj.trigger(time_attr, message, subscription_id))
 
 
 def new_node(sync_node: SyncNode, nodeid: ua.NodeId) -> SyncNode:
@@ -995,7 +1055,7 @@ class SyncNode:
     ) -> list[Event]: ...
 
     @syncmethod
-    def history_read_events(self, details: Iterable[ua.ReadEventDetails]) -> ua.HistoryReadResult: ...
+    def history_read_events(self, details: ua.ReadEventDetails) -> ua.HistoryReadResult: ...
 
     @syncmethod
     def set_modelling_rule(self, mandatory: bool) -> None: ...
@@ -1215,7 +1275,7 @@ class SyncNode:
     def register(self) -> None: ...
 
     @syncmethod
-    def set_attr_bit(self, attr: ua.AttributeIds, bit: int) -> None: ...
+    def set_attr_bit(self, attr: ua.AttributeIds, bit: ua.AccessLevel | int) -> None: ...
 
     @syncmethod
     def set_event_notifier(self, values: Iterable[ua.EventNotifier]) -> None: ...
@@ -1224,7 +1284,7 @@ class SyncNode:
     def unregister(self) -> None: ...
 
     @syncmethod
-    def unset_attr_bit(self, attr: ua.AttributeIds, bit: int) -> None: ...
+    def unset_attr_bit(self, attr: ua.AttributeIds, bit: ua.AccessLevel | int) -> None: ...
 
     @syncmethod
     def write_array_dimensions(self, value: int) -> None: ...
@@ -1379,7 +1439,7 @@ class XmlExporter:
         self.aio_obj: xmlexporter.XmlExporter = xmlexporter.XmlExporter(sync_server.aio_obj)
 
     @syncmethod
-    def build_etree(self, node_list: Iterable[SyncNode], uris: list[str] | None = None) -> None: ...
+    def build_etree(self, node_list: Iterable[SyncNode], add_all_namespaces: bool = False) -> None: ...
 
     @syncmethod
     def write_xml(self, xmlpath: Path, pretty: bool = True) -> None: ...
