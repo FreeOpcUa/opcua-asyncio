@@ -256,7 +256,7 @@ class PubSubConnection(PubSubInformationModel):
             await r.handle_msg(msg)
 
     @uamethod
-    async def _add_reader_group(self, rg: ReaderGroupDataType) -> NodeId:
+    async def _add_reader_group(self, parent: NodeId, rg: ReaderGroupDataType) -> NodeId:
         rgp = ReaderGroup(rg)
         await self.add_reader_group(rgp)
         if rgp._node is not None:
@@ -264,7 +264,7 @@ class PubSubConnection(PubSubInformationModel):
         raise UaError("ReaderGroup node is not initialized")
 
     @uamethod
-    async def _add_writer_group(self, wg: WriterGroupDataType) -> NodeId:
+    async def _add_writer_group(self, parent: NodeId, wg: WriterGroupDataType) -> NodeId:
         wgp = WriterGroup(wg)
         await self.add_reader_group(wgp)
         if wgp._node is not None:
@@ -272,7 +272,7 @@ class PubSubConnection(PubSubInformationModel):
         raise UaError("WriterGroup node is not initialized")
 
     @uamethod
-    async def _remove_group(self, nid: NodeId) -> None:
+    async def _remove_group(self, parent: NodeId, nid: NodeId) -> None:
         for r in self._reader_groups:
             if r._node is not None and r._node.nodeid == nid:
                 await self.remove_reader_group(r)

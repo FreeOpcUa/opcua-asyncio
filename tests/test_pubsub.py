@@ -509,3 +509,20 @@ def test_reader_group_keeps_its_configuration() -> None:
 
     assert group.get_name() == "Configured group"
     assert group._cfg.Enabled
+
+
+async def test_add_reader_group_method_adds_a_reader_group(server: Server) -> None:
+    ps = pubsub.PubSub(server=server)
+    await ps.init_information_model()
+    con = _udp_connection("Connection with method calls")
+    await ps.add_connection(con)
+    assert con._node is not None
+    method = await con._node.get_child(ua.QualifiedName("AddReaderGroup", 0))
+
+    [nodeid] = await con._node.call_method(method.nodeid, ua.ReaderGroupDataType(Name="Added by method"))
+
+    group = con.get_reader_group(String("Added by method"))
+    assert group is not None
+    assert group._node is not None
+    assert group._node.nodeid == nodeid
+    await ps.remove_connection(String("Connection with method calls"))
