@@ -28,7 +28,7 @@ async def main() -> None:
                 var,
                 client.get_node(ua.ObjectIds.Server_ServerStatus_CurrentTime),
             ]
-            await subscription.subscribe_data_change(nodes)
+            await subscription.subscribe_data_change_many(nodes)
             async for event in subscription:
                 match event:
                     case DataChangeEvent(node=node, value=value):

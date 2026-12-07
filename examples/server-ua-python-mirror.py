@@ -57,7 +57,7 @@ class UaObject:
         # subscribe to properties/variables
         handler = SubHandler(self)
         sub = asyncua_server.create_subscription(500, handler)
-        handle = sub.subscribe_data_change(sub_children)
+        handle = sub.subscribe_data_change_many(sub_children)
 
     def write_value(self, attr=None):
         # if a specific attr isn't passed to write, write all OPC UA children

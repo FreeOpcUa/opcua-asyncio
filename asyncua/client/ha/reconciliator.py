@@ -271,7 +271,7 @@ class Reconciliator:
             # some servers are sensitive to the number of MI per request
             for batch_nodes_obj in batch(nodes_obj, self.BATCH_MI_SIZE):
                 task = asyncio.create_task(
-                    real_sub.subscribe_data_change(
+                    real_sub.subscribe_data_change_many(
                         batch_nodes_obj,
                         *astuple(node_attr),
                         monitoring=monitoring,
@@ -389,12 +389,10 @@ class Reconciliator:
             vs = self.real_map[url][sub_name]
             vs.subscribe_data_change(nodes, *astuple(kwargs["node_attr"]))
             for node, handle in zip(nodes, fut.result()):
-                if isinstance(handle, ua.StatusCode):
-                    # a StatusCode is returned, the request has failed.
+                if isinstance(handle, ua.UaStatusCodeError):
                     vs.unsubscribe([node])
                     _logger.info("Node %s subscription failed: %s", node, handle)
-                    # The node is invalid, remove it from both maps
-                    if handle.name == "BadNodeIdUnknown":
+                    if handle.code == ua.StatusCodes.BadNodeIdUnknown:
                         _logger.warning("WARNING: Abandoning %s because it returned %s from %s", node, handle, url)
                         real_vs = self.ha_client.ideal_map[url][sub_name]
                         real_vs.unsubscribe([node])

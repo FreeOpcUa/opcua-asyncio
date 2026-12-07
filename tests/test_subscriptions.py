@@ -104,12 +104,12 @@ async def test_subscription_overload(opc, handler_class):
         v = await o.add_variable(3, f"SubscriptionVariableOverload{i}", 99)
         variables.append(v)
     for i in range(nb):
-        await sub.subscribe_data_change(variables)
+        await sub.subscribe_data_change_many(variables)
     for i in range(nb):
         for j in range(nb):
             await variables[i].write_value(j)
         s = await opc.opc.create_subscription(1, myhandler)
-        await s.subscribe_data_change(variables)
+        await s.subscribe_data_change_many(variables)
         subs.append(s)
         await sub.subscribe_data_change(variables[i])
     for i in range(nb):
@@ -208,7 +208,7 @@ async def test_subscription_overload_simple(opc):
     for i in range(nb):
         variables.append(await o.add_variable(3, f"SubVarOverload{i}", i))
     for i in range(nb):
-        await sub.subscribe_data_change(variables)
+        await sub.subscribe_data_change_many(variables)
     await sub.delete()
 
 
@@ -265,7 +265,7 @@ async def test_subscription_monitored_item(opc: Opc):
     # For creating monitor items create_monitored_items is availablem, but that one is not very easy in use.
     # So use the internal function instead.
     # TODO: Should there be an easy shorthand for making monitored items with filter?
-    handles = await sub._subscribe(nodes=v1, mfilter=mfilter)
+    handle = await sub._subscribe(v1, mfilter=mfilter)
 
     # # Now check we get the start value
     node, val, _data = await myhandler.result()
@@ -291,7 +291,7 @@ async def test_subscription_monitored_item(opc: Opc):
     assert v1 == node
     assert [6] == val
 
-    await sub.unsubscribe(handles)  # typing issues
+    await sub.unsubscribe(handle)
     await sub.delete()
     await opc.opc.delete_nodes([v1])
 
@@ -522,7 +522,7 @@ async def test_subscription_data_change_many(opc):
     startv2 = [1.22, 1.65]
     v2 = await o.add_variable(3, "SubscriptionVariableMany2", startv2)
     sub = await opc.opc.create_subscription(100, myhandler)
-    _handle1, _handle2 = await sub.subscribe_data_change([v1, v2])
+    _handle1, _handle2 = await sub.subscribe_data_change_many([v1, v2])
     # Now check we get the start values
     nodes = [v1, v2]
     count = 0
@@ -543,6 +543,28 @@ async def test_subscription_data_change_many(opc):
     await sub.delete()
     await opc.opc.delete_nodes([v1, v2])
 
+
+
+async def test_subscription_data_change_many_reports_failed_item(opc):
+    o = opc.opc.nodes.objects
+    v1 = await o.add_variable(3, "SubscriptionVariableManyFailed1", 1)
+    v2 = await o.add_variable(3, "SubscriptionVariableManyFailed2", 2)
+    missing = opc.opc.get_node(ua.NodeId.numeric(987654, 3))
+    sub = await opc.opc.create_subscription(100, MySubHandler2())
+    handle1, failed, handle2 = await sub.subscribe_data_change_many([v1, missing, v2])
+    assert isinstance(handle1, int)
+    assert isinstance(handle2, int)
+    assert isinstance(failed, ua.UaStatusCodeError)
+    assert failed.code == ua.StatusCodes.BadNodeIdUnknown
+    await sub.delete()
+    await opc.opc.delete_nodes([v1, v2])
+
+
+async def test_subscription_data_change_unknown_node_raises(opc):
+    sub = await opc.opc.create_subscription(100, MySubHandler())
+    with pytest.raises(ua.uaerrors.BadNodeIdUnknown):
+        await sub.subscribe_data_change(opc.opc.get_node(ua.NodeId.numeric(987654, 3)))
+    await sub.delete()
 
 def test_get_keepalive_count(mocker):
     """
@@ -645,7 +667,7 @@ async def test_unsubscribe_two_objects_simultaneously(opc):
         opc.opc.get_node(ua.NodeIds.Server_ServerStatus_State),
     ]
     sub = await opc.opc.create_subscription(100, handler)
-    handles = await sub.subscribe_data_change(nodes, queuesize=1)
+    handles = await sub.subscribe_data_change_many(nodes, queuesize=1)
     await handler.done()
     assert handler.results[0][0] == nodes[0]
     assert handler.results[1][0] == nodes[1]
@@ -664,7 +686,7 @@ async def test_unsubscribe_two_objects_consecutively(opc):
         opc.opc.get_node(ua.NodeIds.Server_ServerStatus_State),
     ]
     sub = await opc.opc.create_subscription(100, handler)
-    handles = await sub.subscribe_data_change(nodes, queuesize=1)
+    handles = await sub.subscribe_data_change_many(nodes, queuesize=1)
     assert isinstance(handles, list)
     await handler.done()
     for handle in handles:
@@ -1136,7 +1158,7 @@ async def test_internal_server_subscription(opc):
     sub_var = await sub_obj.add_variable(idx, "SubTestVariable", 0)
     sub = await opc.server.create_subscription(1, sub_handler)
     # Server subscribes to own variable data changes
-    await sub.subscribe_data_change([sub_var])
+    await sub.subscribe_data_change(sub_var)
     client_var = await opc.opc.nodes.objects.get_descendant(
         [ua.QualifiedName("SubTestObject", idx), ua.QualifiedName("SubTestVariable", idx)]
     )

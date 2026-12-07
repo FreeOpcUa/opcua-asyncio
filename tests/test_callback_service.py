@@ -82,7 +82,7 @@ async def test_write_callback(mocker):
         # We create a Client Subscription.
         subscription = await client.create_subscription(500, handler)
         nodes = [var]
-        await subscription.subscribe_data_change(nodes)
+        await subscription.subscribe_data_change_many(nodes)
         assert mocked_create_monitored_items.called
         await subscription.delete()
 

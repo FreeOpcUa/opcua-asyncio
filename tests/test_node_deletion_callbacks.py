@@ -29,7 +29,7 @@ async def test_delete_monitored_node_notifies_subscriber(opc: Opc, node_count: i
         for _ in range(subscriber_count):
             subscription = await opc.opc.create_subscription(10, handler)
             subscriptions.append(subscription)
-            await subscription.subscribe_data_change(nodes)
+            await subscription.subscribe_data_change_many(nodes)
         for _ in range(node_count * subscriber_count):
             assert (await asyncio.wait_for(received.get(), 2))[1] == 42
         _, results = await opc.opc.delete_nodes(nodes)

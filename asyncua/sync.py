@@ -1237,12 +1237,22 @@ class Subscription:
     @syncmethod
     def subscribe_data_change(
         self,
-        nodes: SyncNode | Iterable[SyncNode],
+        node: SyncNode,
         attr: ua.AttributeIds = ua.AttributeIds.Value,
         queuesize: int = 0,
         monitoring: ua.MonitoringMode = ua.MonitoringMode.Reporting,
-        sampling_interval: float = 0.0,
-    ) -> int | list[int | ua.StatusCode]: ...
+        sampling_interval: float = 50.0,
+    ) -> int: ...
+
+    @syncmethod
+    def subscribe_data_change_many(
+        self,
+        nodes: Sequence[SyncNode],
+        attr: ua.AttributeIds = ua.AttributeIds.Value,
+        queuesize: int = 0,
+        monitoring: ua.MonitoringMode = ua.MonitoringMode.Reporting,
+        sampling_interval: float = 50.0,
+    ) -> list[int | ua.UaStatusCodeError]: ...
 
     @syncmethod
     def subscribe_events(
