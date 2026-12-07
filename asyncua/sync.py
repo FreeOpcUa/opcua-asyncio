@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from threading import Condition, Thread
 from types import TracebackType
-from typing import Any, Self, TypeVar
+from typing import Any, ParamSpec, Self, TypeVar
 
 from cryptography import x509
 
@@ -26,6 +26,8 @@ from asyncua.crypto import uacrypto
 _logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
+_R = TypeVar("_R")
+_P = ParamSpec("_P")
 
 
 class ThreadLoopNotRunning(Exception): ...
@@ -125,16 +127,18 @@ def init_tloop(tloop: ThreadLoop | None, sync_wrapper_timeout: float | None) -> 
     return True, tloop
 
 
-def syncmethod(func: Callable[..., Any]) -> Callable[..., Any]:
+def syncmethod(func: Callable[_P, _R]) -> Callable[_P, _R]:
     """
     decorator for sync methods
     """
 
-    def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
-        args, kwargs = _to_async(args, kwargs)
-        aio_func = getattr(self.aio_obj, func.__name__)
-        result = self.tloop.post(aio_func(*args, **kwargs))
-        return _to_sync(self.tloop, result)
+    @functools.wraps(func)
+    def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        sync_obj: Any = args[0]
+        aio_args, aio_kwargs = _to_async(args[1:], kwargs)
+        aio_func = getattr(sync_obj.aio_obj, func.__name__)
+        result = sync_obj.tloop.post(aio_func(*aio_args, **aio_kwargs))
+        return _to_sync(sync_obj.tloop, result)
 
     return wrapper
 
@@ -145,25 +149,25 @@ def sync_wrapper(aio_func: Callable[..., Any]) -> Callable[..., Any]:
             raise RuntimeError("first argument of function must a ThreadLoop object")
         if isinstance(args[0], ThreadLoop):
             tloop = args[0]
-            args = list(args)[1:]
+            args = args[1:]
         elif hasattr(args[0], "tloop"):
             tloop = args[0].tloop
         else:
             raise RuntimeError("first argument of function must a ThreadLoop object")
-        args, kwargs = _to_async(args, kwargs)
-        result = tloop.post(aio_func(*args, **kwargs))
+        aio_args, aio_kwargs = _to_async(args, kwargs)
+        result = tloop.post(aio_func(*aio_args, **aio_kwargs))
         return _to_sync(tloop, result)
 
     return wrapper
 
 
-def syncfunc(aio_func: Callable[..., Any]) -> Callable[..., Callable[..., Any]]:
+def syncfunc(aio_func: Callable[..., Any]) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
     """
     decorator for sync function
     """
 
-    def decorator(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Callable[..., Any]:
-        return sync_wrapper(aio_func)
+    def decorator(func: Callable[_P, _R]) -> Callable[_P, _R]:
+        return functools.wraps(func)(sync_wrapper(aio_func))
 
     return decorator
 
