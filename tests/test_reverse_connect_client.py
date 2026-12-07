@@ -145,7 +145,7 @@ async def test_rc_client_connect(mocker: MockerFixture) -> None:
     async with client:
         await sender_task
 
-    client._connect_handshake.assert_awaited_once()  # type: ignore[attr-defined]
+    client._connect_handshake.assert_awaited_once()
     assert client.server_url.geturl() == "opc.tcp://127.0.0.1:4840"
 
 
@@ -164,7 +164,7 @@ async def test_rc_client_connect_existing_server(mocker: MockerFixture) -> None:
             assert server.is_listening
         assert server.is_listening
 
-    client._connect_handshake.assert_awaited_once()  # type: ignore[attr-defined]
+    client._connect_handshake.assert_awaited_once()
     assert client.server_url.geturl() == "opc.tcp://127.0.0.1:4840"
 
 

@@ -37,7 +37,7 @@ async def test_publish_notification_limit(limit: int) -> None:
     received = []
     for _ in range(16):
         response = sub._pop_publish_result()
-        batch = []
+        batch: list[Any] = []
         for notification in response.NotificationMessage.NotificationData:
             if isinstance(notification, ua.DataChangeNotification):
                 batch.extend(item.ClientHandle for item in notification.MonitoredItems)

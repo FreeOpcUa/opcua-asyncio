@@ -1,4 +1,5 @@
 import xml.etree.ElementTree as Et
+from typing import Any
 
 import pytest
 
@@ -433,7 +434,7 @@ async def test_functional_advance(srv):
 async def test_optionsets(srv):
     # We use a bsd file from a server dict, because we only provide optionsets for backwards compatibility
     xmlpath = "tests/custom_extension_with_optional_fields.xml"
-    structs_dict = {}
+    structs_dict: dict[str, Any] = {}
     c = StructGenerator()
     c.make_model_from_file(xmlpath)
     c.get_python_classes(structs_dict)

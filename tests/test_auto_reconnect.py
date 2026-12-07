@@ -583,7 +583,7 @@ async def test_stale_watchdog_escalates_to_reconnect_on_recreate_failure() -> No
         async def boom() -> None:
             raise RuntimeError("synthetic recreate failure")
 
-        sub.recreate = boom  # type: ignore[method-assign]
+        sub.recreate = boom
 
         async with client.subscribe_state() as state_sub:
             sub.last_publish_at = time.monotonic() - 1000.0

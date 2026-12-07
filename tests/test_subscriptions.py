@@ -764,6 +764,7 @@ async def test_get_event_attributes_from_type_node_AlarmConditionType(opc):
     condType = opc.opc.get_node(ua.NodeIds.ConditionType)
     baseType = opc.opc.get_node(ua.NodeIds.BaseEventType)
     allProperties = await asyncua.common.events.get_event_properties_from_type_node(alarmType)
+    assert allProperties is not None
     propertiesToCheck = await alarmType.get_properties()
     propertiesToCheck.extend(await ackType.get_properties())
     propertiesToCheck.extend(await condType.get_properties())
@@ -771,6 +772,7 @@ async def test_get_event_attributes_from_type_node_AlarmConditionType(opc):
     for child in propertiesToCheck:
         assert child in allProperties
     allVariables = await asyncua.common.events.get_event_variables_from_type_node(alarmType)
+    assert allVariables is not None
     variablesToCheck = await alarmType.get_variables()
     variablesToCheck.extend(await ackType.get_variables())
     variablesToCheck.extend(await condType.get_variables())

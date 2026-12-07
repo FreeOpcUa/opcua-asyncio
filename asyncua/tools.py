@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 try:
-    from IPython import embed  # type: ignore
+    from IPython import embed
 except ImportError:
     import code
 

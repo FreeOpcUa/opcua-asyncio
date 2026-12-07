@@ -112,7 +112,7 @@ def test_variant_guesses_nodeid_type_for_nodeid_subclasses(nodeid: ua.NodeId) ->
 
 
 def test_qualified_name_switches_swapped_arguments() -> None:
-    assert ua.QualifiedName(2, "name") == ua.QualifiedName("name", 2)  # type: ignore[arg-type]
+    assert ua.QualifiedName(2, "name") == ua.QualifiedName("name", 2)
 
 
 def test_variant_null_array_with_huge_declared_length_is_rejected():
@@ -148,7 +148,7 @@ def test_custom_structs(tmpdir):
     c.make_model_from_file(EXAMPLE_BSD_PATH)
     output_path = tmpdir.join("test_custom_structs.py").strpath
     c.save_to_file(output_path)
-    ns = {}
+    ns: dict[str, Any] = {}
     with open(output_path) as s:
         exec(s.read(), ns)
     # test with default values
@@ -218,7 +218,7 @@ def test_type_dictionary_classes_are_not_built_from_source(monkeypatch):
     monkeypatch.setattr(builtins, "exec", recording_exec)
     generator = StructGenerator()
     generator.make_model_from_file(EXAMPLE_BSD_PATH)
-    env = {}
+    env: dict[str, Any] = {}
     generator.get_python_classes(env)
     assert set(env) >= {"ScalarValueDataType", "ArrayValueDataType"}
     assert structures.__name__ == env["ScalarValueDataType"].__module__
@@ -230,7 +230,7 @@ def test_type_dictionary_enum_values_are_integers():
     generator.make_model_from_string(
         MALICIOUS_TYPE_DICTIONARY.replace(b"__import__('builtins').__setattr__('ASYNCUA_PWNED', True) or 1", b" 7 ")
     )
-    env = {}
+    env: dict[str, Any] = {}
     generator.get_python_classes(env)
     assert env["Evil"].A == 7
     assert env["UsesEvil"]().Field is env["Evil"].A
@@ -239,7 +239,7 @@ def test_type_dictionary_enum_values_are_integers():
 def test_custom_structs_array(tmpdir):
     c = StructGenerator()
     c.make_model_from_file(EXAMPLE_BSD_PATH)
-    ns = {}
+    ns: dict[str, Any] = {}
     output_path = tmpdir.join("test_custom_structs_array.py").strpath
     c.save_to_file(output_path)
     with open(output_path) as s:
@@ -496,11 +496,11 @@ def test_flatten():
     dims = get_shape(arry)
     assert dims == [2, 3, 0]
 
-    arry = [1, 2, 3, 4]
-    l2 = flatten(arry)
-    dims = get_shape(arry)
+    flat = [1, 2, 3, 4]
+    l2 = flatten(flat)
+    dims = get_shape(flat)
     assert dims == [4]
-    assert arry == l2
+    assert flat == l2
 
 
 def test_reshape_rejects_oversized_dimensions():
@@ -1141,7 +1141,7 @@ def test_struct_104() -> None:
     m2 = struct_from_binary(MyStruct, ua.utils.Buffer(data))
     assert m == m2
 
-    m = MyStruct(a=4, b=5, c="lkjkæl", l=[cast(ua.String, "a"), cast(ua.String, "b"), cast(ua.String, "c")])
+    m = MyStruct(a=4, b=5, c="lkjkæl", l=["a", "b", "c"])
     data = struct_to_binary(m)
     m2 = struct_from_binary(MyStruct, ua.utils.Buffer(data))
     assert m == m2
@@ -1163,7 +1163,7 @@ def test_struct104_optional_field_respects_encoding_mask() -> None:
 
     # Encoding mask 0: no optional bits set, so the field payload must be absent.
     data = ua_binary.Primitives.UInt32.pack(0)
-    decoded = struct_from_binary(cls, ua.utils.Buffer(data))
+    decoded: Any = struct_from_binary(cls, ua.utils.Buffer(data))
 
     assert decoded.Description is None
 
@@ -1429,7 +1429,7 @@ def test_struct_field_resolves_to_correct_collision_variant(restore_ua_registry)
     decoded = cast(Any, struct_from_binary(cls_outer, ua.utils.Buffer(data)))
 
     assert type(decoded.Child) is cls_inner_b
-    assert decoded.Child.LabelB == "hello"  # type: ignore[attr-defined]
+    assert decoded.Child.LabelB == "hello"
 
 
 def test_self_recursive_struct_resolves_via_self_sentinel(restore_ua_registry) -> None:
@@ -1452,10 +1452,10 @@ def test_self_recursive_struct_resolves_via_self_sentinel(restore_ua_registry) -
     decoded = cast(Any, struct_from_binary(cls, ua.utils.Buffer(data)))
 
     assert type(decoded) is cls
-    assert decoded.Label == "root"  # type: ignore[attr-defined]
-    assert type(decoded.Child) is cls  # type: ignore[attr-defined]
-    assert decoded.Child.Label == "leaf"  # type: ignore[attr-defined]
-    assert decoded.Child.Child is None  # type: ignore[attr-defined]
+    assert decoded.Label == "root"
+    assert type(decoded.Child) is cls
+    assert decoded.Child.Label == "leaf"
+    assert decoded.Child.Child is None
 
 
 def test_union_with_array_members_roundtrip(restore_ua_registry) -> None:
@@ -1905,7 +1905,7 @@ def test_frozen_nodeid_keeps_equality_hash_and_encoding():
 def test_statuscode_is_frozen():
     status = ua.StatusCode(ua.StatusCodes.BadNodeIdUnknown)
     with pytest.raises(FrozenInstanceError):
-        status.value = ua.StatusCodes.Good
+        status.value = ua.StatusCodes.Good  # type: ignore[misc]
     assert status == ua.StatusCode("BadNodeIdUnknown")
     assert hash(status) == hash(ua.StatusCode("BadNodeIdUnknown"))
     pickled_before_freeze = (

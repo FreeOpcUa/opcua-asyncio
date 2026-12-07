@@ -906,9 +906,9 @@ def _create_dataclass_deserializer(objtype: type | str) -> Callable[[Buffer | IO
         objtype = getattr(ua, objtype)
     assert isinstance(objtype, type)
     if issubclass(objtype, Enum):
-        return create_enum_deserializer(objtype)  # type: ignore[arg-type]
+        return create_enum_deserializer(objtype)
     if issubclass(objtype, ua.UaUnion):
-        union_type: type[ua.UaUnion] = objtype  # type: ignore[assignment]
+        union_type: type[ua.UaUnion] = objtype
         typefields = fields(union_type)
         union_field_deserializers = [_create_type_deserializer(t, union_type) for t in union_type._union_types]
         byte_decode = next(_create_type_deserializer(f.type, type(None)) for f in typefields if f.name == "Encoding")

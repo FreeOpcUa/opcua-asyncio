@@ -2,7 +2,7 @@ import asyncio
 import logging
 import struct
 from datetime import UTC
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import pytest
 
@@ -129,7 +129,7 @@ async def create_published_dataset() -> PublishedDataSet:
 
 
 class OnDataReceived:
-    values: ClassVar = {}
+    values: ClassVar[dict[Any, Any]] = {}
 
     async def on_dataset_received(self, meta: pubsub.DataSetMeta, fields: list[pubsub.DataSetValue]):
         _logger.info("Got Dataset %s", meta.Name)
