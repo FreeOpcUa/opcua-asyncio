@@ -478,17 +478,30 @@ class WriterGroup(PubSubInformationModel):
         if self._cfg.HeaderLayoutUri is None:
             self._cfg.HeaderLayoutUri = ""
         await self.set_node_value("0:HeaderLayoutUri", self._cfg.HeaderLayoutUri)
-        # UadpWriterGroupMessageType
+        msg_cfg = self.get_msg_cfg()
+        if isinstance(msg_cfg, UadpWriterGroupMessageDataType):
+            await self._init_uadp_message_settings(writer_gp_obj, server, msg_cfg)
+        for writer in self._writer:
+            await writer._init_information_model(writer_gp_obj, server, pubsub)
+        # @TODO add transport settings  DatagramWriterGroupTransportType
+        # transport_settings = await wgrp.get_child("0:TransportSettings")
+        # a = await wgrp.get_child("0:MessageSettings")
+        # @TODO fill methods
+        # add_w = await self._node.get_child("0:AddDataSetWriter")
+        # remove_w = await self._node.get_child("0:RemoveDataSetWriter")
+
+    async def _init_uadp_message_settings(
+        self, parent: Node, server: Server, msg_cfg: UadpWriterGroupMessageDataType
+    ) -> None:
         object_type_id = NodeId(Int32(ObjectIds.UadpWriterGroupMessageType))
         nodes = await instantiate_util.instantiate(
-            writer_gp_obj,
+            parent,
             server.get_node(object_type_id),
             idx=1,
             bname=QualifiedName("MessageSettings", 0),
             dname=LocalizedText("MessageSettings"),
         )
         msg_settings = nodes[0]
-        msg_cfg = self.get_msg_cfg()
         group_version = await msg_settings.get_child(QualifiedName("GroupVersion", 0))
         await group_version.write_data_value(DataValue.from_python(msg_cfg.GroupVersion))
         ordering = await msg_settings.get_child(QualifiedName("DataSetOrdering", 0))
@@ -501,12 +514,3 @@ class WriterGroup(PubSubInformationModel):
         await publishing_offset.write_data_value(
             DataValue(Variant(msg_cfg.PublishingOffset, VariantType.Double, is_array=True))
         )
-
-        for writer in self._writer:
-            await writer._init_information_model(writer_gp_obj, server, pubsub)
-        # @TODO add transport settings  DatagramWriterGroupTransportType
-        # transport_settings = await wgrp.get_child("0:TransportSettings")
-        # a = await wgrp.get_child("0:MessageSettings")
-        # @TODO fill methods
-        # add_w = await self._node.get_child("0:AddDataSetWriter")
-        # remove_w = await self._node.get_child("0:RemoveDataSetWriter")

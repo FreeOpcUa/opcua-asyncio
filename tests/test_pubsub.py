@@ -774,3 +774,18 @@ def test_uadp_network_message_without_payload_encodes() -> None:
     msg = UadpNetworkMessage()
 
     assert msg.to_binary() == UadpNetworkMessage(Payload=[]).to_binary()
+
+
+async def test_json_writer_group_gets_a_node(server: Server) -> None:
+    ps = pubsub.PubSub(server=server)
+    await ps.init_information_model()
+    con = _udp_connection("Connection with a json writer group")
+    await ps.add_connection(con)
+    group = pubsub.WriterGroup(
+        ua.WriterGroupDataType(Name="Json writer group", MessageSettings=ua.JsonWriterGroupMessageDataType())
+    )
+
+    await con.add_writer_group(group)
+
+    assert group._node is not None
+    await ps.remove_connection(String("Connection with a json writer group"))
