@@ -287,10 +287,10 @@ class StructNode:
         self.name = name
         self.node_ids = node_ids
 
-    def add_field(self, type_name: str, field_name: str | Enum | StructNode, is_array: bool = False) -> None:
-        if isinstance(field_name, StructNode):
-            field_name = field_name.name
-        self._type_dict.add_field(field_name, type_name, self.name, is_array)
+    def add_field(self, field_name: str, type_name: str | Enum | StructNode, is_array: bool = False) -> None:
+        if isinstance(type_name, StructNode):
+            type_name = type_name.name
+        self._type_dict.add_field(type_name, field_name, self.name, is_array)
 
 
 def get_ua_class(ua_class_name: str) -> Any:
