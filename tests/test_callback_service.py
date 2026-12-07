@@ -3,7 +3,7 @@ import logging
 import pytest
 
 from asyncua import Client, Server, ua
-from asyncua.common.callback import CallbackType
+from asyncua.common.callback import CallbackService, CallbackType
 
 from .conftest import find_free_port
 
@@ -90,3 +90,28 @@ async def test_write_callback(mocker):
         assert mocked_write_items.called
     await server.delete_nodes([myobj, myvar])
     await server.stop()
+
+
+async def test_two_listeners_of_one_event_are_both_called():
+    service = CallbackService()
+    calls = []
+
+    def first(event, dispatcher):
+        calls.append("first")
+
+    async def second(event, dispatcher):
+        calls.append("second")
+
+    def early(event, dispatcher):
+        calls.append("early")
+
+    service.addListener(CallbackType.PostWrite.name, first)
+    service.addListener(CallbackType.PostWrite.name, second)
+    service.addListener(CallbackType.PostWrite.name, early, priority=-1)
+    await service.dispatch(CallbackType.PostWrite.name)
+    assert calls == ["early", "first", "second"]
+
+    calls.clear()
+    service.removeListener(CallbackType.PostWrite.name, first)
+    await service.dispatch(CallbackType.PostWrite.name)
+    assert calls == ["early", "second"]

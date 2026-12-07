@@ -3,7 +3,6 @@ server side implementation of callback event
 """
 
 import inspect
-from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from enum import Enum
 from typing import Any
@@ -58,7 +57,7 @@ Listener = Callable[[Callback, "CallbackService"], Awaitable[None] | None]
 
 class CallbackService:
     def __init__(self) -> None:
-        self._listeners: dict[str, OrderedDict[int, Listener]] = {}
+        self._listeners: dict[str, dict[int, list[Listener]]] = {}
 
     async def dispatch(self, eventName: str, event: Callback | None = None) -> Callback:
         if event is None:
@@ -66,12 +65,13 @@ class CallbackService:
         elif not isinstance(event, Callback):
             raise ValueError("Unexpected event type given")
         event.setName(eventName)
-        if eventName not in self._listeners:
-            return event
-        for listener in self._listeners[eventName].values():
+        for listener in self._ordered_listeners(eventName):
             await self.call_listener(event, listener)
-
         return event
+
+    def _ordered_listeners(self, eventName: str) -> list[Listener]:
+        by_priority = self._listeners.get(eventName, {})
+        return [listener for priority in sorted(by_priority) for listener in by_priority[priority]]
 
     async def call_listener(self, event: Callback, listener: Listener) -> None:
         if inspect.iscoroutinefunction(listener):
@@ -80,21 +80,21 @@ class CallbackService:
             listener(event, self)
 
     def addListener(self, eventName: str, listener: Listener, priority: int = 0) -> None:
-        if eventName not in self._listeners:
-            self._listeners[eventName] = OrderedDict()
-        self._listeners[eventName][priority] = listener
-        self._listeners[eventName] = OrderedDict(sorted(self._listeners[eventName].items(), key=lambda item: item[0]))
+        self._listeners.setdefault(eventName, {}).setdefault(priority, []).append(listener)
 
     def removeListener(self, eventName: str, listener: Listener | None = None) -> None:
         if eventName not in self._listeners:
             return
         if not listener:
             del self._listeners[eventName]
-        else:
-            for name, mylistener in self._listeners[eventName].items():
-                if mylistener is listener:
-                    self._listeners[eventName].pop(name)
-                    return
+            return
+        by_priority = self._listeners[eventName]
+        for priority, listeners in by_priority.items():
+            if listener in listeners:
+                listeners.remove(listener)
+                if not listeners:
+                    del by_priority[priority]
+                return
 
     def addSubscriber(self, subscriber: CallbackSubscriberInterface) -> None:
         if not isinstance(subscriber, CallbackSubscriberInterface):
