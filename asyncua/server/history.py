@@ -195,7 +195,7 @@ class HistoryDict(HistoryStorageInterface):
         period, count = self._events_periods[event.emitting_node]
         now = datetime.now(UTC)
         if period:
-            while len(evts) and now - evts[0].Time > period:  # type: ignore[attr-defined]
+            while len(evts) and now - evts[0].Time > period:
                 evts.pop(0)
         if count and len(evts) > count:
             evts.pop(0)
@@ -220,20 +220,20 @@ class HistoryDict(HistoryStorageInterface):
         if end is None:
             end = ua.get_win_epoch()
         if start == ua.get_win_epoch():
-            results = [ev for ev in reversed(self._events[source_id]) if start <= ev.Time]  # type: ignore[attr-defined]
+            results = [ev for ev in reversed(self._events[source_id]) if start <= ev.Time]
         elif end == ua.get_win_epoch():
-            results = [ev for ev in self._events[source_id] if start <= ev.Time]  # type: ignore[attr-defined]
+            results = [ev for ev in self._events[source_id] if start <= ev.Time]
         elif start > end:
-            results = [ev for ev in reversed(self._events[source_id]) if end <= ev.Time <= start]  # type: ignore[attr-defined]
+            results = [ev for ev in reversed(self._events[source_id]) if end <= ev.Time <= start]
 
         else:
-            results = [ev for ev in self._events[source_id] if start <= ev.Time <= end]  # type: ignore[attr-defined]
+            results = [ev for ev in self._events[source_id] if start <= ev.Time <= end]
 
         if nb_values and len(results) > nb_values:
             results = results[:nb_values]
 
         if len(results) > self.max_history_data_response_size:
-            cont = results[self.max_history_data_response_size].Time  # type: ignore[attr-defined]
+            cont = results[self.max_history_data_response_size].Time
             results = results[: self.max_history_data_response_size]
         return results, cont
 

@@ -181,12 +181,12 @@ class HistorySQLite(HistoryStorageInterface):
         # event_objects' generated subclasses; mypy can't see them on the base Event.
         table = self._get_table_name(event.emitting_node)
         columns, placeholders, evtup = self._format_event(event)
-        event_type = event.EventType  # type: ignore[attr-defined]
+        event_type = event.EventType
         try:
             validate_table_name(table)
             await self._db.execute(
                 f'INSERT INTO "{table}" ("_Id", "_Timestamp", "_EventTypeName", {columns}) '
-                f'VALUES (NULL, "{event.Time}", "{event_type}", {placeholders})',  # type: ignore[attr-defined]
+                f'VALUES (NULL, "{event.Time}", "{event_type}", {placeholders})',
                 evtup,
             )
             await self._db.commit()
