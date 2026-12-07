@@ -44,7 +44,8 @@ async def main() -> None:
     # it is registered in the NodeId-keyed lookup dicts but not as ua.MyStruct
     custom_types = await server.load_data_type_definitions()
 
-    print("ua.MyStruct is bound to the first registered type:", ua.MyStruct, ua.MyStruct.data_type)
+    ua_my_struct = getattr(ua, "MyStruct")
+    print("ua.MyStruct is bound to the first registered type:", ua_my_struct, ua_my_struct.data_type)
 
     # The dict returned by load_data_type_definitions is keyed by name,
     # so one colliding type shadows the other there as well

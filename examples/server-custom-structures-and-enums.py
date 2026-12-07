@@ -60,12 +60,16 @@ async def main() -> None:
     for name, obj in custom_objs.items():
         print("    ", obj)
 
-    valnode = await server.nodes.objects.add_variable(idx, "my_enum", ua.MyEnum.toto, datatype=enode.nodeid)
-    await server.nodes.objects.add_variable(idx, "my_struct", ua.MyStruct(), ua.VariantType.ExtensionObject)
+    my_enum = ua.get_type(enode.nodeid)
+    valnode = await server.nodes.objects.add_variable(idx, "my_enum", my_enum.toto, datatype=enode.nodeid)
+    my_struct = ua.get_type(snode1.nodeid)
+    await server.nodes.objects.add_variable(idx, "my_struct", my_struct(), ua.VariantType.ExtensionObject)
+    my_optional_struct = ua.get_type(snode2.nodeid)
     await server.nodes.objects.add_variable(
-        idx, "my_struct_optional", ua.MyOptionalStruct(), ua.VariantType.ExtensionObject
+        idx, "my_struct_optional", my_optional_struct(), ua.VariantType.ExtensionObject
     )
-    await server.nodes.objects.add_variable(idx, "t1", ua.MyNestedStruct(), ua.VariantType.ExtensionObject)
+    my_nested_struct = ua.get_type(snode3.nodeid)
+    await server.nodes.objects.add_variable(idx, "t1", my_nested_struct(), ua.VariantType.ExtensionObject)
     await server.export_xml(
         [server.nodes.objects, server.nodes.root, snode1, snode2, snode3, enode, valnode], "structs_and_enum.xml"
     )

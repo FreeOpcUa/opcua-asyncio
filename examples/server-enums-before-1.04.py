@@ -8,6 +8,7 @@ import sys
 
 sys.path.insert(0, "..")
 import asyncio
+from typing import Any
 
 from asyncua import Server, ua
 
@@ -44,10 +45,11 @@ async def main() -> None:
     )
 
     # 3. load enums froms erver
-    await server.load_enums()
+    enums = await server.load_enums()
 
     # now we have a python enum available to play with
-    val = ua.MyEnum.ok
+    my_enum: type[Any] = enums["MyEnum"]
+    val = my_enum.ok
 
     # not sure these are necessary
     # es.write_value_rank(1)
@@ -63,7 +65,7 @@ async def main() -> None:
     # add var with as type the custom enumeration
     myenum_var = await myobj.add_variable(nsidx, "MyEnum2Var", val, datatype=myenum_type.nodeid)
     await myenum_var.set_writable()
-    await myenum_var.write_value(ua.MyEnum.idle)  # change value of enumeration
+    await myenum_var.write_value(my_enum.idle)  # change value of enumeration
 
     async with server:
         while True:

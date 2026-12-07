@@ -14,8 +14,9 @@ async def main() -> None:
         await client.load_data_type_definitions()
         my_enum = await client.nodes.objects.get_child(ua.QualifiedName("my_enum", idx))
         val = await my_enum.get_value()
+        enum_type = ua.get_type(await my_enum.read_data_type())
         print(
-            "ENUM", val, type(val), val == ua.MyEnum.toto
+            "ENUM", val, type(val), val == enum_type.toto
         )  # enums are int32 in UA, we do not convert them back to IntEnum yet
         my_struct = await client.nodes.objects.get_child(ua.QualifiedName("my_struct", idx))
         print("STRUCT", await my_struct.read_value())

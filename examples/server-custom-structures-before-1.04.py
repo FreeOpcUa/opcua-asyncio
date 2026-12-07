@@ -39,7 +39,7 @@ async def main() -> None:
     await dict_builder.set_dict_byte_string()
 
     # get the working classes
-    await server.load_type_definitions()
+    _, structs = await server.load_type_definitions()
 
     # Create one test structure in our address space
     basic_var = await server.nodes.objects.add_variable(
@@ -50,7 +50,7 @@ async def main() -> None:
     )
 
     await basic_var.set_writable()
-    var = ua.BasicStructure()
+    var = structs[basic_struct_name]()
     var.ID = 3
     var.Gender = True
     var.Comments = "Test string"
@@ -65,7 +65,7 @@ async def main() -> None:
     )
 
     await nested_var.set_writable()
-    var2 = ua.NestedStructure()
+    var2 = structs[nested_struct_name]()
     var2.StuffArray = [var, var]
     var2.Name = "Max"
     var2.Surname = "Karl"
