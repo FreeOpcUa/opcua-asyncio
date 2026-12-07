@@ -1076,7 +1076,15 @@ class VariantTypeCustom:
         return self.value.__hash__()
 
 
-@dataclass(slots=True)
+def _checked_variant_type(value: Any, vtype: "VariantType | None") -> "VariantType":
+    if isinstance(vtype, (VariantType, VariantTypeCustom)):
+        return vtype
+    if vtype is not None or value is not None:
+        raise UaError(f"Variant needs a VariantType, got {vtype!r}; use Variant.from_python to guess it")
+    return VariantType.Null
+
+
+@dataclass(slots=True, init=False)
 class Variant:
     """
     Create an OPC-UA Variant object.
@@ -1093,26 +1101,31 @@ class Variant:
     :vartype is_array: If the variant is an array. Always True if Dimension is specified
     """
 
-    # FIXME: typing is wrong here
     Value: Any = None
-    VariantType: "ua.VariantType" = None
+    VariantType: "ua.VariantType" = VariantType.Null
     Dimensions: "list[ua.Int32] | None" = None
     is_array: bool | None = None
 
-    def __post_init__(self) -> None:
-        if self.is_array is None:
-            if isinstance(self.Value, (list, tuple)) or self.Dimensions:
-                object.__setattr__(self, "is_array", True)
-            else:
-                object.__setattr__(self, "is_array", False)
+    def __init__(
+        self,
+        Value: Any = None,
+        VariantType: "ua.VariantType | None" = None,
+        Dimensions: "list[ua.Int32] | None" = None,
+        is_array: bool | None = None,
+    ) -> None:
+        self.Value = Value
+        self.VariantType = _checked_variant_type(Value, VariantType)
+        self.Dimensions = Dimensions
+        if is_array is None:
+            is_array = isinstance(Value, (list, tuple)) or bool(Dimensions)
+        self.is_array = is_array
+        self._check_null_value()
+        if Dimensions is None and isinstance(Value, (list, tuple)):
+            dims = get_shape(Value)
+            if len(dims) > 1:
+                self.Dimensions = dims
 
-        if not isinstance(self.VariantType, (VariantType, VariantTypeCustom)):
-            if self.VariantType is not None or self.Value is not None:
-                raise UaError(
-                    f"Variant needs a VariantType, got {self.VariantType!r}; use Variant.from_python to guess it"
-                )
-            object.__setattr__(self, "VariantType", VariantType.Null)
-
+    def _check_null_value(self) -> None:
         if self.Value is None and not self.is_array:
             # only some types of Variants can be NULL when not in an array
             if self.VariantType == VariantType.NodeId:
@@ -1126,11 +1139,6 @@ class Variant:
                 VariantType.ByteString,
             ):
                 raise UaError(f"Non array Variant of type {self.VariantType} cannot have value None")
-
-        if self.Dimensions is None and isinstance(self.Value, (list, tuple)):
-            dims = get_shape(self.Value)
-            if len(dims) > 1:
-                object.__setattr__(self, "Dimensions", dims)
 
     def __eq__(self, other: object) -> bool:
         if isinstance(other, Variant) and self.VariantType == other.VariantType and self.Value == other.Value:

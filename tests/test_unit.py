@@ -2284,8 +2284,11 @@ def test_from_python_rejects_a_datavalue() -> None:
 def test_variant_needs_a_variant_type_for_a_value() -> None:
     assert ua.Variant().VariantType == ua.VariantType.Null
     assert ua.Variant(None).VariantType == ua.VariantType.Null
+    assert ua.Variant(None, None).VariantType == ua.VariantType.Null
     with pytest.raises(ua.UaError):
         ua.Variant(3)
+    with pytest.raises(ua.UaError):
+        ua.Variant(3, None)
     with pytest.raises(ua.UaError):
         ua.Variant(4, ua.Byte)
     with pytest.raises(ua.UaError):
