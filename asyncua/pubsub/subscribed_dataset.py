@@ -24,6 +24,7 @@ from ..ua.uatypes import (
     NodeId,
     QualifiedName,
     Variant,
+    VariantType,
 )
 from .dataset import DataSetField, DataSetMeta, DataSetValue
 
@@ -50,9 +51,11 @@ class SubscribedDataSetMirror:
         n = await self._node.add_variable_with_id(
             NodeId(NamespaceIndex=Int16(1)), QualifiedName(str(f.Name), 1), Variant(), datatype=f.DataType
         )
-        await n.write_attribute(AttributeIds.Description, f.Description)
-        await n.write_attribute(AttributeIds.ValueRank, f.ValueRank)
-        await n.write_attribute(AttributeIds.ArrayDimensions, f.ArrayDimensions)
+        await n.write_attribute(AttributeIds.Description, DataValue(Variant(f.Description, VariantType.LocalizedText)))
+        await n.write_value_rank(f.ValueRank)
+        await n.write_attribute(
+            AttributeIds.ArrayDimensions, DataValue(Variant(f.ArrayDimensions, VariantType.UInt32, is_array=True))
+        )
         return n
 
     async def on_state_change(self, meta: DataSetMeta, state: PubSubState) -> None:

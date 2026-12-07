@@ -659,3 +659,17 @@ async def test_dataset_reader_reports_its_metadata_on_state_change() -> None:
     reader._task.cancel()
 
     assert recorder.metas == [meta]
+
+
+async def test_subscribed_dataset_mirror_creates_a_variable_per_field(server: Server) -> None:
+    meta = DataSetMeta.Create(String("Mirrored"))
+    meta.add_array(String("MirroredArray"), VariantType.Int16)
+    cfg = ua.SubscribedDataSetMirrorDataType(ParentNodeName="Mirror")
+    mirror = pubsub.SubscribedDataSetMirror(cfg, server.nodes.objects)
+
+    await mirror.on_state_change(meta, ua.PubSubState.Operational)
+
+    assert mirror._node is not None
+    [variable] = await mirror._node.get_children()
+    assert await variable.read_value_rank() == 1
+    await server.delete_nodes([mirror._node], recursive=True)
