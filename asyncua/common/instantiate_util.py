@@ -88,24 +88,25 @@ async def _instantiate_node(
     addnode.ReferenceTypeId = rdesc.ReferenceTypeId
     addnode.TypeDefinition = rdesc.TypeDefinition
 
+    attributes: ua.NodeAttributes
     if rdesc.NodeClass in (ua.NodeClass.Object, ua.NodeClass.ObjectType):
         addnode.NodeClass = ua.NodeClass.Object
-        await _read_and_copy_attrs(node_type, ua.ObjectAttributes(), addnode)
-
+        attributes = ua.ObjectAttributes()
     elif rdesc.NodeClass in (ua.NodeClass.Variable, ua.NodeClass.VariableType):
         addnode.NodeClass = ua.NodeClass.Variable
-        await _read_and_copy_attrs(node_type, ua.VariableAttributes(), addnode)
+        attributes = ua.VariableAttributes()
     elif rdesc.NodeClass in (ua.NodeClass.Method,):
         addnode.NodeClass = ua.NodeClass.Method
-        await _read_and_copy_attrs(node_type, ua.MethodAttributes(), addnode)
+        attributes = ua.MethodAttributes()
     elif rdesc.NodeClass in (ua.NodeClass.DataType,):
         addnode.NodeClass = ua.NodeClass.DataType
-        await _read_and_copy_attrs(node_type, ua.DataTypeAttributes(), addnode)
+        attributes = ua.DataTypeAttributes()
     else:
         _logger.error("Instantiate: Node class not supported: %s", rdesc.NodeClass)
         raise RuntimeError("Instantiate: Node class not supported")
+    await _read_and_copy_attrs(node_type, attributes, addnode)
     if dname is not None:
-        addnode.NodeAttributes.DisplayName = dname
+        attributes.DisplayName = dname
 
     res = (await session.add_nodes([addnode]))[0]
     res.StatusCode.check()

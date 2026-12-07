@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import fields
-from typing import Any
 
 import asyncua
 from asyncua import ua
@@ -93,7 +92,7 @@ async def _rdesc_from_node(parent: asyncua.Node, node: asyncua.Node) -> ua.Refer
     return rdesc
 
 
-async def _read_and_copy_attrs(node_type: asyncua.Node, struct: Any, addnode: ua.AddNodesItem) -> None:
+async def _read_and_copy_attrs(node_type: asyncua.Node, struct: ua.NodeAttributes, addnode: ua.AddNodesItem) -> None:
     names = [
         f.name
         for f in fields(struct)
