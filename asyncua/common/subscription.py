@@ -22,7 +22,7 @@ from asyncua.ua.uaerrors import BadMessageNotAvailable
 if TYPE_CHECKING:
     from asyncua.server.internal_session import InternalSession
 
-from .events import Event, get_filter_from_event_type
+from .events import Event, get_default_filter_from_event_type
 from .node import Node
 
 
@@ -614,6 +614,8 @@ class Subscription:
         """
         Subscribe to the events of the given types that a node emits; most servers emit events only on the
         Server node. Return the handle to modify or cancel the monitored item.
+        The events carry the fields `events.get_default_filter_from_event_type` selects; pass the filter of
+        `events.get_filter_from_event_type` to `subscribe_events_with_filter` to get every field.
 
         :param queuesize: 0 for default queue size, 1 for minimum queue size, n for FIFO queue,
         MaxUInt32 for max queue size
@@ -622,7 +624,7 @@ class Subscription:
         if tuple(evtypes) == (ua.NodeIds.BaseEventType,):
             where_clause_generation = False
         nodes = [Node(self.server, evtype) for evtype in evtypes]
-        evfilter = await get_filter_from_event_type(nodes, where_clause_generation)
+        evfilter = await get_default_filter_from_event_type(nodes, where_clause_generation)
         return await self.subscribe_events_with_filter(source, evfilter, queuesize)
 
     async def subscribe_events_with_filter(

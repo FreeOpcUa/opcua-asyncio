@@ -855,6 +855,41 @@ async def test_get_filter_typedefinitionid_is_defining_type(opc):
         assert type_by_path[path] == ua.NodeId(type_id)
 
 
+def _clause_paths(evfilter: ua.EventFilter) -> list[str]:
+    return ["/".join(name.Name for name in op.BrowsePath) for op in evfilter.SelectClauses if op.BrowsePath]
+
+
+async def test_default_filter_has_at_most_64_clauses_for_every_condition_type(opc):
+    condition_type = opc.server.get_node(ua.NodeIds.ConditionType)
+    for evtype in await asyncua.common.ua_utils.get_node_subtypes(condition_type):
+        evfilter = await asyncua.common.events.get_default_filter_from_event_type([evtype], False)
+        assert len(evfilter.SelectClauses) <= 64, await evtype.read_browse_name()
+
+
+async def test_default_filter_selects_direct_variables_and_state_ids(opc):
+    alarm_type = opc.opc.get_node(ua.NodeIds.NonExclusiveLimitAlarmType)
+    paths = _clause_paths(await asyncua.common.events.get_default_filter_from_event_type([alarm_type]))
+    for path in ["Severity", "LocalTime", "ConditionName", "ActiveState", "ActiveState/Id", "HighState/Id"]:
+        assert path in paths
+    for path in ["ActiveState/TrueState", "ShelvingState/CurrentState", "HighLimit", "MaxTimeShelved"]:
+        assert path not in paths
+    assert len(paths) == len(set(paths))
+
+
+async def test_default_filter_selects_custom_event_fields(opc):
+    etype = await opc.server.create_custom_event_type(
+        2,
+        "MyDefaultFilterEvent",
+        ua.ObjectIds.AlarmConditionType,
+        [("PropertyNum", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
+    )
+    paths = _clause_paths(await asyncua.common.events.get_default_filter_from_event_type([etype]))
+    assert "PropertyNum" in paths
+    assert "PropertyString" in paths
+    assert "AckedState/Id" in paths
+    await opc.server.delete_nodes([etype])
+
+
 async def test_get_event_from_type_node_CustomEvent(opc):
     etype = await opc.server.create_custom_event_type(
         2,
