@@ -109,6 +109,22 @@ module = "asyncua.client.*"
 check_untyped_defs = true
 
 [[tool.mypy.overrides]]
+module = [
+  "asyncua.common.node",
+  "asyncua.common.manage_nodes",
+  "asyncua.common.methods",
+  "asyncua.common.ua_utils",
+  "asyncua.common.instantiate_util",
+  "asyncua.common.copy_node_util",
+  "asyncua.common.structures104",
+]
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = "asyncua.common.methods"
+enable_error_code = ["arg-type"]
+
+[[tool.mypy.overrides]]
 module = "asynctest.*"
 ignore_missing_imports = true
 
