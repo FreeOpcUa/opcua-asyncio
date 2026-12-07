@@ -132,9 +132,9 @@ module = "asyncua.ua.ua_binary"
 disable_error_code = ["arg-type", "assignment"]
 
 [[tool.mypy.overrides]]
-# Generated abstract fields are typed type[ua.X]; a few defaults need an API decision
-module = "asyncua.pubsub.*"
-disable_error_code = ["arg-type", "assignment"]
+# UdpSettings.Addr/Adapter and UadpDiscoveryRequest.Type default to values outside their type; needs an API decision
+module = ["asyncua.pubsub.udp", "asyncua.pubsub.uadp"]
+disable_error_code = ["assignment"]
 
 [[tool.mypy.overrides]]
 module = ["asynctest.*", "wait_for2.*", "aiosqlite.*", "IPython.*"]

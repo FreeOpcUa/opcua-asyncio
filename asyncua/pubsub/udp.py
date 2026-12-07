@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 from ..common.utils import Buffer
 from ..ua import KeyValuePair
+from ..ua.uaerrors import UaError
 from ..ua.uaprotocol_auto import (
     NetworkAddressUrlDataType,
     PubSubConnectionDataType,
@@ -33,12 +34,14 @@ from .uadp import UadpNetworkMessage
 logger = logging.getLogger(__name__)
 
 
-def _get_address_adapter(address: NetworkAddressUrlDataType) -> tuple[tuple[str | None, int | None], str | None]:
+def _get_address_adapter(address: NetworkAddressUrlDataType) -> tuple[tuple[str, int], str | None]:
     addr = None
     if address.NetworkInterface is not None:
         addr = address.NetworkInterface
     url = urlparse(str(address.Url))
-    return (url.hostname, url.port), addr
+    if url.hostname is None:
+        raise UaError(f"The UDP address {address.Url} needs a host")
+    return (url.hostname, url.port if url.port is not None else 4840), addr
 
 
 @dataclass
@@ -64,7 +67,10 @@ class UdpSettings:
 
     @classmethod
     def from_cfg(cls, cfg: PubSubConnectionDataType) -> Self:
-        addr, adpater = _get_address_adapter(cfg.Address)
+        address = cfg.Address
+        if not isinstance(address, NetworkAddressUrlDataType):
+            raise UaError(f"A UDP connection needs a NetworkAddressUrlDataType address, got {address}")
+        addr, adpater = _get_address_adapter(address)
         s = cls(addr, Adapter=(adpater, addr[1]))
         s.set_key_value(cfg.ConnectionProperties)
         return s
@@ -143,7 +149,9 @@ class OpcUdp(asyncio.DatagramProtocol):
         self.publisher_id = publisher_id.Value
 
     def connection_made(self, transport: asyncio.transports.BaseTransport) -> None:
-        self.transport: asyncio.transports.DatagramTransport = transport
+        if not isinstance(transport, asyncio.transports.DatagramTransport):
+            raise TypeError(f"OpcUdp needs a datagram transport, got {transport}")
+        self.transport = transport
 
     def datagram_received(self, data: bytes, source: tuple[str, int]) -> None:
         try:
