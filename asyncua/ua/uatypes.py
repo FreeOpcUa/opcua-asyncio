@@ -43,19 +43,11 @@ MAX_INT64 = 2**63 - 1
 
 
 def type_is_optional(uatype: Any) -> bool:
-    origin = get_origin(uatype)
-    union_types = (typing.Union,)
-    if hasattr(types, "UnionType"):
-        union_types += (types.UnionType,)  # type: ignore[attr-defined]
-    return origin in union_types and type(None) in get_args(uatype)
+    return type_is_union(uatype) and type(None) in get_args(uatype)
 
 
 def type_is_union(uatype: Any) -> bool:
-    origin = get_origin(uatype)
-    union_types = (typing.Union,)
-    if hasattr(types, "UnionType"):
-        union_types += (types.UnionType,)  # type: ignore[attr-defined]
-    return origin in union_types
+    return get_origin(uatype) in (typing.Union, types.UnionType)
 
 
 def type_is_list(uatype: Any) -> bool:
@@ -483,20 +475,23 @@ class NodeIdType(IntEnum):
 _TWO_BYTE, _FOUR_BYTE, _NUMERIC, _STRING, _GUID, _BYTESTRING = NodeIdType
 
 
-def _parse_nodeid_string(string: str) -> tuple[Any, int, "NodeIdType | None", str | None, int | None]:
+_ParsedNodeIdString = tuple[int | str | uuid.UUID | bytes, int, "NodeIdType | None", str | None, int | None]
+
+
+def _parse_nodeid_string(string: str) -> _ParsedNodeIdString:
     try:
         return _split_nodeid_string(string)
     except ValueError as ex:
         raise UaStringParsingError(f"Error parsing string {string}", ex) from ex
 
 
-def _split_nodeid_string(string: str) -> tuple[Any, int, "NodeIdType | None", str | None, int | None]:
+def _split_nodeid_string(string: str) -> _ParsedNodeIdString:
     elements = string.split(";")
-    identifier = None
+    identifier: int | str | uuid.UUID | bytes | None = None
     namespace = 0
-    ntype = None
-    srv = None
-    nsu = None
+    ntype: NodeIdType | None = None
+    srv: int | None = None
+    nsu: str | None = None
     while elements:
         el = elements.pop(0)  # consume exactly one part of the node name, left-to-right
         if not el:
@@ -564,7 +559,7 @@ class NodeId:
 
     Identifier: "ua.Int32 | ua.String | ua.Guid | ua.ByteString" = 0
     NamespaceIndex: "ua.Int16" = 0
-    NodeIdType: "ua.NodeIdType" = None
+    NodeIdType: "ua.NodeIdType" = _TWO_BYTE
 
     def __init__(
         self,
@@ -835,8 +830,8 @@ class QualifiedName:
     def from_string(string: str, default_idx: int = 0) -> QualifiedName:
         if ":" in string:
             try:
-                idx, name = string.split(":", 1)
-                idx = int(idx)
+                idx_text, name = string.split(":", 1)
+                idx = int(idx_text)
             except (TypeError, ValueError) as ex:
                 raise UaStringParsingError(f"Error parsing string {string}", ex) from ex
         else:
