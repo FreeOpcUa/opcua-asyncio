@@ -1,7 +1,7 @@
+import asyncio
 import sys
 
 sys.path.insert(0, "..")
-import time
 
 from asyncua import Server, ua
 
@@ -26,10 +26,10 @@ class SubHandler:
     def __init__(self, obj):
         self.obj = obj
 
-    def datachange_notification(self, node, val, data):
+    async def datachange_notification(self, node, val, data):
         # print("Python: New data change event", node, val, data)
 
-        _node_name = node.read_browse_name()
+        _node_name = await node.read_browse_name()
         setattr(self.obj, _node_name.Name, data.monitored_item.Value.Value.Value)
 
 
@@ -40,35 +40,38 @@ class UaObject:
     Python can write to children via write method, which will trigger an update for UA clients
     """
 
-    def __init__(self, asyncua_server, ua_node):
+    def __init__(self, asyncua_server):
         self.asyncua_server = asyncua_server
         self.nodes = {}
-        self.b_name = ua_node.read_browse_name().Name
+        self.b_name = None
+
+    async def mirror(self, ua_node):
+        self.b_name = (await ua_node.read_browse_name()).Name
 
         # keep track of the children of this object (in case python needs to write, or get more info from UA server)
-        for _child in ua_node.get_children():
-            _child_name = _child.read_browse_name()
+        for _child in await ua_node.get_children():
+            _child_name = await _child.read_browse_name()
             self.nodes[_child_name.Name] = _child
 
         # find all children which can be subscribed to (python object is kept up to date via subscription)
-        sub_children = ua_node.get_properties()
-        sub_children.extend(ua_node.get_variables())
+        sub_children = await ua_node.get_properties()
+        sub_children.extend(await ua_node.get_variables())
 
         # subscribe to properties/variables
         handler = SubHandler(self)
-        sub = asyncua_server.create_subscription(500, handler)
-        handle = sub.subscribe_data_change_many(sub_children)
+        sub = await self.asyncua_server.create_subscription(500, handler)
+        handle = await sub.subscribe_data_change_many(sub_children)
 
-    def write_value(self, attr=None):
+    async def write_value(self, attr=None):
         # if a specific attr isn't passed to write, write all OPC UA children
         if attr is None:
             for k, node in self.nodes.items():
-                node_class = node.read_node_class()
+                node_class = await node.read_node_class()
                 if node_class == ua.NodeClass.Variable:
-                    node.write_value(getattr(self, k))
+                    await node.write_value(getattr(self, k))
         # only update a specific attr
         else:
-            self.nodes[attr].write_value(getattr(self, attr))
+            await self.nodes[attr].write_value(getattr(self, attr))
 
 
 class MyObj(UaObject):
@@ -77,14 +80,14 @@ class MyObj(UaObject):
     This class mirrors it's UA counterpart and semi-configures itself according to the UA model (generally from XML)
     """
 
-    def __init__(self, asyncua_server, ua_node):
+    def __init__(self, asyncua_server):
         # properties and variables; must mirror UA model (based on browsename!)
         self.MyVariable = 0
         self.MyProperty = 0
         self.MyClientWrite = 0
 
         # init the UaObject super class to connect the python object to the UA object
-        super().__init__(asyncua_server, ua_node)
+        super().__init__(asyncua_server)
 
         # local values only for use inside python
         self.testval = "python only"
@@ -97,30 +100,32 @@ class MyObj(UaObject):
         # NOT PART OF THIS EXAMPLE
 
 
-if __name__ == "__main__":
+async def main():
     # setup our server
     server = Server()
+    await server.init()
     server.set_endpoint("opc.tcp://0.0.0.0:4840/freeopcua/server/")
 
     # set up our own namespace, not really necessary but should as spec
     uri = "http://examples.freeopcua.github.io"
-    idx = server.register_namespace(uri)
+    idx = await server.register_namespace(uri)
 
     # get Objects node, this is where we should put our nodes
     objects = server.nodes.objects
 
     # populating our address space; in most real use cases this should be imported from UA spec XML
-    myobj = objects.add_object(idx, "MyObject")
-    myvar = myobj.add_variable(idx, "MyVariable", 0.0)
-    myprop = myobj.add_property(idx, "MyProperty", 0)
-    mywritevar = myobj.add_variable(idx, "MyClientWrite", 0)
-    mywritevar.set_writable()  # Set MyVariable to be writable by clients
+    myobj = await objects.add_object(idx, "MyObject")
+    myvar = await myobj.add_variable(idx, "MyVariable", 0.0)
+    myprop = await myobj.add_property(idx, "MyProperty", 0)
+    mywritevar = await myobj.add_variable(idx, "MyClientWrite", 0)
+    await mywritevar.set_writable()  # Set MyVariable to be writable by clients
 
     # starting!
-    server.start()
+    await server.start()
 
     # after the UA server is started initialize the mirrored object
-    my_python_obj = MyObj(server, myobj)
+    my_python_obj = MyObj(server)
+    await my_python_obj.mirror(myobj)
 
     try:
         while True:
@@ -130,25 +135,29 @@ if __name__ == "__main__":
             # write a single attr to OPC UA
             my_python_obj.MyVariable = 12.3
             my_python_obj.MyProperty = 55  # this value will not be visible to clients because write is not called
-            my_python_obj.write_value("MyVariable")
+            await my_python_obj.write_value("MyVariable")
 
-            time.sleep(3)
+            await asyncio.sleep(3)
 
             # write all attr of the object to OPC UA
             my_python_obj.MyVariable = 98.1
             my_python_obj.MyProperty = 99
-            my_python_obj.write_value()
+            await my_python_obj.write_value()
 
-            time.sleep(3)
+            await asyncio.sleep(3)
 
             # write directly to the OPC UA node of the object
             dv = ua.DataValue(ua.Variant.double(5.5))
-            my_python_obj.nodes["MyVariable"].write_data_value(dv)
+            await my_python_obj.nodes["MyVariable"].write_data_value(dv)
             dv = ua.DataValue(ua.Variant.uint64(4))
-            my_python_obj.nodes["MyVariable"].write_data_value(dv)
+            await my_python_obj.nodes["MyVariable"].write_data_value(dv)
 
-            time.sleep(3)
+            await asyncio.sleep(3)
 
     finally:
         # close connection, remove subscriptions, etc
-        server.stop()
+        await server.stop()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
