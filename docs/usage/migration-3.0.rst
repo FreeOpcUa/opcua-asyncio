@@ -68,6 +68,27 @@ ua types
 
 ``Variant()`` and ``DataValue()`` still build a Null value.
 
+Typed structures
+----------------
+
+The generated structures (``ua.ReadValueId``, ``ua.BrowseResult``, ...) are typed for type checkers. Before, every
+field was ``Any`` to mypy and an unknown name to pyright, so the checks below may report code that ran by luck.
+
+* String and ByteString fields that default to ``None`` are ``str | None`` and ``bytes | None``.
+* A field declared ``ExpandedNodeId`` accepts a ``ua.NodeId``.
+* A field the spec restricts to a base structure is typed with that base, or ``ua.ExtensionObject`` for an unknown
+  type id: ``MonitoringParameters.Filter`` is ``ua.MonitoringFilter | ua.ExtensionObject``,
+  ``AddNodesItem.NodeAttributes`` is ``ua.NodeAttributes | ua.ExtensionObject``. Narrow it with ``isinstance``.
+* Fields that may hold any structure (``RequestHeader.AdditionalHeader``, the JSON PubSub payloads) stay ``Any``.
+* Abstract PubSub fields such as ``WriterGroupDataType.MessageSettings`` hold an instance of the base type or a
+  subtype; they were typed as a class before.
+
+Encoding a structure now raises ``UaError`` when a field declared ``NodeId`` holds a ``ua.ExpandedNodeId`` with a
+``NamespaceUri`` or a ``ServerIndex``; before, the flags were written into the NodeId, which peers cannot decode.
+Resolve the namespace URI to a namespace index first. An ``ExpandedNodeId`` without them, as returned by browsing,
+still encodes as a plain ``NodeId``. A ``Variant`` keeps the distinction between ``VariantType.NodeId`` and
+``VariantType.ExpandedNodeId`` unchanged.
+
 
 Node creation
 =============
