@@ -23,7 +23,7 @@ from ..common.event_objects import BaseEvent
 from ..common.manage_nodes import delete_nodes
 from ..common.node import Node
 from ..common.shortcuts import Shortcuts
-from ..common.structures import load_enums, load_type_definitions
+from ..common.structures import StructGenerator, load_enums, load_type_definitions
 from ..common.structures104 import load_data_type_definitions
 from ..common.subscription import Subscription, SubscriptionHandler
 from ..common.ua_utils import get_nodes_of_namespace
@@ -895,7 +895,9 @@ class Server:
         """
         self.iserver.isession.add_method_callback(node.nodeid, callback)
 
-    async def load_type_definitions(self, nodes: list[Node] | None = None) -> Any:
+    async def load_type_definitions(
+        self, nodes: list[Node] | None = None
+    ) -> tuple[list[StructGenerator], dict[str, Any]]:
         """
         load custom structures from our server.
         Server side this can be used to create python objects from custom structures

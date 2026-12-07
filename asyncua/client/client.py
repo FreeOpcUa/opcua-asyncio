@@ -22,7 +22,7 @@ from asyncua import ua
 from ..common.manage_nodes import delete_nodes
 from ..common.node import Node
 from ..common.shortcuts import Shortcuts
-from ..common.structures import load_enums, load_type_definitions
+from ..common.structures import StructGenerator, load_enums, load_type_definitions
 from ..common.structures104 import load_data_type_definitions
 from ..common.subscription import Subscription, SubscriptionHandler
 from ..common.ua_utils import copy_dataclass_attr
@@ -1437,7 +1437,9 @@ class Client:
         await ns_node.write_value(uries)
         return len(uries) - 1
 
-    async def load_type_definitions(self, nodes: list[Node] | None = None) -> Any:
+    async def load_type_definitions(
+        self, nodes: list[Node] | None = None
+    ) -> tuple[list[StructGenerator], dict[str, Any]]:
         """
         Load custom types (custom structures/extension objects) definition from server
         Generate Python classes for custom structures/extension objects defined in server

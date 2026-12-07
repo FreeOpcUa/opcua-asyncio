@@ -23,6 +23,7 @@ from asyncua.common import node, shortcuts, subscription, type_dictionary_builde
 from asyncua.common.callback import CallbackType
 from asyncua.common.event_objects import BaseEvent
 from asyncua.common.events import Event
+from asyncua.common.structures import StructGenerator
 from asyncua.crypto import security_policies, uacrypto, validator
 from asyncua.crypto.permission_rules import SimpleRoleRuleset
 from asyncua.server.address_space import NodeData
@@ -394,7 +395,9 @@ class Client:
     def load_client_chain(self, certs: Iterable[uacrypto.CertProperties]) -> None: ...
 
     @syncmethod
-    def load_type_definitions(self, nodes: list[SyncNode] | None = None) -> Any: ...
+    def load_type_definitions(
+        self, nodes: list[SyncNode] | None = None
+    ) -> tuple[list[StructGenerator], dict[str, Any]]: ...
 
     @syncmethod
     def load_data_type_definitions(
@@ -870,7 +873,9 @@ class Server:
     def load_enums(self) -> dict[str, type]: ...
 
     @syncmethod
-    def load_type_definitions(self, nodes: list[SyncNode] | None = None) -> Any: ...
+    def load_type_definitions(
+        self, nodes: list[SyncNode] | None = None
+    ) -> tuple[list[StructGenerator], dict[str, Any]]: ...
 
     @syncmethod
     def load_data_type_definitions(self, node: SyncNode | None = None) -> dict[str, type]: ...
