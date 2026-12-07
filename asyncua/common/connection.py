@@ -137,6 +137,7 @@ class MessageChunk:
             raise ValueError("Full body expected here")
         data = buf.copy(header.body_size)
         buf.skip(header.body_size)
+        security_header: ua.SymmetricAlgorithmHeader | ua.AsymmetricAlgorithmHeader
         if header.MessageType in (ua.MessageType.SecureMessage, ua.MessageType.SecureClose):
             security_header = struct_from_binary(ua.SymmetricAlgorithmHeader, data)
             crypto = security_policy.symmetric_cryptography
@@ -145,7 +146,7 @@ class MessageChunk:
             crypto = security_policy.asymmetric_cryptography
         else:
             raise ua.UaError(f"Unsupported message type: {header.MessageType}")
-        crypto.use_prev_key = use_prev_key  # type: ignore[attr-defined]
+        crypto.use_prev_key = use_prev_key
         obj = MessageChunk(crypto)
         obj.MessageHeader = header
         obj.SecurityHeader = security_header
@@ -260,8 +261,8 @@ class SecureConnection:
         self.security_token = ua.ChannelSecurityToken()
         self.next_security_token = ua.ChannelSecurityToken()
         self.prev_security_token = ua.ChannelSecurityToken()
-        self.local_nonce: int | bytes = 0
-        self.remote_nonce: int | bytes = 0
+        self.local_nonce = b""
+        self.remote_nonce = b""
         self._allow_prev_token = False
         self._limits = limits
 
@@ -457,17 +458,17 @@ class SecureConnection:
         """
         if header.MessageType == ua.MessageType.SecureOpen:
             data = body.copy(header.body_size)
-            security_header = struct_from_binary(ua.AsymmetricAlgorithmHeader, data)
+            asymmetric_header = struct_from_binary(ua.AsymmetricAlgorithmHeader, data)
 
             if not self.is_open():
                 # Only call select_policy if the channel isn't open. Otherwise
                 # it will break the Secure channel renewal.
-                self.select_policy(security_header.SecurityPolicyURI, security_header.SenderCertificate)
+                self.select_policy(asymmetric_header.SecurityPolicyURI, asymmetric_header.SenderCertificate)
 
         elif header.MessageType in (ua.MessageType.SecureMessage, ua.MessageType.SecureClose):
             data = body.copy(header.body_size)
-            security_header = struct_from_binary(ua.SymmetricAlgorithmHeader, data)
-            self._check_sym_header(security_header)
+            symmetric_header = struct_from_binary(ua.SymmetricAlgorithmHeader, data)
+            self._check_sym_header(symmetric_header)
 
         if header.MessageType in (ua.MessageType.SecureMessage, ua.MessageType.SecureOpen, ua.MessageType.SecureClose):
             try:
@@ -481,13 +482,13 @@ class SecureConnection:
             msg = struct_from_binary(ua.Hello, body)
             return msg
         if header.MessageType == ua.MessageType.Acknowledge:
-            msg = struct_from_binary(ua.Acknowledge, body)
-            self._limits.update_client_limits(msg)
-            return msg
+            ack = struct_from_binary(ua.Acknowledge, body)
+            self._limits.update_client_limits(ack)
+            return ack
         if header.MessageType == ua.MessageType.Error:
-            msg = struct_from_binary(ua.ErrorMessage, body)
-            _logger.warning("Received an error: %s", msg)
-            return msg
+            error = struct_from_binary(ua.ErrorMessage, body)
+            _logger.warning("Received an error: %s", error)
+            return error
         raise ua.UaError(f"Unsupported message type {header.MessageType}")
 
     def _drop_incoming_parts(self) -> None:

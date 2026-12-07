@@ -118,6 +118,8 @@ class CryptographyNone:
     Base class for symmetric/asymmetric cryptography
     """
 
+    use_prev_key: bool = False
+
     def __init__(self) -> None:
         pass
 
