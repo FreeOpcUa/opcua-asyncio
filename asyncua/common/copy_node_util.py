@@ -45,6 +45,7 @@ async def _copy_node(
     attr_obj = getattr(ua, ua.NodeClass(rdesc.NodeClass).name + "Attributes")
     await _read_and_copy_attrs(node_to_copy, attr_obj(), addnode)
     res = (await session.add_nodes([addnode]))[0]
+    res.StatusCode.check()
     added_nodes = [res.AddedNodeId]
     if recursive:
         descs = await node_to_copy.get_children_descriptions()

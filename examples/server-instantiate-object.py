@@ -29,7 +29,7 @@ async def main():
     await prop.set_modelling_rule(True)
 
     # instantiate our new object type
-    nodes = await instantiate(server.nodes.objects, dev, bname="2:Device0001")
+    nodes = await instantiate(server.nodes.objects, dev, bname=ua.QualifiedName("Device0001", 2))
     mydevice = nodes[0]  # the first node created is our main object
     # mydevice = server.nodes.objects.add_object(2, "Device0001", objecttype=dev.nodeid)  # specificying objecttype to add_object also instanciate a node type
     mydevice_var = await mydevice.get_descendant(

@@ -3,7 +3,7 @@ import sys
 sys.path.insert(0, "..")
 import asyncio
 
-from asyncua import Server, XmlExporter, instantiate
+from asyncua import Server, XmlExporter, instantiate, ua
 
 
 async def main():
@@ -24,7 +24,7 @@ async def main():
     dev = await server.nodes.base_object_type.add_object_type(0, "MyDevice")
     await dev.add_variable(0, "sensor1", 1.0)
 
-    mydevice = await instantiate(server.nodes.objects, dev, bname="2:Device0001")
+    mydevice = await instantiate(server.nodes.objects, dev, bname=ua.QualifiedName("Device0001", 2))
 
     node_list = [dev, mydevice[0], myobj, myvar]
 

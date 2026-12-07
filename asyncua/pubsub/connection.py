@@ -290,7 +290,7 @@ class PubSubConnection(PubSubInformationModel):
             parent_pubsub,
             con_type,
             idx=1,
-            bname=self._cfg.Name,
+            bname=QualifiedName.from_string(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
         )
@@ -313,7 +313,7 @@ class PubSubConnection(PubSubInformationModel):
             con_var,
             server.get_node(object_type_id),
             idx=1,
-            bname="0:Address",
+            bname=QualifiedName("Address", 0),
             dname=LocalizedText("Address"),
         )
         con_addr = self._network_settings.get_address()
@@ -323,7 +323,7 @@ class PubSubConnection(PubSubInformationModel):
             con_var,
             server.get_node(NodeId(Int32(ObjectIds.PubSubConnectionType_AddReaderGroup))),
             idx=1,
-            bname="0:AddReaderGroup",
+            bname=QualifiedName("AddReaderGroup", 0),
             dname=LocalizedText("AddReaderGroup"),
         )
         server.link_method(meth[0], self._add_reader_group)
@@ -331,7 +331,7 @@ class PubSubConnection(PubSubInformationModel):
             con_var,
             server.get_node(NodeId(Int32(ObjectIds.PubSubConnectionType_AddWriterGroup))),
             idx=1,
-            bname="0:AddWriterGroup",
+            bname=QualifiedName("AddWriterGroup", 0),
             dname=LocalizedText("AddWriterGroup"),
         )
         server.link_method(meth[0], self._add_writer_group)
@@ -339,7 +339,7 @@ class PubSubConnection(PubSubInformationModel):
             con_var,
             server.get_node(NodeId(Int32(ObjectIds.PubSubConnectionType_RemoveGroup))),
             idx=1,
-            bname="0:RemoveGroup",
+            bname=QualifiedName("RemoveGroup", 0),
             dname=LocalizedText("RemoveGroup"),
         )
         server.link_method(meth[0], self._remove_group)

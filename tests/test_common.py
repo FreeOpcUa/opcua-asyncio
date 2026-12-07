@@ -1328,6 +1328,27 @@ async def test_get_endpoints(opc):
     assert endpoints[0].EndpointUrl.startswith("opc.tcp://")
 
 
+async def test_failed_instantiate_and_copy_raise(opc):
+    objects = opc.opc.nodes.objects
+    dev_t = await opc.opc.nodes.base_object_type.add_object_type(3, "FailingDeviceType")
+    existing = await objects.add_object(3, "AlreadyThere")
+    with pytest.raises(ua.uaerrors.BadNodeIdExists):
+        await instantiate(objects, dev_t, nodeid=existing.nodeid)
+    with pytest.raises(ua.uaerrors.BadNodeIdExists):
+        await objects.add_object_with_id(existing.nodeid, ua.QualifiedName("Other", 3), dev_t.nodeid)
+    with pytest.raises(ua.uaerrors.BadNodeIdExists):
+        await copy_node(objects, dev_t, nodeid=existing.nodeid)
+    await opc.opc.delete_nodes([existing, dev_t])
+
+
+async def test_history_read_checks_status(opc):
+    var = await opc.opc.nodes.objects.add_variable(3, "NotHistorized", 1.0)
+    details = ua.ReadRawModifiedDetails(StartTime=ua.get_win_epoch(), EndTime=ua.get_win_epoch())
+    with pytest.raises(ua.UaStatusCodeError):
+        await var.history_read(details)
+    await opc.opc.delete_nodes([var])
+
+
 async def test_copy_node(opc):
     dev_t = await opc.opc.nodes.base_structure_type.add_object_type(0, "MyDevice")
     _ = await dev_t.add_variable(0, "sensor", 1.0)
@@ -1374,7 +1395,7 @@ async def test_instantiate_1(opc):
     await p_t.set_modelling_rule(True)
 
     # instanciate device
-    nodes = await instantiate(opc.opc.nodes.objects, dev_t, bname="2:Device0001")
+    nodes = await instantiate(opc.opc.nodes.objects, dev_t, bname=ua.QualifiedName("Device0001", 2))
     mydevice = nodes[0]
 
     assert ua.NodeClass.Object == await mydevice.read_node_class()
@@ -1392,7 +1413,7 @@ async def test_instantiate_1(opc):
     assert prop.nodeid != prop_t.nodeid
 
     # instanciate device subtype
-    nodes = await instantiate(opc.opc.nodes.objects, devd_t, bname="2:Device0002")
+    nodes = await instantiate(opc.opc.nodes.objects, devd_t, bname=ua.QualifiedName("Device0002", 2))
     mydevicederived = nodes[0]
     _ = await mydevicederived.get_child(ua.QualifiedName("sensorx_id", 0))
     _ = await mydevicederived.get_child(ua.QualifiedName("childparam", 0))
@@ -1418,7 +1439,7 @@ async def test_instantiate_string_nodeid(opc):
         opc.opc.nodes.objects,
         dev_t,
         nodeid=ua.NodeId("InstDevice", 2, ua.NodeIdType.String),
-        bname="2:InstDevice",
+        bname=ua.QualifiedName("InstDevice", 2),
     )
     mydevice = nodes[0]
 
@@ -1440,7 +1461,7 @@ async def test_instantiate_abstract(opc):
         _ = await instantiate(
             opc.opc.nodes.objects,
             finit_statemachine_type,
-            bname="2:TestFiniteStateMachine",
+            bname=ua.QualifiedName("TestFiniteStateMachine", 2),
         )
 
 

@@ -381,7 +381,7 @@ class PublishedDataSet(PubSubInformationModel):
             parent,
             pds_type,
             idx=1,
-            bname=self._data.Name,
+            bname=QualifiedName.from_string(self._data.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._data.Name, ""),
         )
@@ -490,7 +490,7 @@ class PublishedDataItems(PubSubInformationModel):
             parent,
             pds_type,
             idx=1,
-            bname=self._data.Name,
+            bname=QualifiedName.from_string(self._data.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._data.Name, ""),
         )
@@ -519,7 +519,7 @@ class PublishedDataItems(PubSubInformationModel):
             pds_obj,
             server.get_node(NodeId(Int32(ObjectIds.PublishedDataItemsType_AddVariables))),
             idx=1,
-            bname="0:AddVariables",
+            bname=QualifiedName("AddVariables", 0),
             dname=LocalizedText("AddVariables"),
         )
         server.link_method(meth[0], self._add_variables)
@@ -527,7 +527,7 @@ class PublishedDataItems(PubSubInformationModel):
             pds_obj,
             server.get_node(NodeId(Int32(ObjectIds.PublishedDataItemsType_RemoveVariables))),
             idx=1,
-            bname="0:RemoveVariables",
+            bname=QualifiedName("RemoveVariables", 0),
             dname=LocalizedText("RemoveVariables"),
         )
         server.link_method(meth[0], self._remove_variables)

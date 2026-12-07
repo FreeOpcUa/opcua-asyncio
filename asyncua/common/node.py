@@ -642,7 +642,6 @@ class Node:
         while True:
             previous_continuation_point = continuation_point
             result = await self.history_read(details, continuation_point)
-            result.StatusCode.check()
             continuation_point = result.ContinuationPoint
             history.extend(result.HistoryData.DataValues)  # type: ignore[attr-defined]
             # No more data available
@@ -708,7 +707,6 @@ class Node:
         while True:
             previous_continuation_point = continuation_point
             result = await self._history_read(details, continuation_point)
-            result.StatusCode.check()
             continuation_point = result.ContinuationPoint
             for res in result.HistoryData.Events:  # type: ignore[attr-defined]
                 event_res.append(Event.from_event_fields(evfilter.SelectClauses, res.EventFields))
@@ -735,7 +733,9 @@ class Node:
         params.TimestampsToReturn = ua.TimestampsToReturn.Both
         params.ReleaseContinuationPoints = False
         params.NodesToRead.append(valueid)
-        return (await self.session.history_read(params))[0]
+        result = (await self.session.history_read(params))[0]
+        result.StatusCode.check()
+        return result
 
     async def delete(self, delete_references: bool = True, recursive: bool = False) -> list[Node]:
         """

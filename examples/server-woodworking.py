@@ -32,7 +32,7 @@ class HelloServer:
         self.device = await instantiate(
             await self.server.nodes.objects.get_child(ua.QualifiedName("Machines", 3)),
             await self.server.nodes.base_object_type.get_child(ua.QualifiedName("WwMachineType", 4)),
-            bname="test_Server_OPC_UA",
+            bname=ua.QualifiedName("test_Server_OPC_UA"),
             dname=ua.LocalizedText("Planing Machine"),
             idx=4,
             instantiate_optional=False,

@@ -26,7 +26,7 @@ async def instantiate(
     parent: asyncua.Node,
     node_type: asyncua.Node,
     nodeid: ua.NodeId | None = None,
-    bname: ua.QualifiedName | str | None = None,
+    bname: ua.QualifiedName | None = None,
     dname: ua.LocalizedText | None = None,
     idx: int = 0,
     instantiate_optional: bool = True,
@@ -53,8 +53,6 @@ async def instantiate(
         nodeid = ua.NodeId(NamespaceIndex=idx)  # will trigger automatic node generation in namespace idx
     if bname is None:
         bname = rdesc.BrowseName
-    elif isinstance(bname, str):
-        bname = ua.QualifiedName.from_string(bname)
 
     nodeids = await _instantiate_node(
         parent.session,
@@ -110,6 +108,7 @@ async def _instantiate_node(
         addnode.NodeAttributes.DisplayName = dname
 
     res = (await session.add_nodes([addnode]))[0]
+    res.StatusCode.check()
     added_nodes = [res.AddedNodeId]
 
     if recursive:

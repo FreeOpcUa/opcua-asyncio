@@ -241,7 +241,7 @@ class DataSetReader(PubSubInformationModel):
             parent,
             reader_grp_type,
             idx=1,
-            bname=self._cfg.Name,
+            bname=QualifiedName.from_string(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
         )
@@ -285,7 +285,7 @@ class DataSetReader(PubSubInformationModel):
                 nodes = await instantiate_util.instantiate(
                     self._node,
                     server.get_node(NodeId(ObjectIds.TargetVariablesType)),
-                    bname="0:SubscribedDataSet",
+                    bname=QualifiedName("SubscribedDataSet", 0),
                     dname=LocalizedText("SubscribedDataSet"),
                     idx=1,
                     instantiate_optional=False,
@@ -298,7 +298,7 @@ class DataSetReader(PubSubInformationModel):
                 nodes = await instantiate_util.instantiate(
                     self._node,
                     server.get_node(NodeId(ObjectIds.SubscribedDataSetMirrorType)),
-                    bname="0:SubscribedDataSet",
+                    bname=QualifiedName("SubscribedDataSet", 0),
                     dname=LocalizedText("SubscribedDataSet"),
                     idx=1,
                     instantiate_optional=False,
@@ -408,7 +408,7 @@ class ReaderGroup(PubSubInformationModel):
             parent,
             reader_grp_type,
             idx=1,
-            bname=self._cfg.Name,
+            bname=QualifiedName.from_string(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
         )

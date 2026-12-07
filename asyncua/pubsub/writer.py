@@ -188,7 +188,7 @@ class DataSetWriter(PubSubInformationModel):
             parent,
             dsw_type,
             idx=1,
-            bname=self._cfg.Name,
+            bname=QualifiedName.from_string(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
         )
@@ -231,7 +231,7 @@ class DataSetWriter(PubSubInformationModel):
                 dsw_obj,
                 server.get_node(object_type_id),
                 idx=1,
-                bname="0:MessageSettings",
+                bname=QualifiedName("MessageSettings", 0),
                 dname=LocalizedText("MessageSettings"),
             )
             msg_settings = nodes[0]
@@ -428,7 +428,7 @@ class WriterGroup(PubSubInformationModel):
             parent,
             writer_grp_type,
             idx=1,
-            bname=self._cfg.Name,
+            bname=QualifiedName.from_string(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
         )
@@ -484,7 +484,7 @@ class WriterGroup(PubSubInformationModel):
             writer_gp_obj,
             server.get_node(object_type_id),
             idx=1,
-            bname="0:MessageSettings",
+            bname=QualifiedName("MessageSettings", 0),
             dname=LocalizedText("MessageSettings"),
         )
         msg_settings = nodes[0]
