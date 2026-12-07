@@ -113,7 +113,7 @@ class ExtObj:
         self.typeid: str | None = None
         self.objname: str | None = None
         self.bodytype = None
-        self.body: dict[str, Any] | list[tuple[str, Any]] = {}
+        self.body: list[tuple[str, Any]] = []
 
     def __str__(self) -> str:
         return f"ExtObj({self.objname}, {self.body})"
