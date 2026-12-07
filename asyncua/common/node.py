@@ -803,20 +803,18 @@ class Node:
         results = await self.session.add_references(params)
         _check_results(results, len(params))
 
-    async def set_modelling_rule(self, mandatory: bool | None) -> None:
+    async def set_modelling_rule(self, mandatory: bool) -> None:
         """
-        Add a modelling rule reference to Node.
-        When creating a new object type, its variable and child nodes will not
-        be instantiated if they do not have modelling rule
-        if mandatory is None, the modelling rule is removed
+        Replace the modelling rule of the node with Mandatory or Optional.
+        When instantiating a type, its child nodes without a modelling rule are not instantiated.
         """
-        # remove all existing modelling rule
+        await self.remove_modelling_rule()
+        rule = ua.NodeIds.ModellingRule_Mandatory if mandatory else ua.NodeIds.ModellingRule_Optional
+        await self.add_reference(rule, ua.NodeIds.HasModellingRule, True, False)
+
+    async def remove_modelling_rule(self) -> None:
         rules = await self.get_references(ua.NodeIds.HasModellingRule)
         await self.session.delete_references(list(map(self._fill_delete_reference_item, rules)))
-        # add new modelling rule as requested
-        if mandatory is not None:
-            rule = ua.NodeIds.ModellingRule_Mandatory if mandatory else ua.NodeIds.ModellingRule_Optional
-            await self.add_reference(rule, ua.NodeIds.HasModellingRule, True, False)
 
     async def add_folder(self, ns: int, name: str) -> Node:
         return await manage_nodes.create_folder(self, ns, name)

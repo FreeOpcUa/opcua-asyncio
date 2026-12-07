@@ -107,7 +107,7 @@ async def add_server_methods(srv):
     await custom_otype.add_method(2, "ServerMethodDefault", func4)
     await (await custom_otype.add_method(2, "ServerMethodMandatory", func4)).set_modelling_rule(True)
     await (await custom_otype.add_method(2, "ServerMethodOptional", func4)).set_modelling_rule(False)
-    await (await custom_otype.add_method(2, "ServerMethodNone", func4)).set_modelling_rule(None)
+    await (await custom_otype.add_method(2, "ServerMethodNone", func4)).remove_modelling_rule()
     await o.add_object(2, "ObjectWithMethods", custom_otype.nodeid)
 
     @uamethod
@@ -1162,7 +1162,7 @@ async def test_modelling_rules(opc):
     refs = await p.get_referenced_nodes(refs=ua.NodeIds.HasModellingRule)
     assert opc.opc.get_node(ua.ObjectIds.ModellingRule_Optional) == refs[0]
 
-    await p.set_modelling_rule(None)
+    await p.remove_modelling_rule()
     refs = await p.get_referenced_nodes(refs=ua.NodeIds.HasModellingRule)
     assert 0 == len(refs)
     await opc.opc.delete_nodes([v, p])
@@ -1351,7 +1351,7 @@ async def test_instantiate_1(opc):
     v_opt_t = await dev_t.add_variable(0, "vendor", 1.0)
     await v_opt_t.set_modelling_rule(False)
     v_none_t = await dev_t.add_variable(0, "model", 1.0)
-    await v_none_t.set_modelling_rule(None)
+    await v_none_t.remove_modelling_rule()
     prop_t = await ctrl_t.add_property(0, "state", "Running")
     await prop_t.set_modelling_rule(True)
     assert await prop_t.read_value() == "Running"

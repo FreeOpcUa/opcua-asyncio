@@ -966,6 +966,9 @@ class SyncNode:
     def set_modelling_rule(self, mandatory: bool) -> None: ...
 
     @syncmethod
+    def remove_modelling_rule(self) -> None: ...
+
+    @syncmethod
     def add_variable(
         self,
         ns: int,
