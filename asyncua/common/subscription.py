@@ -215,6 +215,11 @@ class Subscription:
         """True once the user has called delete() (or it failed past a recoverable point)."""
         return self._deleted
 
+    def _created_subscription_id(self) -> int:
+        if self.subscription_id is None:
+            raise ua.UaError("The subscription is not created on the server")
+        return self.subscription_id
+
     def _observe(self, hook: Callable[[], None]) -> None:
         try:
             hook()
@@ -551,7 +556,7 @@ class Subscription:
         if not mirs:
             return
         params = ua.CreateMonitoredItemsParameters()
-        params.SubscriptionId = self.subscription_id
+        params.SubscriptionId = self._created_subscription_id()
         params.ItemsToCreate = mirs
         params.TimestampsToReturn = ua.TimestampsToReturn.Both
         try:
@@ -726,7 +731,7 @@ class Subscription:
         monitored_items = list(monitored_items)
         recreate_count = self._recreate_count
         params = ua.CreateMonitoredItemsParameters()
-        params.SubscriptionId = self.subscription_id
+        params.SubscriptionId = self._created_subscription_id()
         params.ItemsToCreate = monitored_items
         params.TimestampsToReturn = ua.TimestampsToReturn.Both
         # insert monitored item into map to avoid notification arrive before result return
@@ -788,7 +793,7 @@ class Subscription:
         if not handles:
             return []
         params = ua.DeleteMonitoredItemsParameters()
-        params.SubscriptionId = self.subscription_id
+        params.SubscriptionId = self._created_subscription_id()
         params.MonitoredItemIds = list(handles)
         try:
             results = await self.server.delete_monitored_items(params)
@@ -830,7 +835,7 @@ class Subscription:
             new_queuesize, new_samp_time, mod_filter, item_to_change.client_handle
         )
         params = ua.ModifyMonitoredItemsParameters()
-        params.SubscriptionId = self.subscription_id
+        params.SubscriptionId = self._created_subscription_id()
         params.ItemsToModify.append(modif_item)
         try:
             results = await self.server.modify_monitored_items(params)
@@ -902,7 +907,7 @@ class Subscription:
             node_handles.append(mi.server_handle)
 
         params = ua.SetMonitoringModeParameters()
-        params.SubscriptionId = self.subscription_id
+        params.SubscriptionId = self._created_subscription_id()
         params.MonitoredItemIds = node_handles
         params.MonitoringMode = monitoring
         return await self.server.set_monitoring_mode(params)

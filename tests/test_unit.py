@@ -2436,3 +2436,11 @@ async def test_read_history_rejects_an_unexpected_history_data() -> None:
     node = asyncua.Node(_HistorySession(ua.HistoryEvent()), ua.NodeId(1, 2))
     with pytest.raises(ua.UaError, match="Expected HistoryData"):
         await node.read_raw_history()
+
+
+async def test_subscription_requests_before_creation_raise_ua_error() -> None:
+    from asyncua.common.subscription import Subscription
+
+    sub = Subscription(None, ua.CreateSubscriptionParameters())
+    with pytest.raises(ua.UaError, match="not created"):
+        await sub.create_monitored_items([])
