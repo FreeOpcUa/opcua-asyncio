@@ -264,6 +264,40 @@ def check_uamethod_keeps_types() -> None:
     assert_type(_double(ua.NodeIds.Server, 2), int)
 
 
+def check_generated_structure_fields() -> None:
+    assert_type(ua.ReadValueId().NodeId, ua.NodeId)
+    assert_type(ua.ReadValueId().AttributeId, int)
+    assert_type(ua.ReadValueId().IndexRange, str | None)
+    assert_type(ua.ReferenceDescription().BrowseName, ua.QualifiedName)
+    assert_type(ua.ReferenceDescription().NodeId, ua.NodeId)
+    assert_type(ua.BrowseResult().References, list[ua.ReferenceDescription])
+    assert_type(ua.EndpointDescription().ServerCertificate, bytes | None)
+    assert_type(ua.MonitoringParameters().Filter, ua.MonitoringFilter | ua.ExtensionObject)
+    assert_type(ua.NotificationMessage().NotificationData, list[ua.NotificationData | ua.ExtensionObject])
+    assert_type(ua.HistoryReadResult().HistoryData, ua.HistoryData | ua.HistoryEvent | ua.ExtensionObject)
+    assert_type(ua.DataTypeAttributes().DataTypeDefinition, ua.DataTypeDefinition | ua.ExtensionObject)
+    assert_type(ua.WriterGroupDataType().TransportSettings, ua.WriterGroupTransportDataType)
+    assert_type(ua.RequestHeader().AdditionalHeader, Any)
+
+
+def check_generated_structure_assignments() -> None:
+    reference = ua.ReferenceDescription()
+    reference.NodeId = ua.NodeId(1, 2)
+    reference.NodeId = ua.ExpandedNodeId(1, 2, NamespaceUri="urn:other")
+    reference.TypeDefinition = ua.NodeIds.BaseObjectType
+    reference.BrowseName = ua.QualifiedName("Name", 2)
+    parameters = ua.MonitoringParameters()
+    parameters.Filter = ua.DataChangeFilter()
+    parameters.Filter = ua.EventFilter()
+    parameters.Filter = ua.ExtensionObject()
+    item = ua.AddNodesItem()
+    item.NodeAttributes = ua.VariableAttributes()
+    group = ua.WriterGroupDataType()
+    group.MessageSettings = ua.UadpWriterGroupMessageDataType()
+    read_value = ua.ReadValueId()
+    read_value.IndexRange = None
+
+
 def test_typing_checks_are_importable() -> None:
     check_ua_constructors()
     check_ua_scalars_accept_builtins()
