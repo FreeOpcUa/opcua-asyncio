@@ -54,12 +54,12 @@ class OnDataReceived:
     This is called when a dataset is received
     """
 
-    def on_dataset_received(self, meta: pubsub.DataSetMeta, fields: list[pubsub.DataSetValue]):
+    async def on_dataset_received(self, meta: pubsub.DataSetMeta, fields: list[pubsub.DataSetValue]):
         print("Got Msg:")
         for f in fields:
             print(f"{f.Name} -> {f.Value}")
 
-    def on_state_change(self, meta: pubsub.DataSetMeta, state: ua.PubSubState):
+    async def on_state_change(self, meta: pubsub.DataSetMeta, state: ua.PubSubState):
         """Called when a DataSet state changes"""
         print(f"State changed {meta.Name} - {state.name}")
 
