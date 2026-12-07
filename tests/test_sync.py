@@ -160,7 +160,9 @@ def test_sync_delete_nodes(client):
     var = obj.add_variable(2, "VarToDelete", 9.1)
     childs = obj.get_children()
     assert var in childs
-    nodes, statuses = client.delete_nodes([var])
+    result = client.delete_nodes([var])
+    assert isinstance(result, tuple)
+    nodes, statuses = result
     assert len(nodes) == len(statuses) == 1
     assert isinstance(nodes[0], SyncNode)
     assert nodes[0] == var
@@ -213,6 +215,7 @@ def test_sync_client_browse_nodes(client: Client, idx):
     results = client.browse_nodes(nodes)
     assert len(results) == 2
     assert isinstance(results, list)
+    assert isinstance(results[0], tuple)
     assert results[0][0] == nodes[0]
     assert results[1][0] == nodes[1]
     assert isinstance(results[0][0], SyncNode)
@@ -489,13 +492,16 @@ def test_sync_argument_and_result_conversion(server):
     node = server.nodes.objects
     primitives = [1, 2.5, "a", None, True, b"x"]
 
-    args, _ = _to_async((primitives, (1, 2), [node, 3], [[node], (4,)]), {})
-    assert args == [primitives, [1, 2], [node.aio_obj, 3], [[node.aio_obj], [4]]]
+    args, kwargs = _to_async((primitives, (1, 2), [node, 3], [[node], (4,)], (node,)), {"n": node})
+    assert args == [primitives, (1, 2), [node.aio_obj, 3], [[node.aio_obj], (4,)], (node.aio_obj,)]
     assert args[0] is not primitives
+    assert kwargs == {"n": node.aio_obj}
 
-    result = _to_sync(server.tloop, (1, 2))
-    assert result == [1, 2]
+    assert _to_sync(server.tloop, (1, 2)) == (1, 2)
     assert _to_sync(server.tloop, primitives) is not primitives
     mixed = _to_sync(server.tloop, [node.aio_obj, 5, [node.aio_obj]])
     assert mixed == [node, 5, [node]]
     assert isinstance(mixed[0], SyncNode) and isinstance(mixed[2][0], SyncNode)
+    pair = _to_sync(server.tloop, ([node.aio_obj], [ua.StatusCode()]))
+    assert isinstance(pair, tuple)
+    assert pair[0] == [node]

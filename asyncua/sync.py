@@ -92,26 +92,31 @@ def _holds_only_primitives(items: tuple[Any, ...] | list[Any]) -> bool:
     return _PRIMITIVE_TYPES.issuperset(map(type, items))
 
 
+def _convert_items(convert: Callable[[Any], Any], items: tuple[Any, ...] | list[Any]) -> tuple[Any, ...] | list[Any]:
+    if _holds_only_primitives(items):
+        return list(items) if isinstance(items, list) else items
+    converted = [convert(item) for item in items]
+    return tuple(converted) if isinstance(items, tuple) else converted
+
+
+def _arg_to_async(arg: Any) -> Any:
+    if isinstance(arg, (SyncNode, Client, Server)):
+        return arg.aio_obj
+    if isinstance(arg, (list, tuple)):
+        return _convert_items(_arg_to_async, arg)
+    return arg
+
+
 def _to_async(args: tuple[Any, ...] | list[Any], kwargs: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
-    args = list(args)
-    for idx, arg in enumerate(args):
-        if isinstance(arg, (SyncNode, Client, Server)):
-            args[idx] = arg.aio_obj
-        elif isinstance(arg, (list, tuple)):
-            args[idx] = list(arg) if _holds_only_primitives(arg) else _to_async(arg, {})[0]
-    for k, v in kwargs.items():
-        if isinstance(v, SyncNode):
-            kwargs[k] = v.aio_obj
-    return args, kwargs
+    aio_kwargs = {k: v.aio_obj if isinstance(v, SyncNode) else v for k, v in kwargs.items()}
+    return [_arg_to_async(arg) for arg in args], aio_kwargs
 
 
 def _to_sync(tloop: ThreadLoop, result: Any) -> Any:
     if isinstance(result, node.Node):
         return SyncNode(tloop, result)
     if isinstance(result, (list, tuple)):
-        if _holds_only_primitives(result):
-            return list(result)
-        return [_to_sync(tloop, item) for item in result]
+        return _convert_items(functools.partial(_to_sync, tloop), result)
     if isinstance(result, server.event_generator.EventGenerator):
         return EventGenerator(tloop, result)
     if isinstance(result, subscription.Subscription):
