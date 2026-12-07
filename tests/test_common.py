@@ -656,7 +656,7 @@ async def test_utf8(opc):
 async def test_null_variable(opc):
     objects = opc.opc.nodes.objects
     var = await objects.add_variable(3, "nullstring", "a string")
-    await var.write_value(ua.Variant.string(None))
+    await var.write_value(None, ua.VariantType.String)
     val = await var.read_value()
     assert val is None
     await var.write_value("")
@@ -910,12 +910,28 @@ async def test_write_value(opc):
     await v.write_value(var.Value)
     v1 = await v.read_value()
     assert v1 == var.Value
-    await v.write_value(var)
+    await v.write_value(var.Value, var.VariantType)
     v2 = await v.read_value()
     assert v2 == var.Value
-    await v.write_value(dvar)
+    await v.write_data_value(dvar)
     v3 = await v.read_data_value()
     assert v3.Value == dvar.Value
+    await opc.opc.delete_nodes([v])
+
+
+async def test_read_value_as(opc):
+    v = await opc.opc.nodes.objects.add_variable(3, "VariableReadAs", 1.5)
+    value = await v.read_value_as(float)
+    assert value == 1.5
+    with pytest.raises(TypeError):
+        await v.read_value_as(str)
+    await opc.opc.delete_nodes([v])
+
+
+async def test_write_value_sets_source_timestamp(opc):
+    v = await opc.opc.nodes.objects.add_variable(3, "VariableSourceTimestamp", 1.5)
+    await v.write_value(2.5)
+    assert (await v.read_data_value()).SourceTimestamp is not None
     await opc.opc.delete_nodes([v])
 
 
@@ -924,7 +940,7 @@ async def test_write_value_statuscode_bad(opc):
     var = ua.Variant.from_python("Some value that should not be set!")
     dvar = ua.DataValue(None, StatusCode=ua.StatusCode.BadDeviceFailure)
     v = await o.add_variable(3, "VariableValueBad", var.Value)
-    await v.write_value(dvar)
+    await v.write_data_value(dvar)
     with pytest.raises(ua.UaStatusCodeError) as error_read:
         await v.read_data_value()
     assert error_read.type.code == dvar.StatusCode.value

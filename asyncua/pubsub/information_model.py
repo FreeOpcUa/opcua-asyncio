@@ -64,7 +64,7 @@ class PubSubInformationModel:
         if self._node is not None:
             n = await self._node.get_child(path)
             variant = value if isinstance(value, Variant) else Variant.from_python(value)
-            await n.write_value(DataValue(variant))
+            await n.write_data_value(DataValue(variant))
 
     async def get_node_value(self, path: str | QualifiedName | list[str] | list[QualifiedName]) -> Variant | None:
         """
@@ -80,7 +80,7 @@ class PubSubInformationModel:
         Internal sets the state of the information model
         """
         if self._state_node is not None:
-            await self._state_node.write_value(DataValue.from_python(state))
+            await self._state_node.write_data_value(DataValue.from_python(state))
         else:
             self.__state_fallback = state
 

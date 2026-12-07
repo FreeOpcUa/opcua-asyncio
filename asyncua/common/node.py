@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable, Sequence
-from datetime import datetime
-from typing import Any, Literal, overload
+from datetime import UTC, datetime
+from typing import Any, Literal, TypeVar, overload
 
 from asyncua import ua
 from asyncua.common.session_interface import AbstractSession
@@ -17,9 +17,11 @@ from asyncua.ua.uaerrors import UaInvalidParameterError
 from . import manage_nodes
 from .events import Event, get_filter_from_event_type
 from .methods import call_method
-from .ua_utils import data_type_to_variant_type, value_to_datavalue
+from .ua_utils import data_type_to_variant_type
 
 _logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 _SIGNED_INTEGER_BITS = {
     ua.VariantType.SByte: 8,
@@ -229,6 +231,15 @@ class Node:
 
     get_value = read_value  # legacy compatibility
 
+    async def read_value_as(self, tp: type[_T]) -> _T:
+        """
+        Read the value of the node and check that it is an instance of tp; raise TypeError otherwise.
+        """
+        value = await self.read_value()
+        if not isinstance(value, tp):
+            raise TypeError(f"Value of {self} is {type(value).__name__}, expected {tp.__name__}")
+        return value
+
     async def read_data_value(self, raise_on_bad_status: bool = True) -> ua.DataValue:
         """
         Get value of a node as a DataValue object. Only variables (and properties) have values.
@@ -272,22 +283,20 @@ class Node:
 
     async def write_value(self, value: Any, varianttype: ua.VariantType | None = None) -> None:
         """
-        Write value of a node. Only variables(properties) have values.
-        An exception will be generated for other node types.
-        value argument is either:
-        * a python built-in type, converted to opc-ua
-        optionally using the variantype argument.
-        * a ua.Variant, varianttype is then ignored
-        * a ua.DataValue, you then have full control over data send to server
+        Write a python value to the Value attribute, with the current time as SourceTimestamp.
+        The VariantType is guessed from the value when not given.
         WARNING: On server side, ref to object is directly saved in our UA db, if this is a mutable object
         and you modify it afterward, then the object in db will be modified without any
         data change event generated
         """
-        dv = value_to_datavalue(value, varianttype)
+        dv = ua.DataValue.from_python(value, varianttype, source_timestamp=datetime.now(UTC))
         await self.write_attribute(ua.AttributeIds.Value, dv)
 
-    set_data_value = write_value  # legacy compatibility
-    set_value = write_value  # legacy compatibility
+    async def write_data_value(self, dv: ua.DataValue) -> None:
+        """
+        Write a DataValue to the Value attribute as given, timestamps and status included.
+        """
+        await self.write_attribute(ua.AttributeIds.Value, dv)
 
     async def set_writable(self, writable: bool = True) -> None:
         """

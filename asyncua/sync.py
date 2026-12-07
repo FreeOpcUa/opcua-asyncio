@@ -1083,7 +1083,8 @@ class SyncNode:
     @syncmethod
     def write_value(self, value: Any, varianttype: ua.VariantType | None = None) -> None: ...
 
-    set_value = write_value  # legacy
+    @syncmethod
+    def write_data_value(self, dv: ua.DataValue) -> None: ...
 
     @syncmethod
     def write_params(self, params: ua.WriteParameters) -> list[ua.StatusCode]: ...
@@ -1095,6 +1096,9 @@ class SyncNode:
     def read_value(self) -> Any: ...
 
     get_value = read_value  # legacy
+
+    @syncmethod
+    def read_value_as(self, tp: type[_T]) -> _T: ...
 
     @syncmethod
     def read_data_value(self, raise_on_bad_status: bool = True) -> ua.DataValue: ...

@@ -290,7 +290,7 @@ class TestHaClient:
         # the service level is considered (by default) unhealthy below 200,
         # so change to unhealthy for srv1 and client1
         clients = ha_client.get_clients()
-        await slevel.write_value(ua.Variant.byte(199))
+        await slevel.write_value(199, ua.VariantType.Byte)
         await wait_for_status_change(ha_client, clients[0], 199)
         healthy, unhealthy = await ha_client.group_clients_by_health()
         assert clients[0] == unhealthy[0]
@@ -302,14 +302,14 @@ class TestHaClient:
         assert len(healthy) == 2
         assert not unhealthy
 
-        await slevel.write_value(ua.Variant.byte(3))
+        await slevel.write_value(3, ua.VariantType.Byte)
         await wait_for_status_change(ha_client, clients[0], 3)
         healthy, unhealthy = await ha_client.group_clients_by_health()
         assert clients[0] == unhealthy[0]
         assert clients[1] == healthy[0]
 
         # set back the value to 255 since the fixture as a wide scope
-        await slevel.write_value(ua.Variant.byte(255))
+        await slevel.write_value(255, ua.VariantType.Byte)
 
     @pytest.mark.asyncio
     async def test_ha_mode(self, ha_config, ha_servers):

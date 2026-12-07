@@ -173,15 +173,25 @@ async def test_monitored_item_respects_the_access_levels(server, client):
 @pytest.mark.parametrize(
     ("datatype", "initial", "accepted", "refused"),
     [
-        (ua.ObjectIds.BaseDataType, ua.Variant.int64(1), [2.5, "text", True], []),
-        (ua.ObjectIds.Number, ua.Variant.int64(1), [2.5, ua.Variant(3, ua.VariantType.UInt16)], ["text"]),
+        (
+            ua.ObjectIds.BaseDataType,
+            ua.Variant.int64(1),
+            [ua.Variant.double(2.5), ua.Variant.string("text"), ua.Variant.boolean(True)],
+            [],
+        ),
+        (
+            ua.ObjectIds.Number,
+            ua.Variant.int64(1),
+            [ua.Variant.double(2.5), ua.Variant.uint16(3)],
+            [ua.Variant.string("text")],
+        ),
         (
             ua.ObjectIds.Integer,
             ua.Variant.int64(1),
-            [ua.Variant(3, ua.VariantType.Int16)],
-            [2.5, ua.Variant(3, ua.VariantType.UInt16)],
+            [ua.Variant.int16(3)],
+            [ua.Variant.double(2.5), ua.Variant.uint16(3)],
         ),
-        (ua.ObjectIds.UInteger, ua.Variant(1, ua.VariantType.UInt32), [ua.Variant(3, ua.VariantType.Byte)], [3]),
+        (ua.ObjectIds.UInteger, ua.Variant.uint32(1), [ua.Variant.byte(3)], [ua.Variant.int64(3)]),
     ],
 )
 async def test_write_value_to_abstract_data_type_variable(server, client, datatype, initial, accepted, refused):
@@ -192,10 +202,10 @@ async def test_write_value_to_abstract_data_type_variable(server, client, dataty
     await var.set_writable()
     client_var = client.get_node(var.nodeid)
     for value in accepted:
-        await client_var.write_value(value)
+        await client_var.write_data_value(ua.DataValue(value))
     for value in refused:
         with pytest.raises(ua.uaerrors.BadTypeMismatch):
-            await client_var.write_value(value)
+            await client_var.write_data_value(ua.DataValue(value))
 
 
 async def test_read_and_write_status_check(server, client):
@@ -209,7 +219,7 @@ async def test_read_and_write_status_check(server, client):
     # set value StatusCode to Bad
     variant = ua.Variant.int64(testValue)
     dataValue = ua.DataValue(variant, StatusCode=testStatusCode)
-    await v1.set_value(dataValue)
+    await v1.write_data_value(dataValue)
 
     # check that reading the value generates an error
     # with raise_on_bad_status set to True as default

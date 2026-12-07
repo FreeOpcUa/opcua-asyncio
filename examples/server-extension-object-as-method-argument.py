@@ -14,7 +14,7 @@ async def main():
         out_extobj.AxisScaleType = in_extobj.AxisScaleType
         out_extobj.AxisSteps = in_extobj.AxisSteps
 
-        await axis_info.set_value(out_extobj)  # write values to variable
+        await axis_info.write_value(out_extobj)  # write values to variable
 
         ret = (ua.Variant.extension_object(out_extobj), ua.Variant.string("test"))
 

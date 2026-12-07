@@ -236,15 +236,15 @@ class DataSetWriter(PubSubInformationModel):
             )
             msg_settings = nodes[0]
             n = await msg_settings.get_child("0:ConfiguredSize")
-            await n.set_data_value(DataValue(Variant(msg_cfg.ConfiguredSize, VariantType.UInt16)))
+            await n.write_data_value(DataValue(Variant(msg_cfg.ConfiguredSize, VariantType.UInt16)))
             n = await msg_settings.get_child("0:DataSetMessageContentMask")
-            await n.set_data_value(
+            await n.write_data_value(
                 DataValue(Variant(msg_cfg.DataSetMessageContentMask, VariantType.UInt32))
             )  # FIXME: subtype
             n = await msg_settings.get_child("0:DataSetOffset")
-            await n.set_data_value(DataValue(Variant(msg_cfg.DataSetOffset, VariantType.UInt16)))
+            await n.write_data_value(DataValue(Variant(msg_cfg.DataSetOffset, VariantType.UInt16)))
             n = await msg_settings.get_child("0:NetworkMessageNumber")
-            await n.set_data_value(DataValue(Variant(msg_cfg.NetworkMessageNumber, VariantType.UInt16)))
+            await n.write_data_value(DataValue(Variant(msg_cfg.NetworkMessageNumber, VariantType.UInt16)))
 
 
 class WriterGroup(PubSubInformationModel):
@@ -490,15 +490,15 @@ class WriterGroup(PubSubInformationModel):
         msg_settings = nodes[0]
         msg_cfg = self.get_msg_cfg()
         group_version = await msg_settings.get_child("0:GroupVersion")
-        await group_version.set_data_value(DataValue.from_python(msg_cfg.GroupVersion))
+        await group_version.write_data_value(DataValue.from_python(msg_cfg.GroupVersion))
         ordering = await msg_settings.get_child("0:DataSetOrdering")
-        await ordering.set_data_value(DataValue.from_python(msg_cfg.DataSetOrdering))
+        await ordering.write_data_value(DataValue.from_python(msg_cfg.DataSetOrdering))
         mask = await msg_settings.get_child("0:NetworkMessageContentMask")
-        await mask.set_data_value(DataValue.from_python(msg_cfg.NetworkMessageContentMask))
+        await mask.write_data_value(DataValue.from_python(msg_cfg.NetworkMessageContentMask))
         sampling_offset = await msg_settings.get_child("0:SamplingOffset")
-        await sampling_offset.set_data_value(DataValue.from_python(msg_cfg.SamplingOffset))
+        await sampling_offset.write_data_value(DataValue.from_python(msg_cfg.SamplingOffset))
         publishing_offset = await msg_settings.get_child("0:PublishingOffset")
-        await publishing_offset.set_data_value(
+        await publishing_offset.write_data_value(
             DataValue(Variant(msg_cfg.PublishingOffset, VariantType.Double, is_array=True))
         )
 

@@ -128,6 +128,11 @@ as the method converts the python type to a OPC-UA datatype. In the example abov
 need to pass in a :code:`float` to enforce a conversion to a :attr:`~asyncua.ua.uatypes.VariantType.Double`.
 If :code:`5` is passed in, the value will be sent as a :attr:`VariantType.Int64`, which would
 result in a error as the sent datatype does not match the expected type on the server side.
+The VariantType can also be given explicitly: :code:`await node.write_value(5, ua.VariantType.Double)`.
+To write a :class:`~asyncua.ua.DataValue` as is, with its own timestamps and status code, use
+:meth:`~asyncua.common.node.Node.write_data_value`.
+To check the type of a value read back, use :meth:`~asyncua.common.node.Node.read_value_as`:
+:code:`await node.read_value_as(float)` raises a :code:`TypeError` when the value is not a float.
 
 .. todo:: If there is ever a section which goes into more detail, add a link!
 

@@ -7,6 +7,7 @@ import os
 import socket
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar, cast
 from urllib.parse import ParseResult, unquote, urlparse
@@ -24,7 +25,7 @@ from ..common.shortcuts import Shortcuts
 from ..common.structures import load_enums, load_type_definitions
 from ..common.structures104 import load_data_type_definitions
 from ..common.subscription import Subscription, SubscriptionHandler
-from ..common.ua_utils import copy_dataclass_attr, value_to_datavalue
+from ..common.ua_utils import copy_dataclass_attr
 from ..common.utils import ServiceError, create_nonce
 from ..common.xmlexporter import XmlExporter
 from ..common.xmlimporter import XmlImporter
@@ -1494,7 +1495,7 @@ class Client:
         Write values to multiple nodes in one ua call
         """
         nodeids = [node.nodeid for node in nodes]
-        dvs = [value_to_datavalue(val) for val in values]
+        dvs = [ua.DataValue.from_python(val, source_timestamp=datetime.now(UTC)) for val in values]
         results = await self.uaclient.write_attributes(nodeids, dvs, ua.AttributeIds.Value)
         if raise_on_partial_error:
             for result in results:

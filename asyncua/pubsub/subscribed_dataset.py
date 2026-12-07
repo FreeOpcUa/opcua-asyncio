@@ -5,6 +5,7 @@ Links PubSub received DataSets to the AddressSpace
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from ..common.node import Node
@@ -17,6 +18,7 @@ from ..ua.uaprotocol_auto import (
     PubSubState,
 )
 from ..ua.uatypes import (
+    DataValue,
     Int16,
     NodeId,
     QualifiedName,
@@ -105,12 +107,12 @@ class SubScribedTargetVariables:
                     logger.info("Error field %s value with %s", field.Name, field.Value)
                     # if status code is bad, check overridevalue handling to handle the cases
                     if cfg._cfg.OverrideValueHandling == OverrideValueHandling.OverrideValue:
-                        await node.set_value(cfg.OverrideValue)
+                        await node.write_data_value(DataValue(cfg.OverrideValue, SourceTimestamp=datetime.now(UTC)))
                     elif cfg._cfg.OverrideValueHandling == OverrideValueHandling.Disabled:
                         # Set errorcode
                         await node.write_attribute(AttributeIds.Value, field.Value)
                 else:
-                    await node.write_value(field.Value)
+                    await node.write_data_value(field.Value)
             except KeyError:
                 pass
 

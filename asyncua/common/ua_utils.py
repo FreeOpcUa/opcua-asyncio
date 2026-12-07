@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import fields
-from datetime import UTC, datetime
+from datetime import datetime
 from enum import Enum, IntEnum, IntFlag
 from typing import TYPE_CHECKING, Any
 
@@ -21,17 +21,6 @@ if TYPE_CHECKING:
     from asyncua.common.node import Node
 
 _logger = logging.getLogger(__name__)
-
-
-def value_to_datavalue(val: Any, varianttype: ua.VariantType | None = None) -> ua.DataValue:
-    """
-    convert anything to a DataValue using varianttype
-    """
-    if isinstance(val, ua.DataValue):
-        return val
-    if isinstance(val, ua.Variant):
-        return ua.DataValue(val, SourceTimestamp=datetime.now(UTC))
-    return ua.DataValue.from_python(val, varianttype, source_timestamp=datetime.now(UTC))
 
 
 def val_to_string(val: Any, truncate: bool = False) -> str:

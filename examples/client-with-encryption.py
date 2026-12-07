@@ -67,7 +67,7 @@ async def task(loop):
             objects = client.nodes.objects
             child = await objects.get_child(["0:MyObject", "0:MyVariable"])
             print(await child.get_value())
-            await child.set_value(42)
+            await child.write_value(42)
             print(await child.get_value())
     except ua.UaError as exp:
         _logger.error(exp)
