@@ -118,7 +118,7 @@ class SubScribedTargetVariables:
                     logger.info("Error field %s value with %s", field.Name, field.Value)
                     # if status code is bad, check overridevalue handling to handle the cases
                     if cfg._cfg.OverrideValueHandling == OverrideValueHandling.OverrideValue:
-                        await node.write_data_value(DataValue(cfg.OverrideValue, SourceTimestamp=datetime.now(UTC)))
+                        await node.write_data_value(DataValue(cfg._cfg.OverrideValue, SourceTimestamp=datetime.now(UTC)))
                     elif cfg._cfg.OverrideValueHandling == OverrideValueHandling.Disabled:
                         # Set errorcode
                         await node.write_attribute(AttributeIds.Value, field.Value)

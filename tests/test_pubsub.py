@@ -692,3 +692,25 @@ async def test_subscribed_dataset_mirror_writes_received_values(server: Server) 
     [variable] = await mirror._node.get_children()
     assert await variable.read_value() == 42
     await server.delete_nodes([mirror._node], recursive=True)
+
+
+async def test_target_variables_write_the_override_value_on_bad_status(server: Server) -> None:
+    meta = DataSetMeta.Create(String("Overridden"))
+    meta.add_scalar(String("OverriddenInt32"), VariantType.Int32)
+    field = meta._fields[0]
+    target = await server.nodes.objects.add_variable(1, "OverrideTarget", Int32(0))
+    target_cfg = ua.FieldTargetDataType(
+        DataSetFieldId=field.DataSetFieldId,
+        TargetNodeId=target.nodeid,
+        AttributeId=ua.AttributeIds.Value,
+        OverrideValueHandling=ua.OverrideValueHandling.OverrideValue,
+        OverrideValue=Variant(Int32(7), VariantType.Int32),
+    )
+    targets = pubsub.SubScribedTargetVariables(server, [pubsub.FieldTargets(target_cfg)])
+    await targets.on_state_change(meta, ua.PubSubState.Operational)
+    bad = DataValue(Variant(Int32(1), VariantType.Int32), StatusCode(UInt32(StatusCodes.BadNoDataAvailable)))
+
+    await targets.on_dataset_received(meta, [pubsub.DataSetValue(field.Name, bad, field)])
+
+    assert await target.read_value() == 7
+    await server.delete_nodes([target])
