@@ -322,6 +322,8 @@ class StateMachine:
             raise ValueError(
                 f"Statemachine: {self._name} -> state: {transition} is not a instance of StateMachine.Transition class"
             )
+        if not transition.name:
+            raise ValueError(f"Statemachine: {self._name} -> Transition.name is None")
         transition.node = await self._state_machine_node.add_object(
             self._idx, transition.name, objecttype=transition_type, instantiate_optional=optionals
         )
