@@ -502,3 +502,10 @@ async def test_remove_published_dataset_forgets_the_dataset(server: Server) -> N
     await ps.remove_published_dataset(String("Removed dataset"))
 
     assert ps.get_published_dataset(String("Removed dataset")) is None
+
+
+def test_reader_group_keeps_its_configuration() -> None:
+    group = ReaderGroup(ua.ReaderGroupDataType(Name="Configured group", Enabled=True))
+
+    assert group.get_name() == "Configured group"
+    assert group._cfg.Enabled

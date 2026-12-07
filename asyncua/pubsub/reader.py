@@ -317,7 +317,7 @@ class ReaderGroup(PubSubInformationModel):
 
     def __init__(self, cfg: ReaderGroupDataType) -> None:
         super().__init__()
-        self._cfg = ReaderGroupDataType()
+        self._cfg = cfg
         self._reader = [DataSetReader(r) for r in cfg.DataSetReaders]
         self._tasks = None
 
