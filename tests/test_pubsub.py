@@ -526,3 +526,22 @@ async def test_add_reader_group_method_adds_a_reader_group(server: Server) -> No
     assert group._node is not None
     assert group._node.nodeid == nodeid
     await ps.remove_connection(String("Connection with method calls"))
+
+
+async def test_add_writer_group_method_adds_a_writer_group(server: Server) -> None:
+    ps = pubsub.PubSub(server=server)
+    await ps.init_information_model()
+    con = _udp_connection("Connection with a writer group method call")
+    await ps.add_connection(con)
+    assert con._node is not None
+    method = await con._node.get_child(ua.QualifiedName("AddWriterGroup", 0))
+    cfg = ua.WriterGroupDataType(Name="Writer added by method", MessageSettings=ua.UadpWriterGroupMessageDataType())
+
+    [nodeid] = await con._node.call_method(method.nodeid, cfg)
+
+    group = con.get_writer_group(String("Writer added by method"))
+    assert group is not None
+    assert group._node is not None
+    assert group._node.nodeid == nodeid
+    assert con.get_reader_group(String("Writer added by method")) is None
+    await ps.remove_connection(String("Connection with a writer group method call"))

@@ -266,7 +266,7 @@ class PubSubConnection(PubSubInformationModel):
     @uamethod
     async def _add_writer_group(self, parent: NodeId, wg: WriterGroupDataType) -> NodeId:
         wgp = WriterGroup(wg)
-        await self.add_reader_group(wgp)
+        await self.add_writer_group(wgp)
         if wgp._node is not None:
             return wgp._node.nodeid
         raise UaError("WriterGroup node is not initialized")
