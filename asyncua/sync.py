@@ -1273,7 +1273,7 @@ class Subscription:
         mfilter: ua.MonitoringFilter | None,
         queuesize: int,
         monitoring: ua.MonitoringMode,
-        sampling_interval: ua.Duration,
+        sampling_interval: float,
     ) -> ua.MonitoredItemCreateRequest:
         return self.aio_obj._make_monitored_item_request(node, attr, mfilter, queuesize, monitoring, sampling_interval)
 
@@ -1285,7 +1285,7 @@ class Subscription:
 
     @syncmethod
     def modify_monitored_item(
-        self, handle: int, new_samp_time: ua.Duration, new_queuesize: int = 0, mod_filter_val: int = -1
+        self, handle: int, new_samp_time: float, new_queuesize: int = 0, mod_filter_val: int = -1
     ) -> ua.MonitoredItemModifyResult: ...
 
     @syncmethod
@@ -1310,8 +1310,8 @@ class Subscription:
     def deadband_monitor(
         self,
         var: SyncNode,
-        deadband_val: ua.Double,
-        deadbandtype: ua.UInt32 = 1,
+        deadband_val: float,
+        deadbandtype: int = 1,
         queuesize: int = 0,
         attr: ua.AttributeIds = ua.AttributeIds.Value,
     ) -> int: ...
@@ -1320,8 +1320,8 @@ class Subscription:
     def deadband_monitor_many(
         self,
         variables: Sequence[SyncNode],
-        deadband_val: ua.Double,
-        deadbandtype: ua.UInt32 = 1,
+        deadband_val: float,
+        deadbandtype: int = 1,
         queuesize: int = 0,
         attr: ua.AttributeIds = ua.AttributeIds.Value,
     ) -> list[int | ua.UaStatusCodeError]: ...

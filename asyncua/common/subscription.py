@@ -580,7 +580,7 @@ class Subscription:
         attr: ua.AttributeIds = ua.AttributeIds.Value,
         queuesize: int = 0,
         monitoring: ua.MonitoringMode = ua.MonitoringMode.Reporting,
-        sampling_interval: ua.Duration = 50.0,
+        sampling_interval: float = 50.0,
     ) -> int:
         """
         Subscribe to data change events of a node, by default to its `Value` attribute.
@@ -596,7 +596,7 @@ class Subscription:
         attr: ua.AttributeIds = ua.AttributeIds.Value,
         queuesize: int = 0,
         monitoring: ua.MonitoringMode = ua.MonitoringMode.Reporting,
-        sampling_interval: ua.Duration = 50.0,
+        sampling_interval: float = 50.0,
     ) -> list[int | ua.UaStatusCodeError]:
         """
         Subscribe to data change events of several nodes in one request.
@@ -664,7 +664,7 @@ class Subscription:
         mfilter: ua.MonitoringFilter | None = None,
         queuesize: int = 0,
         monitoring: ua.MonitoringMode = ua.MonitoringMode.Reporting,
-        sampling_interval: ua.Duration = 0.0,
+        sampling_interval: float = 0.0,
     ) -> int:
         result = (await self._subscribe_many([node], attr, mfilter, queuesize, monitoring, sampling_interval))[0]
         if isinstance(result, ua.UaStatusCodeError):
@@ -678,7 +678,7 @@ class Subscription:
         mfilter: ua.MonitoringFilter | None = None,
         queuesize: int = 0,
         monitoring: ua.MonitoringMode = ua.MonitoringMode.Reporting,
-        sampling_interval: ua.Duration = 0.0,
+        sampling_interval: float = 0.0,
     ) -> list[int | ua.UaStatusCodeError]:
         mirs = [
             self._make_monitored_item_request(node, attr, mfilter, queuesize, monitoring, sampling_interval)
@@ -696,7 +696,7 @@ class Subscription:
         mfilter: ua.MonitoringFilter | None,
         queuesize: int,
         monitoring: ua.MonitoringMode,
-        sampling_interval: ua.Duration,
+        sampling_interval: float,
     ) -> ua.MonitoredItemCreateRequest:
         rv = ua.ReadValueId()
         rv.NodeId = node.nodeid
@@ -801,7 +801,7 @@ class Subscription:
         return results
 
     async def modify_monitored_item(
-        self, handle: int, new_samp_time: ua.Duration, new_queuesize: int = 0, mod_filter_val: int = -1
+        self, handle: int, new_samp_time: float, new_queuesize: int = 0, mod_filter_val: int = -1
     ) -> ua.MonitoredItemModifyResult:
         """
         Modify a monitored item; raise `UaStatusCodeError` if the server refuses the change.
@@ -844,7 +844,7 @@ class Subscription:
     def _modify_monitored_item_request(
         self,
         new_queuesize: int,
-        new_samp_time: ua.Duration,
+        new_samp_time: float,
         mod_filter: ua.DataChangeFilter | None,
         client_handle: ua.IntegerId,
     ) -> ua.MonitoringParameters:
@@ -858,8 +858,8 @@ class Subscription:
     async def deadband_monitor(
         self,
         var: Node,
-        deadband_val: ua.Double,
-        deadbandtype: ua.UInt32 = 1,
+        deadband_val: float,
+        deadbandtype: int = 1,
         queuesize: int = 0,
         attr: ua.AttributeIds = ua.AttributeIds.Value,
     ) -> int:
@@ -875,8 +875,8 @@ class Subscription:
     async def deadband_monitor_many(
         self,
         variables: Sequence[Node],
-        deadband_val: ua.Double,
-        deadbandtype: ua.UInt32 = 1,
+        deadband_val: float,
+        deadbandtype: int = 1,
         queuesize: int = 0,
         attr: ua.AttributeIds = ua.AttributeIds.Value,
     ) -> list[int | ua.UaStatusCodeError]:
@@ -930,7 +930,7 @@ class Subscription:
         return result
 
 
-def _deadband_filter(deadband_val: ua.Double, deadbandtype: ua.UInt32) -> ua.DataChangeFilter:
+def _deadband_filter(deadband_val: float, deadbandtype: int) -> ua.DataChangeFilter:
     return ua.DataChangeFilter(
         Trigger=ua.DataChangeTrigger.StatusValue, DeadbandType=deadbandtype, DeadbandValue=deadband_val
     )
