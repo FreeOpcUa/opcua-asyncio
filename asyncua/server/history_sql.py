@@ -77,6 +77,7 @@ class HistorySQLite(HistoryStorageInterface):
 
     async def save_node_value(self, node_id: ua.NodeId, datavalue: ua.DataValue) -> None:
         table = self._get_table_name(node_id)
+        variant = datavalue.Value if datavalue.Value is not None else ua.Variant()
         # insert the data change into the database
         try:
             validate_table_name(table)
@@ -86,9 +87,9 @@ class HistorySQLite(HistoryStorageInterface):
                     datavalue.ServerTimestamp,
                     datavalue.SourceTimestamp,
                     datavalue.StatusCode.value,  # type: ignore[union-attr]
-                    str(datavalue.Value.Value),  # type: ignore[union-attr]
-                    datavalue.Value.VariantType.name,  # type: ignore[union-attr]
-                    sqlite3.Binary(variant_to_binary(datavalue.Value)),
+                    str(variant.Value),
+                    variant.VariantType.name,
+                    sqlite3.Binary(variant_to_binary(variant)),
                 ),
             )
             await self._db.commit()
