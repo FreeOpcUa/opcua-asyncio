@@ -437,7 +437,7 @@ class UaSession(AbstractSession):
     async def inform_subscriptions(self, status: ua.StatusCode) -> None:
         """Inform all current subscriptions with a status code."""
         status_message = ua.StatusChangeNotification(Status=status)
-        notification_message = ua.NotificationMessage(NotificationData=[status_message])  # type: ignore[list-item]
+        notification_message = ua.NotificationMessage(NotificationData=[status_message])
         for subid, callback in self._subscription_callbacks.items():
             try:
                 parameters = ua.PublishResult(subid, NotificationMessage=notification_message)

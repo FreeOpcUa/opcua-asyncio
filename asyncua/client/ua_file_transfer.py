@@ -25,7 +25,7 @@ class UaFile:
     Provides the functionality to work with "C.2 FileType".
     """
 
-    def __init__(self, file_node: Node, open_mode: OpenFileMode = OpenFileMode.Read.value) -> None:
+    def __init__(self, file_node: Node, open_mode: int = OpenFileMode.Read.value) -> None:
         """
         Initializes a new instance of the UaFile class.
         :param file_node: The node of the file to open.
@@ -52,7 +52,7 @@ class UaFile:
     ) -> Any:
         return await self.close()
 
-    async def open(self, open_mode: OpenFileMode | None = None) -> None:
+    async def open(self, open_mode: int | None = None) -> None:
         """
         Open is used to open a file represented by an Object of FileType.
         The open mode of OPC UA differs significantly from the

@@ -136,12 +136,14 @@ class UASocketProtocol(asyncio.Protocol):
                 msg = self._connection.receive_from_header_and_body(header, buf)
                 self._process_received_message(msg)
                 if header.MessageType == ua.MessageType.SecureOpen:
-                    params: ua.OpenSecureChannelParameters = self._open_secure_channel_exchange
+                    params = self._open_secure_channel_exchange
                     response: ua.OpenSecureChannelResponse = struct_from_binary(
                         ua.OpenSecureChannelResponse, msg.body()
                     )
                     response.ResponseHeader.ServiceResult.check()
                     self._open_secure_channel_exchange = response
+                    if not isinstance(params, ua.OpenSecureChannelParameters):
+                        raise UaError("Received an OpenSecureChannel response without a pending request")
                     self._connection.set_channel(response.Parameters, params.RequestType, params.ClientNonce)
             except ua.UaStatusCodeError as e:
                 self.logger.error("Got error status from server: %s", e)
@@ -514,14 +516,14 @@ class UaClient:
             self._sessions[session.session_id] = session
             if is_default:
                 self._default_session_id = session.session_id
-        if not is_default and self._sessions.get(session.session_id) is not session:
+        if not is_default and (session.session_id is None or self._sessions.get(session.session_id) is not session):
             return
         if session.state is SessionState.CLOSED:
             if is_default:
                 del self._sessions[self._default_session_id]
                 self._default_session_id = ua.NodeId()
                 self._sessions[self._default_session_id] = session
-            else:
+            elif session.session_id is not None:
                 self._sessions.pop(session.session_id, None)
         active = any(item.state is SessionState.ACTIVATED for item in self.sessions)
         if active and self._state is UaClientState.CHANNEL_OPEN:

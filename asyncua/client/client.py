@@ -9,7 +9,7 @@ import time
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypeVar, cast
+from typing import Any, TypeVar
 from urllib.parse import ParseResult, unquote, urlparse
 
 from cryptography import x509
@@ -137,7 +137,7 @@ class Client:
         self.user_certificate: x509.Certificate | None = None
         self.user_private_key: PrivateKeyTypes | None = None
         self.user_certificate_chain: list[x509.Certificate] = []
-        self._server_nonce = None
+        self._server_nonce: bytes | None = None
         self._session_counter = 1
         self.nodes: Shortcuts = Shortcuts(self.uaclient.session)
         self.max_messagesize = 0  # No limits
@@ -305,7 +305,7 @@ class Client:
             self.uaclient.security_policy = new_policy
             endpoints = await self.connect_and_get_server_endpoints()
             endpoint = Client.find_endpoint(endpoints, mode, policy.URI)
-            server_cert: uacrypto.CertProperties | x509.Certificate = uacrypto.x509_from_der(
+            server_cert: uacrypto.CertProperties | x509.Certificate | None = uacrypto.x509_from_der(
                 _first_cert_from_chain(endpoint.ServerCertificate)
             )
         elif isinstance(server_certificate, uacrypto.CertProperties):
@@ -328,7 +328,7 @@ class Client:
         policy: type[security_policies.SecurityPolicy],
         certificate: uacrypto.CertProperties,
         private_key: uacrypto.CertProperties,
-        server_cert: uacrypto.CertProperties | x509.Certificate,
+        server_cert: uacrypto.CertProperties | x509.Certificate | None,
         mode: ua.MessageSecurityMode = ua.MessageSecurityMode.SignAndEncrypt,
         certificate_chain: Sequence[uacrypto.CertProperties] | None = None,
     ) -> None:
@@ -729,7 +729,7 @@ class Client:
         serv = ua.RegisteredServer()
         serv.ServerUri = server.get_application_uri()
         serv.ProductUri = server.product_uri
-        serv.DiscoveryUrls = [cast(ua.String, server.endpoint.geturl())]
+        serv.DiscoveryUrls = [server.endpoint.geturl()]
         serv.ServerType = server.application_type
         serv.ServerNames = [ua.LocalizedText(server.name)]
         serv.IsOnline = True
@@ -750,7 +750,7 @@ class Client:
         serv = ua.RegisteredServer()
         serv.ServerUri = server.get_application_uri()
         serv.ProductUri = server.product_uri
-        serv.DiscoveryUrls = [cast(ua.String, server.endpoint.geturl())]
+        serv.DiscoveryUrls = [server.endpoint.geturl()]
         serv.ServerType = server.application_type
         serv.ServerNames = [ua.LocalizedText(server.name)]
         serv.IsOnline = False
@@ -1160,7 +1160,7 @@ class Client:
         else:
             params.ClientSignature.Algorithm = security_policies.SecurityPolicyBasic256Sha256.AsymmetricSignatureURI
         params.ClientSignature.Signature = self.security_policy.asymmetric_cryptography.signature(challenge)
-        params.LocaleIds = self._locale
+        params.LocaleIds = list(self._locale)
         if not username and not (user_certificate and self.user_private_key):
             self._add_anonymous_auth(params)
         elif user_certificate:
@@ -1327,8 +1327,8 @@ class Client:
         results = await subscription.init()
         new_params = self.get_subscription_revised_params(params, results)
         if new_params:
-            results = await subscription.update(new_params)
-            _logger.info("Result from subscription update: %s", results)
+            update_results = await subscription.update(new_params)
+            _logger.info("Result from subscription update: %s", update_results)
         self._subscriptions.append(subscription)
         return subscription
 
