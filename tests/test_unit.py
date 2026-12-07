@@ -16,6 +16,9 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.x509.oid import ExtendedKeyUsageOID
 
 import asyncua
 from asyncua import ua
@@ -25,7 +28,8 @@ from asyncua.common.event_objects import BaseEvent
 from asyncua.common.structures import StructGenerator
 from asyncua.common.structures104 import clean_name, make_enum, make_structure
 from asyncua.common.ua_utils import string_to_val, string_to_variant, val_to_string
-from asyncua.crypto.security_policies import SecurityPolicyNone
+from asyncua.crypto import cert_gen
+from asyncua.crypto.security_policies import SecurityPolicyBasic256Sha256, SecurityPolicyNone
 from asyncua.server.monitored_item_service import (
     MonitoredItemData,
     MonitoredItemService,
@@ -2267,3 +2271,22 @@ def test_expandednodeid_with_uri_decodes_server_index_zero() -> None:
     decoded = nodeid_from_binary(ua.utils.Buffer(nodeid_to_binary(nodeid)))
     assert isinstance(decoded, ua.ExpandedNodeId)
     assert decoded.ServerIndex == 0
+
+
+def _self_signed_certificate(private_key: rsa.RSAPrivateKey) -> x509.Certificate:
+    return cert_gen.generate_self_signed_app_certificate(
+        private_key, "test", {}, [x509.UniformResourceIdentifier("urn:test")], [ExtendedKeyUsageOID.CLIENT_AUTH]
+    )
+
+
+def test_rsa_security_policy_rejects_missing_peer_certificate() -> None:
+    key = cert_gen.generate_private_key()
+    with pytest.raises(ua.UaError, match="peer certificate"):
+        SecurityPolicyBasic256Sha256(b"", _self_signed_certificate(key), key, ua.MessageSecurityMode.Sign)
+
+
+def test_rsa_security_policy_rejects_non_rsa_private_key() -> None:
+    key = cert_gen.generate_private_key()
+    cert = _self_signed_certificate(key)
+    with pytest.raises(ua.UaError, match="RSA private key"):
+        SecurityPolicyBasic256Sha256(cert, cert, ec.generate_private_key(ec.SECP256R1()), ua.MessageSecurityMode.Sign)

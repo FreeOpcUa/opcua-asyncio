@@ -7,13 +7,14 @@ from abc import ABC, ABCMeta, abstractmethod
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, TypeVar
 
+from cryptography.hazmat.primitives.asymmetric import rsa
+
 from ..ua import MessageSecurityMode, SecurityPolicyType, UaError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from cryptography import x509
-    from cryptography.hazmat.primitives.asymmetric import rsa
     from cryptography.hazmat.primitives.asymmetric.types import PrivateKeyTypes
 
     from ..crypto.permission_rules import PermissionRuleset
@@ -29,6 +30,20 @@ def _required(holder: _T | None, name: str) -> _T:
     if holder is None:
         raise AttributeError(f"{name} is not set")
     return holder
+
+
+def _peer_certificate(peer_cert: bytes | x509.Certificate | None) -> x509.Certificate:
+    if isinstance(peer_cert, bytes):
+        peer_cert = uacrypto.x509_from_der(peer_cert)
+    if peer_cert is None:
+        raise UaError("This security policy needs the peer certificate")
+    return peer_cert
+
+
+def _rsa_private_key(host_privkey: PrivateKeyTypes | None) -> rsa.RSAPrivateKey:
+    if not isinstance(host_privkey, rsa.RSAPrivateKey):
+        raise UaError(f"This security policy needs an RSA private key, got {type(host_privkey).__name__}")
+    return host_privkey
 
 
 class Signer:
@@ -638,15 +653,15 @@ class SecurityPolicyAes128Sha256RsaOaep(SecurityPolicy):
         permission_ruleset: PermissionRuleset | None = None,
         host_cert_chain: Sequence[x509.Certificate] | None = None,
     ) -> None:
-        if isinstance(peer_cert, bytes):
-            peer_cert = uacrypto.x509_from_der(peer_cert)
+        peer_cert = _peer_certificate(peer_cert)
+        rsa_privkey = _rsa_private_key(host_privkey)
         # even in Sign mode we need to asymmetrically encrypt secrets
         # transmitted in OpenSecureChannel. So SignAndEncrypt here
         self.asymmetric_cryptography = Cryptography(MessageSecurityMode.SignAndEncrypt)
-        self.asymmetric_cryptography.Signer = SignerSha256(host_privkey)
+        self.asymmetric_cryptography.Signer = SignerSha256(rsa_privkey)
         self.asymmetric_cryptography.Verifier = VerifierSha256(peer_cert)
         self.asymmetric_cryptography.Encryptor = EncryptorRsa(peer_cert, uacrypto.encrypt_rsa_oaep, 42)
-        self.asymmetric_cryptography.Decryptor = DecryptorRsa(host_privkey, uacrypto.decrypt_rsa_oaep, 42)
+        self.asymmetric_cryptography.Decryptor = DecryptorRsa(rsa_privkey, uacrypto.decrypt_rsa_oaep, 42)
         self.symmetric_cryptography = Cryptography(mode)
         self.Mode = mode
         self.peer_certificate = uacrypto.der_from_x509(peer_cert)
@@ -729,15 +744,15 @@ class SecurityPolicyAes256Sha256RsaPss(SecurityPolicy):
         permission_ruleset: PermissionRuleset | None = None,
         host_cert_chain: Sequence[x509.Certificate] | None = None,
     ) -> None:
-        if isinstance(peer_cert, bytes):
-            peer_cert = uacrypto.x509_from_der(peer_cert)
+        peer_cert = _peer_certificate(peer_cert)
+        rsa_privkey = _rsa_private_key(host_privkey)
         # even in Sign mode we need to asymmetrically encrypt secrets
         # transmitted in OpenSecureChannel. So SignAndEncrypt here
         self.asymmetric_cryptography = Cryptography(MessageSecurityMode.SignAndEncrypt)
-        self.asymmetric_cryptography.Signer = SignerPssSha256(host_privkey)
+        self.asymmetric_cryptography.Signer = SignerPssSha256(rsa_privkey)
         self.asymmetric_cryptography.Verifier = VerifierPssSha256(peer_cert)
         self.asymmetric_cryptography.Encryptor = EncryptorRsa(peer_cert, uacrypto.encrypt_rsa_oaep_sha256, 66)
-        self.asymmetric_cryptography.Decryptor = DecryptorRsa(host_privkey, uacrypto.decrypt_rsa_oaep_sha256, 66)
+        self.asymmetric_cryptography.Decryptor = DecryptorRsa(rsa_privkey, uacrypto.decrypt_rsa_oaep_sha256, 66)
         self.symmetric_cryptography = Cryptography(mode)
         self.Mode = mode
         self.peer_certificate = uacrypto.der_from_x509(peer_cert)
@@ -828,15 +843,15 @@ class SecurityPolicyBasic128Rsa15(SecurityPolicy):
     ) -> None:
         _logger.warning("DEPRECATED! Do not use SecurityPolicyBasic128Rsa15 anymore!")
 
-        if isinstance(peer_cert, bytes):
-            peer_cert = uacrypto.x509_from_der(peer_cert)
+        peer_cert = _peer_certificate(peer_cert)
+        rsa_privkey = _rsa_private_key(host_privkey)
         # even in Sign mode we need to asymmetrically encrypt secrets
         # transmitted in OpenSecureChannel. So SignAndEncrypt here
         self.asymmetric_cryptography = Cryptography(MessageSecurityMode.SignAndEncrypt)
-        self.asymmetric_cryptography.Signer = SignerRsa(host_privkey)
+        self.asymmetric_cryptography.Signer = SignerRsa(rsa_privkey)
         self.asymmetric_cryptography.Verifier = VerifierRsa(peer_cert)
         self.asymmetric_cryptography.Encryptor = EncryptorRsa(peer_cert, uacrypto.encrypt_rsa15, 11)
-        self.asymmetric_cryptography.Decryptor = DecryptorRsa(host_privkey, uacrypto.decrypt_rsa15, 11)
+        self.asymmetric_cryptography.Decryptor = DecryptorRsa(rsa_privkey, uacrypto.decrypt_rsa15, 11)
         self.symmetric_cryptography = Cryptography(mode)
         self.Mode = mode
         self.peer_certificate = uacrypto.der_from_x509(peer_cert)
@@ -925,15 +940,15 @@ class SecurityPolicyBasic256(SecurityPolicy):
     ) -> None:
         _logger.warning("DEPRECATED! Do not use SecurityPolicyBasic256 anymore!")
 
-        if isinstance(peer_cert, bytes):
-            peer_cert = uacrypto.x509_from_der(peer_cert)
+        peer_cert = _peer_certificate(peer_cert)
+        rsa_privkey = _rsa_private_key(host_privkey)
         # even in Sign mode we need to asymmetrically encrypt secrets
         # transmitted in OpenSecureChannel. So SignAndEncrypt here
         self.asymmetric_cryptography = Cryptography(MessageSecurityMode.SignAndEncrypt)
-        self.asymmetric_cryptography.Signer = SignerRsa(host_privkey)
+        self.asymmetric_cryptography.Signer = SignerRsa(rsa_privkey)
         self.asymmetric_cryptography.Verifier = VerifierRsa(peer_cert)
         self.asymmetric_cryptography.Encryptor = EncryptorRsa(peer_cert, uacrypto.encrypt_rsa_oaep, 42)
-        self.asymmetric_cryptography.Decryptor = DecryptorRsa(host_privkey, uacrypto.decrypt_rsa_oaep, 42)
+        self.asymmetric_cryptography.Decryptor = DecryptorRsa(rsa_privkey, uacrypto.decrypt_rsa_oaep, 42)
         self.symmetric_cryptography = Cryptography(mode)
         self.Mode = mode
         self.peer_certificate = uacrypto.der_from_x509(peer_cert)
@@ -1020,15 +1035,15 @@ class SecurityPolicyBasic256Sha256(SecurityPolicy):
         permission_ruleset: PermissionRuleset | None = None,
         host_cert_chain: Sequence[x509.Certificate] | None = None,
     ) -> None:
-        if isinstance(peer_cert, bytes):
-            peer_cert = uacrypto.x509_from_der(peer_cert)
+        peer_cert = _peer_certificate(peer_cert)
+        rsa_privkey = _rsa_private_key(host_privkey)
         # even in Sign mode we need to asymmetrically encrypt secrets
         # transmitted in OpenSecureChannel. So SignAndEncrypt here
         self.asymmetric_cryptography = Cryptography(MessageSecurityMode.SignAndEncrypt)
-        self.asymmetric_cryptography.Signer = SignerSha256(host_privkey)
+        self.asymmetric_cryptography.Signer = SignerSha256(rsa_privkey)
         self.asymmetric_cryptography.Verifier = VerifierSha256(peer_cert)
         self.asymmetric_cryptography.Encryptor = EncryptorRsa(peer_cert, uacrypto.encrypt_rsa_oaep, 42)
-        self.asymmetric_cryptography.Decryptor = DecryptorRsa(host_privkey, uacrypto.decrypt_rsa_oaep, 42)
+        self.asymmetric_cryptography.Decryptor = DecryptorRsa(rsa_privkey, uacrypto.decrypt_rsa_oaep, 42)
         self.symmetric_cryptography = Cryptography(mode)
         self.Mode = mode
         self.peer_certificate = uacrypto.der_from_x509(peer_cert)
