@@ -104,7 +104,7 @@ async def test_history_ev_node_other_than_server(history_server):
     """events of a historized node are stored under that node, not under the Server node"""
     srv = history_server.srv
     obj = await srv.nodes.objects.add_object(3, "history_ev_obj")
-    evgen = await srv.get_event_generator(emitting_node=obj)
+    evgen = await srv.get_event_generator(emitting_node=obj.nodeid)
     await srv.historize_node_event(obj, period=None)
     for severity in range(3):
         evgen.event.Severity = severity
@@ -125,7 +125,7 @@ async def test_history_ev_source_node_differs_from_emitting_node(history_server:
     srv = history_server.srv
     emitter = await srv.nodes.objects.add_object(3, "history_ev_emitter")
     device = await srv.nodes.objects.add_object(3, "history_ev_device")
-    evgen = await srv.get_event_generator(emitting_node=emitter)
+    evgen = await srv.get_event_generator(emitting_node=emitter.nodeid)
     await srv.historize_node_event(emitter, period=None)
     await evgen.trigger(message="from emitter")
     evgen.event.SourceNode = device.nodeid
@@ -169,11 +169,11 @@ async def test_history_ev_rehistorize_with_new_event_type(storage: str) -> None:
             idx, "RehistorizeEvent", properties=[("Code", ua.VariantType.String)]
         )
         node = srv.get_node(ua.NodeIds.Server)
-        base_evgen = await srv.get_event_generator(emitting_node=node)
+        base_evgen = await srv.get_event_generator(emitting_node=node.nodeid)
         await srv.historize_node_event(node, period=None)
         await base_evgen.trigger(message="before")
         await asyncio.sleep(0.5)
-        evgen = await srv.get_event_generator(evtype, node)
+        evgen = await srv.get_event_generator(evtype.nodeid, node.nodeid)
         await srv.dehistorize_node_event(node)
         await srv.historize_node_event(node, period=None)
         evgen.event.Code = "E42"

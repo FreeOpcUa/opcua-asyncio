@@ -38,13 +38,13 @@ async def main():
     )
 
     # get an event generator for the myobj node which generates custom events
-    myevgen = await server.get_event_generator(etype, myobj)
+    myevgen = await server.get_event_generator(etype.nodeid, myobj.nodeid)
     myevgen.event.Severity = 500
     myevgen.event.MyStringProperty = ua.Variant.from_python("hello world")
     myevgen.event.MyNumericProperty = ua.Variant.from_python(-456)
 
     # get another event generator for the myobj node which generates different custom events
-    myevgen2 = await server.get_event_generator(etype2, myobj)
+    myevgen2 = await server.get_event_generator(etype2.nodeid, myobj.nodeid)
     myevgen2.event.Severity = 123
     myevgen2.event.MyOtherProperty = ua.Variant.from_python(1.337)
 

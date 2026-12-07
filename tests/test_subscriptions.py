@@ -931,7 +931,7 @@ async def test_events_default(opc):
 
 
 async def test_events_unselected_fields_are_none(opc):
-    evgen = await opc.server.get_event_generator(ua.ObjectIds.AlarmConditionType)
+    evgen = await opc.server.get_event_generator(ua.NodeIds.AlarmConditionType)
     myhandler = MySubHandler()
     sub = await opc.opc.create_subscription(100, myhandler)
     handle = await sub.subscribe_events()
@@ -951,7 +951,7 @@ async def test_events_unselected_fields_are_none(opc):
 async def test_events_MyObject(opc):
     objects = opc.server.nodes.objects
     o = await objects.add_object(3, "MyObject")
-    evgen = await opc.server.get_event_generator(emitting_node=o)
+    evgen = await opc.server.get_event_generator(emitting_node=o.nodeid)
     myhandler = MySubHandler()
     sub = await opc.opc.create_subscription(100, myhandler)
     handle = await sub.subscribe_events(o.nodeid)
@@ -974,7 +974,7 @@ async def test_events_MyObject(opc):
 async def test_events_wrong_source(opc):
     objects = opc.server.nodes.objects
     o = await objects.add_object(3, "MyObject")
-    evgen = await opc.server.get_event_generator(emitting_node=o)
+    evgen = await opc.server.get_event_generator(emitting_node=o.nodeid)
     myhandler = MySubHandler()
     sub = await opc.opc.create_subscription(100, myhandler)
     handle = await sub.subscribe_events()
@@ -995,7 +995,7 @@ async def test_events_CustomEvent(opc):
         ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
-    evgen = await opc.server.get_event_generator(etype)
+    evgen = await opc.server.get_event_generator(etype.nodeid)
     myhandler = MySubHandler()
     sub = await opc.opc.create_subscription(100, myhandler)
     handle = await sub.subscribe_events(evtypes=[etype.nodeid])
@@ -1060,7 +1060,7 @@ async def test_events_CustomEvent_CustomFilter(opc):
     sub = await opc.opc.create_subscription(100, myhandler)
     handle = await sub.subscribe_events_with_filter(ua.NodeIds.Server, efilter)
     # Create Custom Event
-    evgen = await opc.server.get_event_generator(etype)
+    evgen = await opc.server.get_event_generator(etype.nodeid)
     propertystring = "This is my test"
     msg = "this is my msg "
     myNodeId = ua.NodeId(8)
@@ -1093,7 +1093,7 @@ async def test_events_CustomEvent_MyObject(opc):
         ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
-    evgen = await opc.server.get_event_generator(etype, emitting_node=o)
+    evgen = await opc.server.get_event_generator(etype.nodeid, emitting_node=o.nodeid)
     myhandler = MySubHandler()
     sub = await opc.opc.create_subscription(100, myhandler)
     handle = await sub.subscribe_events(o.nodeid, [etype.nodeid])
@@ -1128,14 +1128,14 @@ async def test_several_different_events(opc):
         ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
-    evgen1 = await opc.server.get_event_generator(etype1, o)
+    evgen1 = await opc.server.get_event_generator(etype1.nodeid, o.nodeid)
     etype2 = await opc.server.create_custom_event_type(
         2,
         "MyEvent2",
         ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
-    evgen2 = await opc.server.get_event_generator(etype2, o)
+    evgen2 = await opc.server.get_event_generator(etype2.nodeid, o.nodeid)
     myhandler = MySubHandler2()
     sub = await opc.opc.create_subscription(100, myhandler)
     handle = await sub.subscribe_events(o.nodeid, [etype1.nodeid])
@@ -1179,21 +1179,21 @@ async def test_several_different_events_2(opc):
         ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
-    evgen1 = await opc.server.get_event_generator(etype1, o)
+    evgen1 = await opc.server.get_event_generator(etype1.nodeid, o.nodeid)
     etype2 = await opc.server.create_custom_event_type(
         2,
         "MyEvent2",
         ua.NodeIds.BaseEventType,
         [("PropertyNum2", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
-    evgen2 = await opc.server.get_event_generator(etype2, o)
+    evgen2 = await opc.server.get_event_generator(etype2.nodeid, o.nodeid)
     etype3 = await opc.server.create_custom_event_type(
         2,
         "MyEvent3",
         ua.NodeIds.BaseEventType,
         [("PropertyNum3", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
-    evgen3 = await opc.server.get_event_generator(etype3, o)
+    evgen3 = await opc.server.get_event_generator(etype3.nodeid, o.nodeid)
     myhandler = MySubHandler2()
     sub = await opc.opc.create_subscription(100, myhandler)
     handle = await sub.subscribe_events(o.nodeid, [etype1.nodeid, etype3.nodeid])

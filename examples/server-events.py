@@ -26,13 +26,13 @@ async def main():
         ua.NodeIds.BaseEventType,
         [("MyNumericProperty", ua.VariantType.Float), ("MyStringProperty", ua.VariantType.String)],
     )
-    myevgen = await server.get_event_generator(etype, myobj)
+    myevgen = await server.get_event_generator(etype.nodeid, myobj.nodeid)
 
     # Creating a custom event: Approach 2
     custom_etype = await server.nodes.base_event_type.add_object_type(2, "MySecondEvent")
     await custom_etype.add_property(2, "MyIntProperty", 0, ua.VariantType.Int32)
     await custom_etype.add_property(2, "MyBoolProperty", True, ua.VariantType.Boolean)
-    mysecondevgen = await server.get_event_generator(custom_etype, myobj)
+    mysecondevgen = await server.get_event_generator(custom_etype.nodeid, myobj.nodeid)
 
     async with server:
         count = 0

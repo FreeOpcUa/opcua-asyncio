@@ -194,7 +194,7 @@ class StateMachine:
                     _logger.warning(
                         "%s LastTransition Unknown property: %s", await statemachine.read_browse_name(), dn.Text
                     )
-        self._evgen = await self._server.get_event_generator(self.evtype, self._state_machine_node)
+        self._evgen = await self._server.get_event_generator_from_event(self.evtype, self._state_machine_node.nodeid)
 
     async def change_state(
         self,

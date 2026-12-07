@@ -647,18 +647,23 @@ class Server:
         return uries.index(uri)
 
     async def get_event_generator(
-        self,
-        etype: BaseEvent | Node | ua.NodeId | int | None = None,
-        emitting_node: ua.NodeId | int = ua.ObjectIds.Server,
+        self, etype: ua.NodeId = ua.NodeIds.BaseEventType, emitting_node: ua.NodeId = ua.NodeIds.Server
     ) -> EventGenerator:
         """
-        Returns an event object using an event type from address space.
-        Use this object to fire events
+        Return a generator firing events of an event type from the address space.
         """
-        if not etype:
-            etype = BaseEvent()
         ev_gen = EventGenerator(self.iserver.isession)
-        await ev_gen.init(etype, emitting_node=emitting_node)
+        await ev_gen.init(etype, emitting_node)
+        return ev_gen
+
+    async def get_event_generator_from_event(
+        self, event: BaseEvent, emitting_node: ua.NodeId = ua.NodeIds.Server
+    ) -> EventGenerator:
+        """
+        Return a generator firing the given event object.
+        """
+        ev_gen = EventGenerator(self.iserver.isession)
+        await ev_gen.init_from_event(event, emitting_node)
         return ev_gen
 
     async def create_custom_data_type(

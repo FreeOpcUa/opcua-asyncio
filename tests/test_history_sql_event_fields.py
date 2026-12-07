@@ -44,7 +44,7 @@ async def test_event_type_with_variable_is_stored(sqlite_server: Server) -> None
     await emitter.add_reference(etype.nodeid, ua.NodeIds.GeneratesEvent)
     await srv.historize_node_event(emitter, period=None)
 
-    gen = await srv.get_event_generator(etype, emitter)
+    gen = await srv.get_event_generator(etype.nodeid, emitter.nodeid)
     gen.event.Station = "S1"
     gen.event.Temperature = 71.5
     await gen.trigger(message="hot")
@@ -65,7 +65,7 @@ async def test_event_of_a_subtype_is_stored(sqlite_server: Server) -> None:
     await emitter.add_reference(condition_type.nodeid, ua.NodeIds.GeneratesEvent)
     await srv.historize_node_event(emitter, period=None)
 
-    gen = await srv.get_event_generator(ua.ObjectIds.AlarmConditionType, emitter)
+    gen = await srv.get_event_generator(ua.NodeIds.AlarmConditionType, emitter.nodeid)
     gen.event.Severity = 600
     await gen.trigger(message="subtype")
     await asyncio.sleep(1)
@@ -84,7 +84,7 @@ async def test_alarm_states_are_stored(sqlite_server: Server) -> None:
     await emitter.add_reference(alarm_type.nodeid, ua.NodeIds.GeneratesEvent)
     await srv.historize_node_event(emitter, period=None)
 
-    gen = await srv.get_event_generator(alarm_type, emitter)
+    gen = await srv.get_event_generator(alarm_type.nodeid, emitter.nodeid)
     gen.event.Severity = 700
     gen.event.ActiveState = ua.LocalizedText("Active")
     setattr(gen.event, "ActiveState/Id", True)
@@ -125,10 +125,10 @@ async def _zone_event_types(srv: Server) -> tuple[int, Node, Node]:
 
 
 async def _trigger_zone_events(srv: Server, emitter: Node, upper: Node, lower: Node) -> None:
-    upper_gen = await srv.get_event_generator(upper, emitter)
+    upper_gen = await srv.get_event_generator(upper.nodeid, emitter.nodeid)
     upper_gen.event.Zone = "north"
     await upper_gen.trigger(message="upper")
-    lower_gen = await srv.get_event_generator(lower, emitter)
+    lower_gen = await srv.get_event_generator(lower.nodeid, emitter.nodeid)
     lower_gen.event.zone = "south"
     lower_gen.event.Level = 3.5
     await lower_gen.trigger(message="lower")

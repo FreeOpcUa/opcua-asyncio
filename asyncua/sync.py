@@ -19,6 +19,7 @@ from cryptography import x509
 
 from asyncua import client, common, server, ua
 from asyncua.common import node, shortcuts, subscription, type_dictionary_builder, xmlexporter
+from asyncua.common.event_objects import BaseEvent
 from asyncua.common.events import Event
 from asyncua.crypto import uacrypto
 
@@ -768,7 +769,12 @@ class Server:
 
     @syncmethod
     def get_event_generator(
-        self, etype: Any | None = None, emitting_node: ua.NodeId | int = ua.ObjectIds.Server
+        self, etype: ua.NodeId = ua.NodeIds.BaseEventType, emitting_node: ua.NodeId = ua.NodeIds.Server
+    ) -> EventGenerator: ...
+
+    @syncmethod
+    def get_event_generator_from_event(
+        self, event: BaseEvent, emitting_node: ua.NodeId = ua.NodeIds.Server
     ) -> EventGenerator: ...
 
     def get_node(self, nodeid: ua.NodeId) -> SyncNode:

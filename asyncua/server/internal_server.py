@@ -121,7 +121,7 @@ class InternalServer:
     async def setup_condition_methods(self) -> None:
         for etype in (ua.ObjectIds.RefreshStartEventType, ua.ObjectIds.RefreshEndEventType):
             evgen = EventGenerator(self.isession)
-            await evgen.init(etype, add_generates_event=False)
+            await evgen.init(ua.NodeId(etype), add_generates_event=False)
             if type(self.bind_condition_methods) is int:
                 evgen.event.Severity = self.bind_condition_methods
             self.subscription_service.standard_events[etype] = evgen

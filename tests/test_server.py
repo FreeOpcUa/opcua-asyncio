@@ -360,13 +360,7 @@ async def test_eventgenerator_default(server):
 
 
 async def test_eventgenerator_BaseEvent_object(server):
-    evgen = await server.get_event_generator(BaseEvent())
-    await check_eventgenerator_base_event(evgen, server)
-    await check_eventgenerator_source_server(evgen, server)
-
-
-async def test_eventgenerator_BaseEvent_Node(server):
-    evgen = await server.get_event_generator(asyncua.Node(server.iserver.isession, ua.NodeIds.BaseEventType))
+    evgen = await server.get_event_generator_from_event(BaseEvent())
     await check_eventgenerator_base_event(evgen, server)
     await check_eventgenerator_source_server(evgen, server)
 
@@ -377,32 +371,8 @@ async def test_eventgenerator_BaseEvent_NodeId(server):
     await check_eventgenerator_source_server(evgen, server)
 
 
-async def test_eventgenerator_BaseEvent_ObjectIds(server):
-    evgen = await server.get_event_generator(ua.ObjectIds.BaseEventType)
-    await check_eventgenerator_base_event(evgen, server)
-    await check_eventgenerator_source_server(evgen, server)
-
-
-async def test_eventgenerator_BaseEvent_Identifier(server):
-    evgen = await server.get_event_generator(2041)
-    await check_eventgenerator_base_event(evgen, server)
-    await check_eventgenerator_source_server(evgen, server)
-
-
-async def test_eventgenerator_sourceServer_Node(server):
-    evgen = await server.get_event_generator(emitting_node=asyncua.Node(server.iserver.isession, ua.NodeIds.Server))
-    await check_eventgenerator_base_event(evgen, server)
-    await check_eventgenerator_source_server(evgen, server)
-
-
 async def test_eventgenerator_sourceServer_NodeId(server):
     evgen = await server.get_event_generator(emitting_node=ua.NodeIds.Server)
-    await check_eventgenerator_base_event(evgen, server)
-    await check_eventgenerator_source_server(evgen, server)
-
-
-async def test_eventgenerator_sourceServer_ObjectIds(server):
-    evgen = await server.get_event_generator(emitting_node=ua.ObjectIds.Server)
     await check_eventgenerator_base_event(evgen, server)
     await check_eventgenerator_source_server(evgen, server)
 
@@ -410,7 +380,7 @@ async def test_eventgenerator_sourceServer_ObjectIds(server):
 async def test_eventgenerator_sourceMyObject(server):
     objects = server.nodes.objects
     o = await objects.add_object(3, "MyObject")
-    evgen = await server.get_event_generator(emitting_node=o)
+    evgen = await server.get_event_generator(emitting_node=o.nodeid)
     await check_eventgenerator_base_event(evgen, server)
     await check_event_generator_object(evgen, o)
     await server.delete_nodes([o])
@@ -420,14 +390,14 @@ async def test_eventgenerator_source_collision(server):
     objects = server.nodes.objects
     o = await objects.add_object(3, "MyObject")
     event = BaseEvent(sourcenode=o.nodeid)
-    evgen = await server.get_event_generator(event, ua.ObjectIds.Server)
+    evgen = await server.get_event_generator_from_event(event, ua.NodeIds.Server)
     await check_eventgenerator_base_event(evgen, server)
     await check_event_generator_object(evgen, o, emitting_node=asyncua.Node(server.iserver.isession, ua.NodeIds.Server))
     await server.delete_nodes([o])
 
 
 async def test_eventgenerator_inherited_event(server):
-    evgen = await server.get_event_generator(ua.ObjectIds.AuditEventType)
+    evgen = await server.get_event_generator(ua.NodeIds.AuditEventType)
     await check_eventgenerator_source_server(evgen, server)
     ev = evgen.event
     assert ev is not None  # we did not receive event
@@ -443,7 +413,7 @@ async def test_eventgenerator_inherited_event(server):
 
 
 async def test_eventgenerator_multi_inherited_event(server):
-    evgen = await server.get_event_generator(ua.ObjectIds.AuditOpenSecureChannelEventType)
+    evgen = await server.get_event_generator(ua.NodeIds.AuditOpenSecureChannelEventType)
     await check_eventgenerator_source_server(evgen, server)
     ev = evgen.event
     assert ev is not None  # we did not receive event
@@ -582,7 +552,7 @@ async def test_eventgenerator_custom_event(server):
         ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Int32), ("PropertyString", ua.VariantType.String)],
     )
-    evgen = await server.get_event_generator(etype, ua.ObjectIds.Server)
+    evgen = await server.get_event_generator(etype.nodeid, ua.NodeIds.Server)
     check_eventgenerator_custom_event(evgen, etype, server)
     await check_eventgenerator_source_server(evgen, server)
     assert 0 == evgen.event.PropertyNum
@@ -599,7 +569,7 @@ async def test_eventgenerator_custom_event_with_variables(server):
         ("MyEnumVar", ua.VariantType.Int32, ua.NodeIds.ApplicationType),
     ]
     etype = await server.create_custom_object_type(2, "MyEvent33", ua.NodeIds.BaseEventType, properties, variables)
-    evgen = await server.get_event_generator(etype, ua.ObjectIds.Server)
+    evgen = await server.get_event_generator(etype.nodeid, ua.NodeIds.Server)
     check_eventgenerator_custom_event(evgen, etype, server)
     await check_eventgenerator_source_server(evgen, server)
     assert 0 == evgen.event.PropertyNum
@@ -617,7 +587,7 @@ async def test_eventgenerator_double_custom_event(server):
     event2 = await server.create_custom_event_type(
         4, "MyEvent5", event1.nodeid, [("PropertyBool", ua.VariantType.Boolean), ("PropertyInt", ua.VariantType.Int32)]
     )
-    evgen = await server.get_event_generator(event2, ua.ObjectIds.Server)
+    evgen = await server.get_event_generator(event2.nodeid, ua.NodeIds.Server)
     check_eventgenerator_custom_event(evgen, event2, server)
     await check_eventgenerator_source_server(evgen, server)
     # Properties from MyEvent1
@@ -639,7 +609,7 @@ async def test_eventgenerator_custom_event_my_object(server):
         [("PropertyNum", ua.VariantType.Int32), ("PropertyString", ua.VariantType.String)],
     )
 
-    evgen = await server.get_event_generator(etype, o)
+    evgen = await server.get_event_generator(etype.nodeid, o.nodeid)
     check_eventgenerator_custom_event(evgen, etype, server)
     await check_event_generator_object(evgen, o)
     assert 0 == evgen.event.PropertyNum
