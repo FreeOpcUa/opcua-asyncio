@@ -237,7 +237,9 @@ class ReferenceTypeAttributes(auto.ReferenceTypeAttributes):
 # maybe it will be part of spec in 1.05??? no ideas
 @dataclass(slots=True)
 class DataTypeAttributes(auto.DataTypeAttributes):
-    DataTypeDefinition: uatypes.ExtensionObject = field(default_factory=auto.ExtensionObject)
+    DataTypeDefinition: uatypes.ExtensionObjectField[auto.DataTypeDefinition] = field(
+        default_factory=auto.ExtensionObject
+    )
 
     def __post_init__(self) -> None:
         setattr(

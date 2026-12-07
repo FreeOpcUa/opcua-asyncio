@@ -22,7 +22,20 @@ IgnoredStructs = [
     "RelativePathElement",
 ]
 NullDateTimeFields = [("ViewDescription", "Timestamp")]
-FieldTypeAliases = {"ExtensionObject": "ExtensionObjectField", "ExpandedNodeId": "ExpandedNodeIdField"}
+FieldTypeAliases = {"ExpandedNodeId": "ExpandedNodeIdField"}
+ExtensionObjectFieldBases = {
+    ("ActivateSessionParameters", "UserIdentityToken"): "ua.UserIdentityToken",
+    ("AddNodesItem", "NodeAttributes"): "ua.NodeAttributes",
+    ("ContentFilterElement", "FilterOperands"): "ua.FilterOperand",
+    ("HistoryReadParameters", "HistoryReadDetails"): "ua.HistoryReadDetails",
+    ("HistoryReadResult", "HistoryData"): "ua.HistoryData | ua.HistoryEvent",
+    ("HistoryUpdateParameters", "HistoryUpdateDetails"): "ua.HistoryUpdateDetails",
+    ("MonitoredItemCreateResult", "FilterResult"): "ua.MonitoringFilterResult",
+    ("MonitoredItemModifyResult", "FilterResult"): "ua.MonitoringFilterResult",
+    ("MonitoringParameters", "Filter"): "ua.MonitoringFilter",
+    ("NotificationMessage", "NotificationData"): "ua.NotificationData",
+    ("RegisterServer2Parameters", "DiscoveryConfiguration"): "ua.DiscoveryConfiguration",
+}
 
 
 class CodeGenerator:
@@ -182,7 +195,7 @@ class CodeGenerator:
             self.write("Encoding: 'ua.UInt32' = field(default=0, repr=False, init=False, compare=False)")
 
         for field in obj.fields:
-            typestring = f"ua.{FieldTypeAliases.get(field.data_type, field.data_type)}"
+            typestring = self.get_type_string(obj, field)
             if field.allow_subtypes and field.data_type != "ExtensionObject":
                 typestring = f"ua.AllowSubtypes[{typestring}]"
             if field.is_array():
@@ -209,6 +222,15 @@ class CodeGenerator:
                 )
 
         self.iidx = 0
+
+    def get_type_string(self, obj: Struct, field: Field) -> str:
+        """Get the annotation of a field, without list and optional wrappers."""
+        if field.data_type != "ExtensionObject":
+            return f"ua.{FieldTypeAliases.get(field.data_type, field.data_type)}"
+        base = ExtensionObjectFieldBases.get((obj.name, field.name))
+        if base is None:
+            return "ua.AnyExtensionObjectField"
+        return f"ua.ExtensionObjectField[{base}]"
 
     def get_default_value(self, obj: Struct, field: Field) -> Optional[str]:
         """Get default value for a field."""

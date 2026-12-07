@@ -979,9 +979,15 @@ class ExtensionObject:
 
 
 if TYPE_CHECKING:
-    ExtensionObjectField: TypeAlias = Any
+    ExtensionObjectField: TypeAlias = _FieldT | ExtensionObject
+    AnyExtensionObjectField: TypeAlias = Any
 else:
-    ExtensionObjectField = ExtensionObject
+
+    class ExtensionObjectField:
+        def __class_getitem__(cls, item: Any) -> Any:
+            return ExtensionObject
+
+    AnyExtensionObjectField = ExtensionObject
 
 
 class VariantType(IntEnum):

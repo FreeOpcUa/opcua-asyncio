@@ -3638,7 +3638,7 @@ class JsonNetworkMessage:
     PublisherId: 'ua.Nullable[ua.String]' = None
     WriterGroupName: 'ua.Nullable[ua.String]' = None
     DataSetClassId: 'ua.Nullable[ua.String]' = None
-    Messages: 'list[ua.ExtensionObjectField]' = field(default_factory=list)
+    Messages: 'list[ua.AnyExtensionObjectField]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -3680,7 +3680,7 @@ class JsonDataSetMessage:
     Timestamp: 'ua.DateTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     Status: 'ua.StatusCode' = field(default_factory=lambda: StatusCode())
     MessageType: 'ua.Nullable[ua.String]' = None
-    Payload: 'ua.ExtensionObjectField' = ExtensionObject()
+    Payload: 'ua.AnyExtensionObjectField' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -3746,7 +3746,7 @@ class JsonActionNetworkMessage:
     CorrelationData: 'ua.Nullable[ua.ByteString]' = None
     RequestorId: 'ua.Nullable[ua.String]' = None
     TimeoutHint: 'ua.Duration' = 0
-    Messages: 'list[ua.ExtensionObjectField]' = field(default_factory=list)
+    Messages: 'list[ua.AnyExtensionObjectField]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -3788,7 +3788,7 @@ class JsonActionRequestMessage:
     MessageType: 'ua.Nullable[ua.String]' = None
     RequestId: 'ua.UInt16' = 0
     ActionState: 'ua.ActionState' = field(default_factory=lambda:ActionState.Idle)
-    Payload: 'ua.ExtensionObjectField' = ExtensionObject()
+    Payload: 'ua.AnyExtensionObjectField' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -3833,7 +3833,7 @@ class JsonActionResponseMessage:
     MessageType: 'ua.Nullable[ua.String]' = None
     RequestId: 'ua.UInt16' = 0
     ActionState: 'ua.ActionState' = field(default_factory=lambda:ActionState.Idle)
-    Payload: 'ua.ExtensionObjectField' = ExtensionObject()
+    Payload: 'ua.AnyExtensionObjectField' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -4868,7 +4868,7 @@ class RequestHeader:
     ReturnDiagnostics: 'ua.UInt32' = 0
     AuditEntryId: 'ua.Nullable[ua.String]' = None
     TimeoutHint: 'ua.UInt32' = 0
-    AdditionalHeader: 'ua.ExtensionObjectField' = ExtensionObject()
+    AdditionalHeader: 'ua.AnyExtensionObjectField' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -4897,7 +4897,7 @@ class ResponseHeader:
     ServiceResult: 'ua.StatusCode' = field(default_factory=lambda: StatusCode())
     ServiceDiagnostics: 'ua.DiagnosticInfo' = field(default_factory=lambda: DiagnosticInfo())
     StringTable: 'list[ua.String]' = field(default_factory=list)
-    AdditionalHeader: 'ua.ExtensionObjectField' = ExtensionObject()
+    AdditionalHeader: 'ua.AnyExtensionObjectField' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -5739,7 +5739,7 @@ class RegisterServer2Parameters:
     """
 
     Server: 'ua.RegisteredServer' = field(default_factory=lambda: RegisteredServer())
-    DiscoveryConfiguration: 'list[ua.ExtensionObjectField]' = field(default_factory=list)
+    DiscoveryConfiguration: 'list[ua.ExtensionObjectField[ua.DiscoveryConfiguration]]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -6155,7 +6155,7 @@ class ActivateSessionParameters:
     ClientSignature: 'ua.SignatureData' = field(default_factory=lambda: SignatureData())
     ClientSoftwareCertificates: 'list[ua.SignedSoftwareCertificate]' = field(default_factory=list)
     LocaleIds: 'list[ua.LocaleId]' = field(default_factory=list)
-    UserIdentityToken: 'ua.ExtensionObjectField' = ExtensionObject()
+    UserIdentityToken: 'ua.ExtensionObjectField[ua.UserIdentityToken]' = ExtensionObject()
     UserTokenSignature: 'ua.SignatureData' = field(default_factory=lambda: SignatureData())
 
 
@@ -6689,7 +6689,7 @@ class AddNodesItem:
     RequestedNewNodeId: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     BrowseName: 'ua.QualifiedName' = field(default_factory=lambda: QualifiedName())
     NodeClass: 'ua.NodeClass' = field(default_factory=lambda:NodeClass.Unspecified)
-    NodeAttributes: 'ua.ExtensionObjectField' = ExtensionObject()
+    NodeAttributes: 'ua.ExtensionObjectField[ua.NodeAttributes]' = ExtensionObject()
     TypeDefinition: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
 
 
@@ -7572,7 +7572,7 @@ class ContentFilterElement:
     data_type = NodeId(ObjectIds.ContentFilterElement)
 
     FilterOperator: 'ua.FilterOperator' = field(default_factory=lambda:FilterOperator.Equals)
-    FilterOperands: 'list[ua.ExtensionObjectField]' = field(default_factory=list)
+    FilterOperands: 'list[ua.ExtensionObjectField[ua.FilterOperand]]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -8025,7 +8025,7 @@ class HistoryReadResult:
 
     StatusCode: 'ua.StatusCode' = field(default_factory=lambda: StatusCode())
     ContinuationPoint: 'ua.Nullable[ua.ContinuationPoint]' = None
-    HistoryData: 'ua.ExtensionObjectField' = ExtensionObject()
+    HistoryData: 'ua.ExtensionObjectField[ua.HistoryData | ua.HistoryEvent]' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -8176,7 +8176,7 @@ class HistoryReadParameters:
     :vartype NodesToRead: HistoryReadValueId
     """
 
-    HistoryReadDetails: 'ua.ExtensionObjectField' = ExtensionObject()
+    HistoryReadDetails: 'ua.ExtensionObjectField[ua.HistoryReadDetails]' = ExtensionObject()
     TimestampsToReturn: 'ua.TimestampsToReturn' = field(default_factory=lambda:TimestampsToReturn.Source)
     ReleaseContinuationPoints: 'ua.Boolean' = True
     NodesToRead: 'list[ua.HistoryReadValueId]' = field(default_factory=list)
@@ -8435,7 +8435,7 @@ class HistoryUpdateParameters:
     :vartype HistoryUpdateDetails: ExtensionObject
     """
 
-    HistoryUpdateDetails: 'list[ua.ExtensionObjectField]' = field(default_factory=list)
+    HistoryUpdateDetails: 'list[ua.ExtensionObjectField[ua.HistoryUpdateDetails]]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -8843,7 +8843,7 @@ class MonitoringParameters:
 
     ClientHandle: 'ua.IntegerId' = 0
     SamplingInterval: 'ua.Duration' = 0
-    Filter: 'ua.ExtensionObjectField' = ExtensionObject()
+    Filter: 'ua.ExtensionObjectField[ua.MonitoringFilter]' = ExtensionObject()
     QueueSize: 'ua.Counter' = 0
     DiscardOldest: 'ua.Boolean' = True
 
@@ -8891,7 +8891,7 @@ class MonitoredItemCreateResult:
     MonitoredItemId: 'ua.IntegerId' = 0
     RevisedSamplingInterval: 'ua.Duration' = 0
     RevisedQueueSize: 'ua.Counter' = 0
-    FilterResult: 'ua.ExtensionObjectField' = ExtensionObject()
+    FilterResult: 'ua.ExtensionObjectField[ua.MonitoringFilterResult]' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -8990,7 +8990,7 @@ class MonitoredItemModifyResult:
     StatusCode: 'ua.StatusCode' = field(default_factory=lambda: StatusCode())
     RevisedSamplingInterval: 'ua.Duration' = 0
     RevisedQueueSize: 'ua.Counter' = 0
-    FilterResult: 'ua.ExtensionObjectField' = ExtensionObject()
+    FilterResult: 'ua.ExtensionObjectField[ua.MonitoringFilterResult]' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -9503,7 +9503,7 @@ class NotificationMessage:
 
     SequenceNumber: 'ua.Counter' = 0
     PublishTime: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
-    NotificationData: 'list[ua.ExtensionObjectField]' = field(default_factory=list)
+    NotificationData: 'list[ua.ExtensionObjectField[ua.NotificationData]]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
