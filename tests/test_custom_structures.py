@@ -363,9 +363,9 @@ async def test_functional_basic(srv):
     await srv.dict_builder.set_dict_byte_string()
     await srv.srv.load_type_definitions()
 
-    basic_var = await srv.srv.nodes.objects.add_variable(
+    basic_var = await srv.srv.nodes.objects.add_variable_with_id(
         ua.NodeId(NamespaceIndex=srv.idx),
-        "BasicStruct",
+        ua.QualifiedName("BasicStruct"),
         ua.Variant(None, ua.VariantType.Null),
         datatype=basic_struct.data_type,
     )
@@ -397,9 +397,9 @@ async def test_functional_advance(srv):
     await srv.dict_builder.set_dict_byte_string()
     await srv.srv.load_type_definitions()
 
-    basic_var = await srv.srv.nodes.objects.add_variable(
+    basic_var = await srv.srv.nodes.objects.add_variable_with_id(
         ua.NodeId(NamespaceIndex=srv.idx),
-        "BasicStruct",
+        ua.QualifiedName("BasicStruct"),
         ua.Variant.extension_object(None),
         datatype=basic_struct.data_type,
     )
@@ -410,9 +410,9 @@ async def test_functional_advance(srv):
     basic_msg.Comments = "Test string"
     await basic_var.write_value(basic_msg)
 
-    nested_var = await srv.srv.nodes.objects.add_variable(
+    nested_var = await srv.srv.nodes.objects.add_variable_with_id(
         ua.NodeId(NamespaceIndex=srv.idx),
-        "NestedStruct",
+        ua.QualifiedName("NestedStruct"),
         ua.Variant.extension_object(None),
         datatype=nested_struct.data_type,
     )
@@ -445,9 +445,9 @@ async def test_optionsets(srv):
     await srv.dict_builder.set_dict_byte_string()
     await srv.srv.load_type_definitions()
     v = ua.ProcessValueType(name="XXX", id="YYY")
-    bitfield_var = await srv.srv.nodes.objects.add_variable(
+    bitfield_var = await srv.srv.nodes.objects.add_variable_with_id(
         ua.NodeId(NamespaceIndex=srv.idx),
-        "BitFieldSetsTest",
+        ua.QualifiedName("BitFieldSetsTest"),
         ua.Variant.extension_object(None),
         datatype=ua.NodeId("ProcessValueType", 1),
     )
@@ -477,9 +477,9 @@ async def test_optionsets(srv):
     assert bit_res.description is not None
     assert bit_res.cavityId is not None
     curved = ua.CurveDataType(Data=[ua.CurvePointDataType(0.1, 0.2), ua.CurvePointDataType(0.1, 0.2)])
-    curved_var = await srv.srv.nodes.objects.add_variable(
+    curved_var = await srv.srv.nodes.objects.add_variable_with_id(
         ua.NodeId(NamespaceIndex=srv.idx),
-        "CurvePointDataType",
+        ua.QualifiedName("CurvePointDataType"),
         ua.Variant.extension_object(None),
         datatype=ua.NodeId("CurvePointDataType", 1),
     )

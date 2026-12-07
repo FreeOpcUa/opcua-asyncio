@@ -13,8 +13,10 @@ if __name__ == "__main__":
         client.connect()
 
         objects = client.nodes.objects
-        folder = objects.add_folder("ns=2;i=3007", "2:Folder1")
-        var = folder.add_variable("ns=2;i=3008", "2:Variable1", 3.45)
+        folder = objects.add_folder_with_id(ua.NodeId.from_string("ns=2;i=3007"), ua.QualifiedName("Folder1", 2))
+        var = folder.add_variable_with_id(
+            ua.NodeId.from_string("ns=2;i=3008"), ua.QualifiedName("Variable1", 2), ua.Variant.from_python(3.45)
+        )
         # Now getting a variable node using its browse path
         var.write_value(9.89)  # just to check it works
 

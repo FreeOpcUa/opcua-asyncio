@@ -34,6 +34,7 @@ from ..ua.uatypes import (
     Int16,
     Int32,
     NodeId,
+    QualifiedName,
     StatusCode,
     UInt32,
     ValueRank,
@@ -388,17 +389,17 @@ class PublishedDataSet(PubSubInformationModel):
         await self._init_node(pds_obj, server)
         await self.set_node_value("0:DataSetMetaData", self.dataset)
         if self._node is not None:
-            await self._node.add_variable(
+            await self._node.add_variable_with_id(
                 NodeId(NamespaceIndex=Int16(1)),
-                "0:DataSetClassId",
-                self.dataset._meta.DataSetClassId,
+                QualifiedName("DataSetClassId", 0),
+                Variant.from_python(self.dataset._meta.DataSetClassId),
             )
         else:
             raise RuntimeError("self._node is not initialized")
-        await self._node.add_variable(
+        await self._node.add_variable_with_id(
             NodeId(NamespaceIndex=Int16(1)),
-            "0:DataSetClassId",
-            self.dataset._meta.DataSetClassId,
+            QualifiedName("DataSetClassId", 0),
+            Variant.from_python(self.dataset._meta.DataSetClassId),
         )
         # @TODO ExtensionFields
         # @TODO fill method
@@ -498,10 +499,10 @@ class PublishedDataItems(PubSubInformationModel):
         await self.set_node_value("0:DataSetMetaData", self.dataset)
         await self.set_node_value("0:ConfigurationVersion", self.dataset._meta.ConfigurationVersion)
         if self._node is not None:
-            await self._node.add_variable(
+            await self._node.add_variable_with_id(
                 NodeId(NamespaceIndex=Int16(1)),
-                "0:DataSetClassId",
-                self.dataset._meta.DataSetClassId,
+                QualifiedName("DataSetClassId", 0),
+                Variant.from_python(self.dataset._meta.DataSetClassId),
             )
         else:
             raise RuntimeError("self._node is not initialized")

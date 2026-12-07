@@ -159,7 +159,9 @@ async def test_server_method(server):
         return [ua.Variant(variant.Value * 2, variant.VariantType)]
 
     o = server.nodes.objects
-    v = await o.add_method(3, "Method1", func, [ua.VariantType.Int64], [ua.VariantType.Int64])
+    v = await o.add_method(
+        3, "Method1", func, [ua.Argument.scalar(ua.NodeIds.Int64)], [ua.Argument.scalar(ua.NodeIds.Int64)]
+    )
     result = await o.call_method(v, ua.Variant.from_python(2.1))
     assert result == 4.2
 
@@ -187,7 +189,11 @@ async def test_method_called_with_wrong_argument_type_is_refused(server):
         3,
         "MethodWithTypedArguments",
         callback,
-        [ua.VariantType.String, ua.VariantType.Null, ua.VariantType.Int64],
+        [
+            ua.Argument.scalar(ua.NodeIds.String),
+            ua.Argument.scalar(ua.NodeIds.Null),
+            ua.Argument.scalar(ua.NodeIds.Int64),
+        ],
     )
     await (await m.get_child("InputArguments")).write_value(
         [
@@ -510,7 +516,7 @@ async def test_create_custom_object_type_object_id(server):
         ("VariableString", ua.VariantType.String),
         ("MyEnumVar", ua.VariantType.Int32, ua.NodeIds.ApplicationType),
     ]
-    methods = [("MyMethod", func, [ua.VariantType.Int64], [ua.VariantType.Boolean])]
+    methods = [("MyMethod", func, [ua.Argument.scalar(ua.NodeIds.Int64)], [ua.Argument.scalar(ua.NodeIds.Boolean)])]
     node_type = await server.create_custom_object_type(
         2, "MyObjectType", ua.ObjectIds.BaseObjectType, properties, variables, methods
     )
@@ -827,7 +833,7 @@ async def check_custom_type(ntype, base_type, server: Server, node_class=None):
 
 
 async def test_server_read_write_attribute_value(server: Server):
-    node = await server.get_objects_node().add_variable(0, "0:TestVar", 0, varianttype=ua.VariantType.Int64)
+    node = await server.get_objects_node().add_variable(0, "TestVar", 0, varianttype=ua.VariantType.Int64)
     dv = server.read_attribute_value(node.nodeid, attr=ua.AttributeIds.Value)
     assert dv.Value is not None
     assert dv.Value.Value == 0
@@ -840,7 +846,7 @@ async def test_server_read_write_attribute_value(server: Server):
 
 
 async def test_server_read_set_attribute_value_callback(server: Server):
-    node = await server.get_objects_node().add_variable(0, "0:TestVar", 0, varianttype=ua.VariantType.Int64)
+    node = await server.get_objects_node().add_variable(0, "TestVar", 0, varianttype=ua.VariantType.Int64)
     dv = server.read_attribute_value(node.nodeid, attr=ua.AttributeIds.Value)
     assert dv.Value is not None
     assert dv.Value.Value == 0
@@ -863,7 +869,7 @@ async def test_server_read_set_attribute_value_callback(server: Server):
 
 
 async def test_server_read_set_attribute_value_setter(server: Server):
-    node = await server.get_objects_node().add_variable(0, "0:TestVar", 0, varianttype=ua.VariantType.Int64)
+    node = await server.get_objects_node().add_variable(0, "TestVar", 0, varianttype=ua.VariantType.Int64)
     dv = server.read_attribute_value(node.nodeid, attr=ua.AttributeIds.Value)
     assert dv.Value is not None
     assert dv.Value.Value == 0

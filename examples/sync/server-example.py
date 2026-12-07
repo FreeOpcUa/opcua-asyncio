@@ -90,11 +90,17 @@ if __name__ == "__main__":
         mydtvar = myobj.add_variable(idx, "MyDateTimeVar", datetime.now(UTC))
         mydtvar.set_writable()
         myarrayvar = myobj.add_variable(idx, "myarrayvar", [6.7, 7.9])
-        myarrayvar = myobj.add_variable(idx, "myStronglyTypedVariable", ua.Variant([], ua.VariantType.UInt32))
+        myarrayvar = myobj.add_variable(idx, "myStronglyTypedVariable", [], ua.VariantType.UInt32)
         myprop = myobj.add_property(idx, "myproperty", "I am a property")
-        mymethod = myobj.add_method(idx, "mymethod", func, [ua.VariantType.Int64], [ua.VariantType.Boolean])
+        mymethod = myobj.add_method(
+            idx, "mymethod", func, [ua.Argument.scalar(ua.NodeIds.Int64)], [ua.Argument.scalar(ua.NodeIds.Boolean)]
+        )
         multiply_node = myobj.add_method(
-            idx, "multiply", multiply, [ua.VariantType.Int64, ua.VariantType.Int64], [ua.VariantType.Int64]
+            idx,
+            "multiply",
+            multiply,
+            [ua.Argument.scalar(ua.NodeIds.Int64), ua.Argument.scalar(ua.NodeIds.Int64)],
+            [ua.Argument.scalar(ua.NodeIds.Int64)],
         )
 
         server.import_xml("custom_nodes.xml")

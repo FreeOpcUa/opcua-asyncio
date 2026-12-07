@@ -61,16 +61,16 @@ class HelloServer:
             freeopcua_namespace,
             "SayHello2",
             say_hello,
-            [ua.VariantType.Boolean],
-            [ua.VariantType.String],
+            [ua.Argument.scalar(ua.NodeIds.Boolean)],
+            [ua.Argument.scalar(ua.NodeIds.String)],
         )
 
         await hellower.add_method(
             freeopcua_namespace,
             "SayHelloArray",
             say_hello_array,
-            [ua.VariantType.Boolean],
-            [ua.VariantType.String],
+            [ua.Argument.scalar(ua.NodeIds.Boolean)],
+            [ua.Argument.scalar(ua.NodeIds.String)],
         )
 
     async def __aenter__(self):

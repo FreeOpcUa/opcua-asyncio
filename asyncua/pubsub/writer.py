@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 from ..common import instantiate_util
 from ..common.node import Node
 from ..ua import WriterGroupDataType, status_codes
+from ..ua.node_ids import NodeIds
 from ..ua.object_ids import ObjectIds
 from ..ua.uaerrors import UaError
 from ..ua.uaprotocol_auto import (
@@ -40,6 +41,7 @@ from ..ua.uatypes import (
     Int32,
     LocalizedText,
     NodeId,
+    QualifiedName,
     StatusCode,
     String,
     UInt16,
@@ -204,7 +206,11 @@ class DataSetWriter(PubSubInformationModel):
                 await ds._node.add_reference(dsw_obj, NodeId(Int32(ObjectIds.DataSetToWriter)))
         await self.set_node_value("0:DataSetFieldContentMask", self._cfg.DataSetFieldContentMask)
 
-        await self._node.add_variable(NodeId(NamespaceIndex=Int16(1)), "0:KeyFrameCount", self._cfg.KeyFrameCount)
+        await self._node.add_variable_with_id(
+            NodeId(NamespaceIndex=Int16(1)),
+            QualifiedName("KeyFrameCount", 0),
+            Variant.from_python(self._cfg.KeyFrameCount),
+        )
 
         await self.set_node_value(
             "0:DataSetWriterProperties",
@@ -446,16 +452,20 @@ class WriterGroup(PubSubInformationModel):
         )
         if self._node is None:
             raise UaError("Writer node is not initialized")
-        await self._node.add_variable(NodeId(NamespaceIndex=1), "0:SecurityGroupId", self._cfg.SecurityGroupId)
-        await self._node.add_variable(
+        await self._node.add_variable_with_id(
+            NodeId(NamespaceIndex=1),
+            QualifiedName("SecurityGroupId", 0),
+            Variant.from_python(self._cfg.SecurityGroupId),
+        )
+        await self._node.add_variable_with_id(
             NodeId(NamespaceIndex=Int16(1)),
-            "0:SecurityKeyServices",
+            QualifiedName("SecurityKeyServices", 0),
             Variant(
                 self._cfg.SecurityKeyServices,
                 VariantType=VariantType.ExtensionObject,
                 is_array=True,
             ),
-            datatype=ObjectIds.EndpointDescription,
+            datatype=NodeIds.EndpointDescription,
         )
         await self.set_node_value("0:WriterGroupId", Variant(self._cfg.WriterGroupId, VariantType.UInt16))
         await self.set_node_value("0:PublishingInterval", self._cfg.PublishingInterval)

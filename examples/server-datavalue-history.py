@@ -29,7 +29,7 @@ async def main():
 
     # populating our address space
     myobj = await objects.add_object(idx, "MyObject")
-    myvar = await myobj.add_variable(idx, "MyVariable", ua.Variant.double(0))
+    myvar = await myobj.add_variable(idx, "MyVariable", 0, ua.VariantType.Double)
     await myvar.set_writable()  # Set MyVariable to be writable by clients
     print(myvar)
 

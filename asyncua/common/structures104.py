@@ -13,7 +13,7 @@ from enum import Enum, IntEnum, IntFlag
 from typing import TYPE_CHECKING, Any
 
 from asyncua import Node, ua
-from asyncua.common.manage_nodes import create_data_type, create_encoding
+from asyncua.common.manage_nodes import create_encoding
 from asyncua.ua.uaerrors import UaInvalidParameterError
 from asyncua.ua.uatypes import _set_ua_attribute
 
@@ -25,7 +25,7 @@ _logger = logging.getLogger(__name__)
 
 def new_struct_field(
     name: str,
-    dtype: ua.NodeId | Node | ua.VariantType,
+    datatype: ua.NodeId,
     array: bool = False,
     optional: bool = False,
     description: str = "",
@@ -40,14 +40,7 @@ def new_struct_field(
         field.Description = ua.LocalizedText(Text=description)
     else:
         field.Description = ua.LocalizedText(Text=name)
-    if isinstance(dtype, ua.VariantType):
-        field.DataType = ua.NodeId(dtype.value, 0)
-    elif isinstance(dtype, ua.NodeId):
-        field.DataType = dtype
-    elif isinstance(dtype, Node):
-        field.DataType = dtype.nodeid
-    else:
-        raise ValueError(f"DataType of a field must be a NodeId, not {dtype} of type {type(dtype)}")
+    field.DataType = datatype
     if array:
         field.ValueRank = ua.ValueRank.OneDimension
         field.ArrayDimensions = [1]  # type: ignore
@@ -59,26 +52,28 @@ def new_struct_field(
 
 async def new_struct(
     server: Server | Client,
-    idx: int | ua.NodeId,
-    name: str | ua.QualifiedName,
+    ns: int,
+    name: str,
     fields: list[ua.StructureField],
     is_union: bool = False,
 ) -> tuple[Node, list[Node]]:
     """
-    simple way to create a new structure
+    simple way to create a new structure; the server assigns its NodeId in namespace ns
     return the created data type node and the list of encoding nodes
     """
+    return await new_struct_with_id(server, ua.NodeId(0, ns), ua.QualifiedName(name, ns), fields, is_union)
 
-    type_name = server.nodes.base_structure_type
-    if is_union:
-        type_name = server.nodes.base_union_type
 
-    dtype = await create_data_type(type_name, idx, name)
-
-    if isinstance(idx, ua.NodeId):
-        # user has provided a node id, we cannot reuse it
-        idx = idx.NamespaceIndex
-    enc = await create_encoding(dtype, ua.NodeId(0, idx), ua.QualifiedName("Default Binary", 0))
+async def new_struct_with_id(
+    server: Server | Client,
+    nodeid: ua.NodeId,
+    bname: ua.QualifiedName,
+    fields: list[ua.StructureField],
+    is_union: bool = False,
+) -> tuple[Node, list[Node]]:
+    base_type = server.nodes.base_union_type if is_union else server.nodes.base_structure_type
+    dtype = await base_type.add_data_type_with_id(nodeid, bname)
+    enc = await create_encoding(dtype, ua.NodeId(0, nodeid.NamespaceIndex), ua.QualifiedName("Default Binary", 0))
     # TODO: add other encoding the day we support them
 
     sdef = ua.StructureDefinition()
@@ -118,8 +113,21 @@ def new_enum_field(
 
 async def new_enum(
     server: Server | Client,
-    idx: int | ua.NodeId,
-    name: str | ua.QualifiedName,
+    ns: int,
+    name: str,
+    fields: list[str | ua.EnumField],
+    option_set: bool = False,
+) -> Node:
+    """
+    simple way to create a new enumeration; the server assigns its NodeId in namespace ns
+    """
+    return await new_enum_with_id(server, ua.NodeId(0, ns), ua.QualifiedName(name, ns), fields, option_set)
+
+
+async def new_enum_with_id(
+    server: Server | Client,
+    nodeid: ua.NodeId,
+    bname: ua.QualifiedName,
     fields: list[str | ua.EnumField],
     option_set: bool = False,
 ) -> Node:
@@ -130,10 +138,8 @@ async def new_enum(
         field.Value = counter
         counter += 1
         edef.Fields.append(field)
-    if option_set:
-        dtype = await server.nodes.option_set_type.add_data_type(idx, name)
-    else:
-        dtype = await server.nodes.enum_data_type.add_data_type(idx, name)
+    base_type = server.nodes.option_set_type if option_set else server.nodes.enum_data_type
+    dtype = await base_type.add_data_type_with_id(nodeid, bname)
     await dtype.write_data_type_definition(edef)
     return dtype
 

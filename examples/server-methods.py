@@ -73,9 +73,11 @@ async def main():
     myvar = await myobj.add_variable(idx, "MyVariable", 6.7)
     await myvar.set_writable()  # Set MyVariable to be writable by clients
     myarrayvar = await myobj.add_variable(idx, "myarrayvar", [6.7, 7.9])
-    await myobj.add_variable(idx, "myStronglyTypedVariable", ua.Variant([], ua.VariantType.UInt32))
+    await myobj.add_variable(idx, "myStronglyTypedVariable", [], ua.VariantType.UInt32)
     await myobj.add_property(idx, "myproperty", "I am a property")
-    await myobj.add_method(idx, "mymethod", func, [ua.VariantType.Int64], [ua.VariantType.Boolean])
+    await myobj.add_method(
+        idx, "mymethod", func, [ua.Argument.scalar(ua.NodeIds.Int64)], [ua.Argument.scalar(ua.NodeIds.Boolean)]
+    )
 
     inargx = ua.Argument()
     inargx.Name = "x"
@@ -98,7 +100,7 @@ async def main():
 
     await myobj.add_method(idx, "multiply", multiply, [inargx, inargy], [outarg])
     await myobj.add_method(idx, "multiply_async", multiply_async, [inargx, inargy], [])
-    await myobj.add_method(idx, "func_async", func_async, [ua.VariantType.Int64], [])
+    await myobj.add_method(idx, "func_async", func_async, [ua.Argument.scalar(ua.NodeIds.Int64)], [])
 
     async with server:
         while True:

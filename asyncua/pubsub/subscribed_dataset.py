@@ -19,6 +19,7 @@ from ..ua.uaprotocol_auto import (
 from ..ua.uatypes import (
     Int16,
     NodeId,
+    QualifiedName,
     Variant,
 )
 from .dataset import DataSetField, DataSetMeta, DataSetValue
@@ -43,8 +44,8 @@ class SubscribedDataSetMirror:
             raise RuntimeError(
                 "SubscribedDataSetMirror._node is not initialized. Did you forget to call on_state_change?"
             )
-        n = await self._node.add_variable(
-            NodeId(NamespaceIndex=Int16(1)), "1:" + str(f.Name), Variant(), datatype=f.DataType
+        n = await self._node.add_variable_with_id(
+            NodeId(NamespaceIndex=Int16(1)), QualifiedName(str(f.Name), 1), Variant(), datatype=f.DataType
         )
         await n.write_attribute(AttributeIds.Description, f.Description)
         await n.write_attribute(AttributeIds.ValueRank, f.ValueRank)
@@ -55,9 +56,9 @@ class SubscribedDataSetMirror:
         """Called when a DataSet state changes"""
         if state == PubSubState.Operational:
             if self._node is None:
-                self._node = await self._parent.add_object(
+                self._node = await self._parent.add_object_with_id(
                     NodeId(NamespaceIndex=Int16(1)),  # FIXME this NamespaceIndex looks wrong
-                    bname="1:" + str(self._cfg.ParentNodeName),
+                    bname=QualifiedName(str(self._cfg.ParentNodeName), 1),
                 )
             self.nodes = {f.DataSetFieldId: await self._create_and_set_node(f) for f in meta.get_config().Fields}
 

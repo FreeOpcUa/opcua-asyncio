@@ -22,8 +22,8 @@ async def main():
         idx,
         "MyStruct",
         [
-            new_struct_field("MyBool", ua.VariantType.Boolean),
-            new_struct_field("MyUInt32List", ua.VariantType.UInt32, array=True),
+            new_struct_field("MyBool", ua.NodeIds.Boolean),
+            new_struct_field("MyUInt32List", ua.NodeIds.UInt32, array=True),
         ],
     )
     snode2, _ = await new_struct(
@@ -31,9 +31,9 @@ async def main():
         idx,
         "MyOptionalStruct",
         [
-            new_struct_field("MyBool", ua.VariantType.Boolean),
-            new_struct_field("MyUInt32List", ua.VariantType.UInt32, array=True),
-            new_struct_field("MyInt64", ua.VariantType.Int64, optional=True),
+            new_struct_field("MyBool", ua.NodeIds.Boolean),
+            new_struct_field("MyUInt32List", ua.NodeIds.UInt32, array=True),
+            new_struct_field("MyInt64", ua.NodeIds.Int64, optional=True),
         ],
     )
     snode3, _ = await new_struct(
@@ -41,7 +41,7 @@ async def main():
         idx,
         "MyNestedStruct",
         [
-            new_struct_field("MyStructArray", snode1, array=True),
+            new_struct_field("MyStructArray", snode1.nodeid, array=True),
         ],
     )
     enode = await new_enum(
@@ -61,11 +61,11 @@ async def main():
         print("    ", obj)
 
     valnode = await server.nodes.objects.add_variable(idx, "my_enum", ua.MyEnum.toto, datatype=enode.nodeid)
-    await server.nodes.objects.add_variable(idx, "my_struct", ua.Variant.extension_object(ua.MyStruct()))
+    await server.nodes.objects.add_variable(idx, "my_struct", ua.MyStruct(), ua.VariantType.ExtensionObject)
     await server.nodes.objects.add_variable(
-        idx, "my_struct_optional", ua.Variant.extension_object(ua.MyOptionalStruct())
+        idx, "my_struct_optional", ua.MyOptionalStruct(), ua.VariantType.ExtensionObject
     )
-    await server.nodes.objects.add_variable(idx, "t1", ua.Variant.extension_object(ua.MyNestedStruct()))
+    await server.nodes.objects.add_variable(idx, "t1", ua.MyNestedStruct(), ua.VariantType.ExtensionObject)
     await server.export_xml(
         [server.nodes.objects, server.nodes.root, snode1, snode2, snode3, enode, valnode], "structs_and_enum.xml"
     )

@@ -142,7 +142,8 @@ class StateMachine:
                 self._last_transition_transitiontime_node = await self._last_transition_node.add_property(
                     0,
                     "TransitionTime",
-                    ua.Variant(datetime.datetime.now(datetime.UTC), VariantType=ua.VariantType.DateTime),
+                    datetime.datetime.now(datetime.UTC),
+                    ua.VariantType.DateTime,
                 )
             else:
                 self._last_transition_transitiontime_node = await self._last_transition_node.get_child("TransitionTime")

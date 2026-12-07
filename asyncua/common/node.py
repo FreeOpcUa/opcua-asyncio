@@ -6,7 +6,7 @@ and browse address space
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 from typing import Any, Literal, overload
 
@@ -14,19 +14,8 @@ from asyncua import ua
 from asyncua.common.session_interface import AbstractSession
 from asyncua.ua.uaerrors import UaInvalidParameterError
 
+from . import manage_nodes
 from .events import Event, get_filter_from_event_type
-from .manage_nodes import (
-    create_data_type,
-    create_folder,
-    create_method,
-    create_object,
-    create_object_type,
-    create_property,
-    create_reference_type,
-    create_variable,
-    create_variable_type,
-    delete_nodes,
-)
 from .methods import call_method
 from .ua_utils import data_type_to_variant_type, value_to_datavalue
 
@@ -821,7 +810,7 @@ class Node:
         """
         Delete node from address space
         """
-        nodes, results = await delete_nodes(self.session, [self], recursive, delete_references)
+        nodes, results = await manage_nodes.delete_nodes(self.session, [self], recursive, delete_references)
         for r in results:
             r.check()
         return nodes
@@ -899,62 +888,105 @@ class Node:
             rule = ua.ObjectIds.ModellingRule_Mandatory if mandatory else ua.ObjectIds.ModellingRule_Optional
             await self.add_reference(rule, ua.ObjectIds.HasModellingRule, True, False)
 
-    async def add_folder(self, nodeid: ua.NodeId | str | int, bname: ua.QualifiedName | str) -> Node:
-        return await create_folder(self, nodeid, bname)
+    async def add_folder(self, ns: int, name: str) -> Node:
+        return await manage_nodes.create_folder(self, ns, name)
+
+    async def add_folder_with_id(self, nodeid: ua.NodeId, bname: ua.QualifiedName) -> Node:
+        return await manage_nodes.create_folder_with_id(self, nodeid, bname)
 
     async def add_object(
+        self, ns: int, name: str, objecttype: ua.NodeId | None = None, instantiate_optional: bool = True
+    ) -> Node:
+        return await manage_nodes.create_object(self, ns, name, objecttype, instantiate_optional)
+
+    async def add_object_with_id(
         self,
-        nodeid: ua.NodeId | str | int,
-        bname: ua.QualifiedName | str,
-        objecttype: ua.NodeId | int | None = None,
+        nodeid: ua.NodeId,
+        bname: ua.QualifiedName,
+        objecttype: ua.NodeId | None = None,
         instantiate_optional: bool = True,
     ) -> Node:
-        return await create_object(self, nodeid, bname, objecttype, instantiate_optional)
+        return await manage_nodes.create_object_with_id(self, nodeid, bname, objecttype, instantiate_optional)
 
     async def add_variable(
         self,
-        nodeid: ua.NodeId | str | int,
-        bname: ua.QualifiedName | str,
-        val: Any,
+        ns: int,
+        name: str,
+        value: Any,
         varianttype: ua.VariantType | None = None,
-        datatype: ua.NodeId | int | None = None,
+        datatype: ua.NodeId | None = None,
     ) -> Node:
-        return await create_variable(self, nodeid, bname, val, varianttype, datatype)
+        return await manage_nodes.create_variable(self, ns, name, value, varianttype, datatype)
 
-    async def add_object_type(self, nodeid: ua.NodeId | str | int, bname: ua.QualifiedName | str) -> Node:
-        return await create_object_type(self, nodeid, bname)
-
-    async def add_variable_type(
-        self, nodeid: ua.NodeId | str | int, bname: ua.QualifiedName | str, datatype: ua.NodeId | int
+    async def add_variable_with_id(
+        self, nodeid: ua.NodeId, bname: ua.QualifiedName, value: ua.Variant, datatype: ua.NodeId | None = None
     ) -> Node:
-        return await create_variable_type(self, nodeid, bname, datatype)
+        return await manage_nodes.create_variable_with_id(self, nodeid, bname, value, datatype)
 
-    async def add_data_type(
-        self, nodeid: ua.NodeId | str | int, bname: ua.QualifiedName | str, description: str | None = None
+    async def add_object_type(self, ns: int, name: str) -> Node:
+        return await manage_nodes.create_object_type(self, ns, name)
+
+    async def add_object_type_with_id(self, nodeid: ua.NodeId, bname: ua.QualifiedName) -> Node:
+        return await manage_nodes.create_object_type_with_id(self, nodeid, bname)
+
+    async def add_variable_type(self, ns: int, name: str, datatype: ua.NodeId) -> Node:
+        return await manage_nodes.create_variable_type(self, ns, name, datatype)
+
+    async def add_variable_type_with_id(self, nodeid: ua.NodeId, bname: ua.QualifiedName, datatype: ua.NodeId) -> Node:
+        return await manage_nodes.create_variable_type_with_id(self, nodeid, bname, datatype)
+
+    async def add_data_type(self, ns: int, name: str, description: str | None = None) -> Node:
+        return await manage_nodes.create_data_type(self, ns, name, description)
+
+    async def add_data_type_with_id(
+        self, nodeid: ua.NodeId, bname: ua.QualifiedName, description: str | None = None
     ) -> Node:
-        return await create_data_type(self, nodeid, bname, description=description)
+        return await manage_nodes.create_data_type_with_id(self, nodeid, bname, description)
 
     async def add_property(
         self,
-        nodeid: ua.NodeId | str | int,
-        bname: ua.QualifiedName | str,
-        val: Any,
+        ns: int,
+        name: str,
+        value: Any,
         varianttype: ua.VariantType | None = None,
-        datatype: ua.NodeId | int | None = None,
+        datatype: ua.NodeId | None = None,
     ) -> Node:
-        return await create_property(self, nodeid, bname, val, varianttype, datatype)
+        return await manage_nodes.create_property(self, ns, name, value, varianttype, datatype)
 
-    async def add_method(self, *args: Any) -> Node:
-        return await create_method(self, *args)
+    async def add_property_with_id(
+        self, nodeid: ua.NodeId, bname: ua.QualifiedName, value: ua.Variant, datatype: ua.NodeId | None = None
+    ) -> Node:
+        return await manage_nodes.create_property_with_id(self, nodeid, bname, value, datatype)
+
+    async def add_method(
+        self,
+        ns: int,
+        name: str,
+        callback: Callable[..., Any],
+        inputs: Sequence[ua.Argument] = (),
+        outputs: Sequence[ua.Argument] = (),
+    ) -> Node:
+        return await manage_nodes.create_method(self, ns, name, callback, inputs, outputs)
+
+    async def add_method_with_id(
+        self,
+        nodeid: ua.NodeId,
+        bname: ua.QualifiedName,
+        callback: Callable[..., Any],
+        inputs: Sequence[ua.Argument] = (),
+        outputs: Sequence[ua.Argument] = (),
+    ) -> Node:
+        return await manage_nodes.create_method_with_id(self, nodeid, bname, callback, inputs, outputs)
 
     async def add_reference_type(
-        self,
-        nodeid: ua.NodeId | str | int,
-        bname: ua.QualifiedName | str,
-        symmetric: bool = True,
-        inversename: str | None = None,
+        self, ns: int, name: str, symmetric: bool = True, inversename: str | None = None
     ) -> Node:
-        return await create_reference_type(self, nodeid, bname, symmetric, inversename)
+        return await manage_nodes.create_reference_type(self, ns, name, symmetric, inversename)
+
+    async def add_reference_type_with_id(
+        self, nodeid: ua.NodeId, bname: ua.QualifiedName, symmetric: bool = True, inversename: str | None = None
+    ) -> Node:
+        return await manage_nodes.create_reference_type_with_id(self, nodeid, bname, symmetric, inversename)
 
     async def call_method(self, methodid: ua.NodeId | ua.QualifiedName | str, *args: Any) -> Any:
         return await call_method(self, methodid, *args)

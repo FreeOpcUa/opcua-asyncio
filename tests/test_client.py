@@ -173,15 +173,22 @@ async def test_monitored_item_respects_the_access_levels(server, client):
 @pytest.mark.parametrize(
     ("datatype", "initial", "accepted", "refused"),
     [
-        (ua.ObjectIds.BaseDataType, 1, [2.5, "text", True], []),
-        (ua.ObjectIds.Number, 1, [2.5, ua.Variant(3, ua.VariantType.UInt16)], ["text"]),
-        (ua.ObjectIds.Integer, 1, [ua.Variant(3, ua.VariantType.Int16)], [2.5, ua.Variant(3, ua.VariantType.UInt16)]),
+        (ua.ObjectIds.BaseDataType, ua.Variant.int64(1), [2.5, "text", True], []),
+        (ua.ObjectIds.Number, ua.Variant.int64(1), [2.5, ua.Variant(3, ua.VariantType.UInt16)], ["text"]),
+        (
+            ua.ObjectIds.Integer,
+            ua.Variant.int64(1),
+            [ua.Variant(3, ua.VariantType.Int16)],
+            [2.5, ua.Variant(3, ua.VariantType.UInt16)],
+        ),
         (ua.ObjectIds.UInteger, ua.Variant(1, ua.VariantType.UInt32), [ua.Variant(3, ua.VariantType.Byte)], [3]),
     ],
 )
 async def test_write_value_to_abstract_data_type_variable(server, client, datatype, initial, accepted, refused):
     f = await server.nodes.objects.add_folder(3, f"write_abstract_{datatype}")
-    var = await f.add_variable(3, "var", initial, datatype=ua.NodeId(datatype))
+    var = await f.add_variable_with_id(
+        ua.NodeId(NamespaceIndex=3), ua.QualifiedName("var", 3), initial, datatype=ua.NodeId(datatype)
+    )
     await var.set_writable()
     client_var = client.get_node(var.nodeid)
     for value in accepted:

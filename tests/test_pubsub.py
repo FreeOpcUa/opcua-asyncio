@@ -6,7 +6,7 @@ from typing import ClassVar
 
 import pytest
 
-from asyncua import pubsub
+from asyncua import pubsub, ua
 from asyncua.common.node import Node
 from asyncua.common.utils import Buffer
 from asyncua.pubsub.connection import PubSubConnection
@@ -206,13 +206,21 @@ async def test_full_simple():
 async def pusbsub_src_nodes(server) -> list[NodeId]:
     node = server.nodes.objects
     ns = 1
-    folder = await node.add_folder(NodeId(String("SrcTestNodes"), Int16(ns)), "TestNodes")
+    folder = await node.add_folder_with_id(NodeId(String("SrcTestNodes"), Int16(ns)), ua.QualifiedName("TestNodes"))
     nodes = [
-        await folder.add_variable(NodeId(String("PubInt32"), Int16(ns)), "Int32", 1, VariantType.Int32),
-        await folder.add_variable(NodeId(String("PubString"), Int16(ns)), "String", "DemoString"),
-        await folder.add_variable(NodeId(String("PubBool"), Int16(ns)), "Bool", True, VariantType.Boolean),
-        await folder.add_variable(
-            NodeId(String("PubArrayInt16"), Int16(ns)), "ArrayInt16", [1, 2, 3], VariantType.Int16
+        await folder.add_variable_with_id(
+            NodeId(String("PubInt32"), Int16(ns)), ua.QualifiedName("Int32"), ua.Variant(1, VariantType.Int32)
+        ),
+        await folder.add_variable_with_id(
+            NodeId(String("PubString"), Int16(ns)), ua.QualifiedName("String"), ua.Variant.from_python("DemoString")
+        ),
+        await folder.add_variable_with_id(
+            NodeId(String("PubBool"), Int16(ns)), ua.QualifiedName("Bool"), ua.Variant(True, VariantType.Boolean)
+        ),
+        await folder.add_variable_with_id(
+            NodeId(String("PubArrayInt16"), Int16(ns)),
+            ua.QualifiedName("ArrayInt16"),
+            ua.Variant([1, 2, 3], VariantType.Int16),
         ),
     ]
     for n in nodes:
@@ -224,13 +232,23 @@ async def pusbsub_src_nodes(server) -> list[NodeId]:
 async def pubsub_dest_nodes(server) -> list[NodeId]:
     node = server.nodes.objects
     ns = 1
-    dest_folder = await node.add_folder(NodeId(String("DestTestNodes"), Int16(ns)), "TestNodes")
+    dest_folder = await node.add_folder_with_id(
+        NodeId(String("DestTestNodes"), Int16(ns)), ua.QualifiedName("TestNodes")
+    )
     dest_nodes = [
-        await dest_folder.add_variable(NodeId(String("DestPubInt32"), Int16(ns)), "Int32", 1, VariantType.Int32),
-        await dest_folder.add_variable(NodeId(String("DestPubString"), Int16(ns)), "String", "DemoString"),
-        await dest_folder.add_variable(NodeId(String("DestPubBool"), Int16(ns)), "Bool", True, VariantType.Boolean),
-        await dest_folder.add_variable(
-            NodeId(String("DestPubArrayInt16"), Int16(ns)), "ArrayInt16", [1, 2, 3], VariantType.Int16
+        await dest_folder.add_variable_with_id(
+            NodeId(String("DestPubInt32"), Int16(ns)), ua.QualifiedName("Int32"), ua.Variant(1, VariantType.Int32)
+        ),
+        await dest_folder.add_variable_with_id(
+            NodeId(String("DestPubString"), Int16(ns)), ua.QualifiedName("String"), ua.Variant.from_python("DemoString")
+        ),
+        await dest_folder.add_variable_with_id(
+            NodeId(String("DestPubBool"), Int16(ns)), ua.QualifiedName("Bool"), ua.Variant(True, VariantType.Boolean)
+        ),
+        await dest_folder.add_variable_with_id(
+            NodeId(String("DestPubArrayInt16"), Int16(ns)),
+            ua.QualifiedName("ArrayInt16"),
+            ua.Variant([1, 2, 3], VariantType.Int16),
         ),
     ]
     for n in dest_nodes:

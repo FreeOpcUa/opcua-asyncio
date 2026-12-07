@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from asyncua import Client, Node, Server, new_enum, new_struct, new_struct_field, ua
+from asyncua import Client, Node, Server, new_enum_with_id, new_struct_field, new_struct_with_id, ua
 from asyncua.common.structures104 import load_enums
 from asyncua.ua.ua_binary import extensionobject_from_binary, extensionobject_to_binary
 
@@ -21,26 +21,26 @@ async def datatype_server(restore_ua_registry: Any) -> AsyncIterator[tuple[Serve
     server.set_endpoint(url)
     idx = await server.register_namespace("urn:asyncua:test:datatype-loading")
     nodes = {}
-    nodes["ReloadEnum"] = await new_enum(
+    nodes["ReloadEnum"] = await new_enum_with_id(
         server, ua.NodeId("ReloadEnum", idx), ua.QualifiedName("ReloadEnum", idx), ["Idle", "Running"]
     )
-    nodes["ReloadFlags"] = await new_enum(
+    nodes["ReloadFlags"] = await new_enum_with_id(
         server, ua.NodeId("ReloadFlags", idx), ua.QualifiedName("ReloadFlags", idx), ["Read", "Write"], option_set=True
     )
-    nodes["ReloadInner"], _ = await new_struct(
+    nodes["ReloadInner"], _ = await new_struct_with_id(
         server,
         ua.NodeId("ReloadInner", idx),
         ua.QualifiedName("ReloadInner", idx),
-        [new_struct_field("Count", ua.VariantType.Int32)],
+        [new_struct_field("Count", ua.NodeIds.Int32)],
     )
-    nodes["ReloadStruct"], encodings = await new_struct(
+    nodes["ReloadStruct"], encodings = await new_struct_with_id(
         server,
         ua.NodeId("ReloadStruct", idx),
         ua.QualifiedName("ReloadStruct", idx),
         [
-            new_struct_field("Mode", nodes["ReloadEnum"]),
-            new_struct_field("Flags", nodes["ReloadFlags"]),
-            new_struct_field("Inner", nodes["ReloadInner"]),
+            new_struct_field("Mode", nodes["ReloadEnum"].nodeid),
+            new_struct_field("Flags", nodes["ReloadFlags"].nodeid),
+            new_struct_field("Inner", nodes["ReloadInner"].nodeid),
         ],
     )
     value = ua.ExtensionObject(TypeId=encodings[0].nodeid, Body=pack("<iIi", 1, 3, 42))
@@ -156,7 +156,7 @@ async def test_reload_changed_datatype_definitions(datatype_server: tuple[Server
             await nodes[name].write_data_type_definition(definition)
         definition = await nodes["ReloadInner"].read_data_type_definition()
         assert isinstance(definition, ua.StructureDefinition)
-        definition.Fields = [new_struct_field("Count", ua.VariantType.UInt64)]
+        definition.Fields = [new_struct_field("Count", ua.NodeIds.UInt64)]
         await nodes["ReloadInner"].write_data_type_definition(definition)
         assert await client.load_data_type_definitions() == {}
         await check_loaded_value(client, nodes, first)
@@ -183,7 +183,7 @@ async def test_overwrite_self_referencing_structure(datatype_server: tuple[Serve
     server, url, nodes = datatype_server
     idx = nodes["ReloadStruct"].nodeid.NamespaceIndex
     nodeid = ua.NodeId("ReloadRecursive", idx)
-    dtype, encodings = await new_struct(
+    dtype, encodings = await new_struct_with_id(
         server, nodeid, ua.QualifiedName("ReloadRecursive", idx), [new_struct_field("Children", nodeid, array=True)]
     )
     variable = await server.nodes.objects.add_variable(

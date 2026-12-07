@@ -28,7 +28,7 @@ async def main():
         idx_a,
         "MyStruct",
         [
-            new_struct_field("Temperature", ua.VariantType.Double),
+            new_struct_field("Temperature", ua.NodeIds.Double),
         ],
     )
     node_b, _ = await new_struct(
@@ -36,7 +36,7 @@ async def main():
         idx_b,
         "MyStruct",
         [
-            new_struct_field("SerialNumber", ua.VariantType.String),
+            new_struct_field("SerialNumber", ua.NodeIds.String),
         ],
     )
 
@@ -61,7 +61,8 @@ async def main():
         var = await server.nodes.objects.add_variable(
             idx_b,
             "my_struct_b",
-            ua.Variant.extension_object(type_b(SerialNumber="SN-1234")),
+            type_b(SerialNumber="SN-1234"),
+            ua.VariantType.ExtensionObject,
         )
         value = await var.read_value()
         print("Read back:", value, type(value))

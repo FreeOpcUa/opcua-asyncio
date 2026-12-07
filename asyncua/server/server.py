@@ -665,8 +665,8 @@ class Server:
 
     async def create_custom_data_type(
         self,
-        idx: int | ua.NodeId,
-        name: str | ua.QualifiedName,
+        idx: int,
+        name: str,
         basetype: ua.NodeId | int = ua.ObjectIds.BaseDataType,
         properties: list[tuple] | None = None,
         description: str | None = None,
@@ -687,8 +687,8 @@ class Server:
 
     async def create_custom_event_type(
         self,
-        idx: int | ua.NodeId,
-        name: str | ua.QualifiedName,
+        idx: int,
+        name: str,
         basetype: ua.NodeId | int = ua.ObjectIds.BaseEventType,
         properties: list[tuple] | None = None,
     ) -> Node:
@@ -698,8 +698,8 @@ class Server:
 
     async def create_custom_object_type(
         self,
-        idx: int | ua.NodeId,
-        name: str | ua.QualifiedName,
+        idx: int,
+        name: str,
         basetype: ua.NodeId | int = ua.ObjectIds.BaseObjectType,
         properties: list[tuple] | None = None,
         variables: list[tuple] | None = None,
@@ -718,8 +718,8 @@ class Server:
 
     async def create_custom_variable_type(
         self,
-        idx: int | ua.NodeId,
-        name: str | ua.QualifiedName,
+        idx: int,
+        name: str,
         basetype: ua.NodeId | int = ua.ObjectIds.BaseVariableType,
         properties: list[tuple] | None = None,
         variables: list[tuple] | None = None,
@@ -737,8 +737,8 @@ class Server:
 
     async def _create_custom_type(
         self,
-        idx: int | ua.NodeId,
-        name: str | ua.QualifiedName,
+        idx: int,
+        name: str,
         basetype: ua.NodeId | int,
         properties: list[tuple],
         variables: list[tuple],
@@ -751,7 +751,7 @@ class Server:
     async def _add_custom_type_children(
         self,
         custom_t: Node,
-        idx: int | ua.NodeId,
+        idx: int,
         properties: list[tuple],
         variables: list[tuple],
         methods: list[tuple],

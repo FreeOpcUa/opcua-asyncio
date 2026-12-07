@@ -9,7 +9,7 @@ from .client import Client
 from .server import Server
 from .common.instantiate_util import instantiate
 from .common.statemachine import StateMachine
-from .common.structures104 import new_enum, new_struct, new_struct_field
+from .common.structures104 import new_enum, new_enum_with_id, new_struct, new_struct_field, new_struct_with_id
 from .common.subscription import DataChangeNotif, Subscription
 from .common.xmlexporter import XmlExporter
 from .crypto.uacrypto import CertProperties

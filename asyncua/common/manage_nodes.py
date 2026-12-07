@@ -4,10 +4,8 @@ High level functions to create nodes
 
 from __future__ import annotations
 
-import inspect
 import logging
-from collections.abc import Iterable
-from enum import Enum
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 import asyncua
@@ -20,200 +18,209 @@ from .node_factory import make_node
 _logger = logging.getLogger(__name__)
 
 
-def _parse_nodeid_qname(*args: Any) -> tuple[ua.NodeId, ua.QualifiedName]:
-    try:
-        if isinstance(args[0], int):
-            nodeid = ua.NodeId(0, int(args[0]))
-            qname = ua.QualifiedName(args[1], int(args[0]))
-            return nodeid, qname
-        if isinstance(args[0], ua.NodeId):
-            nodeid = args[0]
-        elif isinstance(args[0], str):
-            nodeid = ua.NodeId.from_string(args[0])
-        else:
-            raise RuntimeError()
-        if isinstance(args[1], ua.QualifiedName):
-            qname = args[1]
-        elif isinstance(args[1], str):
-            qname = ua.QualifiedName.from_string(args[1])
-        else:
-            raise RuntimeError()
-        return nodeid, qname
-    except ua.UaError:
-        raise
-    except Exception as ex:
-        raise TypeError(
-            f"This method takes either a namespace index and a string as argument or a nodeid and a qualifiedname."
-            f" Received arguments {args} and got exception {ex}"
-        )
+def _server_assigned_id(ns: int) -> ua.NodeId:
+    return ua.NodeId(0, ns)
 
 
-async def create_folder(
-    parent: asyncua.Node, nodeid: ua.NodeId | str | int, bname: ua.QualifiedName | str
-) -> asyncua.Node:
+async def create_folder(parent: asyncua.Node, ns: int, name: str) -> asyncua.Node:
     """
-    create a child node folder
-    arguments are nodeid, browsename
-    or namespace index, name
+    create a child folder; the server assigns its NodeId in namespace ns
     """
-    nodeid, qname = _parse_nodeid_qname(nodeid, bname)
+    return await create_folder_with_id(parent, _server_assigned_id(ns), ua.QualifiedName(name, ns))
+
+
+async def create_folder_with_id(parent: asyncua.Node, nodeid: ua.NodeId, bname: ua.QualifiedName) -> asyncua.Node:
     return make_node(
-        parent.session, await _create_object(parent.session, parent.nodeid, nodeid, qname, ua.ObjectIds.FolderType)
+        parent.session, await _create_object(parent.session, parent.nodeid, nodeid, bname, ua.NodeIds.FolderType)
     )
 
 
 async def create_object(
     parent: asyncua.Node,
-    nodeid: ua.NodeId | str | int,
-    bname: ua.QualifiedName | str,
-    objecttype: ua.NodeId | int | None = None,
+    ns: int,
+    name: str,
+    objecttype: ua.NodeId | None = None,
     instantiate_optional: bool = True,
 ) -> asyncua.Node:
     """
-    create a child node object
-    arguments are nodeid, browsename, [objecttype]
-    or namespace index, name, [objecttype]
-    if objectype is given (a NodeId) then the type node is instantiated inclusive its child nodes
+    create a child object; the server assigns its NodeId in namespace ns
+    if objecttype is given, the type node is instantiated including its child nodes
     """
-    nodeid, qname = _parse_nodeid_qname(nodeid, bname)
+    return await create_object_with_id(
+        parent, _server_assigned_id(ns), ua.QualifiedName(name, ns), objecttype, instantiate_optional
+    )
+
+
+async def create_object_with_id(
+    parent: asyncua.Node,
+    nodeid: ua.NodeId,
+    bname: ua.QualifiedName,
+    objecttype: ua.NodeId | None = None,
+    instantiate_optional: bool = True,
+) -> asyncua.Node:
     if objecttype is not None:
         objecttype_node = make_node(parent.session, objecttype)
-        dname = ua.LocalizedText(qname.Name)
+        dname = ua.LocalizedText(bname.Name)
         nodes = await instantiate(
-            parent, objecttype_node, nodeid, bname=qname, dname=dname, instantiate_optional=instantiate_optional
+            parent, objecttype_node, nodeid, bname=bname, dname=dname, instantiate_optional=instantiate_optional
         )
         return nodes[0]
     return make_node(
         parent.session,
-        await _create_object(parent.session, parent.nodeid, nodeid, qname, ua.ObjectIds.BaseObjectType),
+        await _create_object(parent.session, parent.nodeid, nodeid, bname, ua.NodeIds.BaseObjectType),
     )
 
 
 async def create_property(
     parent: asyncua.Node,
-    nodeid: ua.NodeId | str | int,
-    bname: ua.QualifiedName | str,
-    val: Any,
+    ns: int,
+    name: str,
+    value: Any,
     varianttype: ua.VariantType | None = None,
-    datatype: ua.NodeId | int | None = None,
+    datatype: ua.NodeId | None = None,
 ) -> asyncua.Node:
     """
-    create a child node property
-    args are nodeid, browsename, value, [variant type]
-    or idx, name, value, [variant type]
+    create a child property holding a python value; the server assigns its NodeId in namespace ns
     """
-    nodeid, qname = _parse_nodeid_qname(nodeid, bname)
-    var = val if isinstance(val, ua.Variant) else ua.Variant.from_python(val, varianttype)
-    if datatype and isinstance(datatype, int):
-        datatype = ua.NodeId(datatype, 0)
-    if datatype and not isinstance(datatype, ua.NodeId):
-        raise RuntimeError("datatype argument must be a nodeid or an int refering to a nodeid")
+    return await create_property_with_id(
+        parent,
+        _server_assigned_id(ns),
+        ua.QualifiedName(name, ns),
+        ua.Variant.from_python(value, varianttype),
+        datatype,
+    )
+
+
+async def create_property_with_id(
+    parent: asyncua.Node,
+    nodeid: ua.NodeId,
+    bname: ua.QualifiedName,
+    value: ua.Variant,
+    datatype: ua.NodeId | None = None,
+) -> asyncua.Node:
     return make_node(
         parent.session,
-        await _create_variable(parent.session, parent.nodeid, nodeid, qname, var, datatype=datatype, isproperty=True),
+        await _create_variable(parent.session, parent.nodeid, nodeid, bname, value, datatype=datatype, isproperty=True),
     )
 
 
 async def create_variable(
     parent: asyncua.Node,
-    nodeid: ua.NodeId | str | int,
-    bname: ua.QualifiedName | str,
-    val: Any,
+    ns: int,
+    name: str,
+    value: Any,
     varianttype: ua.VariantType | None = None,
-    datatype: ua.NodeId | int | None = None,
+    datatype: ua.NodeId | None = None,
 ) -> asyncua.Node:
     """
-    create a child node variable
-    args are nodeid, browsename, value, [variant type], [data type]
-    or idx, name, value, [variant type], [data type]
+    create a child variable holding a python value; the server assigns its NodeId in namespace ns
     """
-    nodeid, qname = _parse_nodeid_qname(nodeid, bname)
-    var = val if isinstance(val, ua.Variant) else ua.Variant.from_python(val, varianttype)
-    if datatype and isinstance(datatype, int):
-        datatype = ua.NodeId(datatype, 0)
-    if datatype and not isinstance(datatype, ua.NodeId):
-        raise RuntimeError("datatype argument must be a nodeid or an int refering to a nodeid")
-
-    return make_node(
-        parent.session,
-        await _create_variable(parent.session, parent.nodeid, nodeid, qname, var, datatype=datatype, isproperty=False),
+    return await create_variable_with_id(
+        parent,
+        _server_assigned_id(ns),
+        ua.QualifiedName(name, ns),
+        ua.Variant.from_python(value, varianttype),
+        datatype,
     )
 
 
-async def create_variable_type(
+async def create_variable_with_id(
     parent: asyncua.Node,
-    nodeid: ua.NodeId | str | int,
-    bname: ua.QualifiedName | str,
-    datatype: ua.NodeId | int,
+    nodeid: ua.NodeId,
+    bname: ua.QualifiedName,
+    value: ua.Variant,
+    datatype: ua.NodeId | None = None,
 ) -> asyncua.Node:
-    """
-    Create a new variable type
-    args are nodeid, browsename and datatype
-    or idx, name and data type
-    """
-    nodeid, qname = _parse_nodeid_qname(nodeid, bname)
-    if datatype and isinstance(datatype, int):
-        datatype = ua.NodeId(datatype, 0)
-    if datatype and not isinstance(datatype, ua.NodeId):
-        raise RuntimeError(f"Data type argument must be a nodeid or an int refering to a nodeid, received: {datatype}")
     return make_node(
-        parent.session, await _create_variable_type(parent.session, parent.nodeid, nodeid, qname, datatype)
+        parent.session,
+        await _create_variable(
+            parent.session, parent.nodeid, nodeid, bname, value, datatype=datatype, isproperty=False
+        ),
+    )
+
+
+async def create_variable_type(parent: asyncua.Node, ns: int, name: str, datatype: ua.NodeId) -> asyncua.Node:
+    """
+    create a new variable type; the server assigns its NodeId in namespace ns
+    """
+    return await create_variable_type_with_id(parent, _server_assigned_id(ns), ua.QualifiedName(name, ns), datatype)
+
+
+async def create_variable_type_with_id(
+    parent: asyncua.Node, nodeid: ua.NodeId, bname: ua.QualifiedName, datatype: ua.NodeId
+) -> asyncua.Node:
+    return make_node(
+        parent.session, await _create_variable_type(parent.session, parent.nodeid, nodeid, bname, datatype)
     )
 
 
 async def create_reference_type(
     parent: asyncua.Node,
-    nodeid: ua.NodeId | str | int,
-    bname: ua.QualifiedName | str | int,
+    ns: int,
+    name: str,
     symmetric: bool = True,
     inversename: str | None = None,
 ) -> asyncua.Node:
     """
-    Create a new reference type
-    args are nodeid and browsename
-    or idx and name
+    create a new reference type; the server assigns its NodeId in namespace ns
     """
-    nodeid, qname = _parse_nodeid_qname(nodeid, bname)
-    return make_node(
-        parent.session,
-        await _create_reference_type(parent.session, parent.nodeid, nodeid, qname, symmetric, inversename),
+    return await create_reference_type_with_id(
+        parent, _server_assigned_id(ns), ua.QualifiedName(name, ns), symmetric, inversename
     )
 
 
-async def create_object_type(
-    parent: asyncua.Node, nodeid: ua.NodeId | str | int, bname: ua.QualifiedName | str
+async def create_reference_type_with_id(
+    parent: asyncua.Node,
+    nodeid: ua.NodeId,
+    bname: ua.QualifiedName,
+    symmetric: bool = True,
+    inversename: str | None = None,
+) -> asyncua.Node:
+    return make_node(
+        parent.session,
+        await _create_reference_type(parent.session, parent.nodeid, nodeid, bname, symmetric, inversename),
+    )
+
+
+async def create_object_type(parent: asyncua.Node, ns: int, name: str) -> asyncua.Node:
+    """
+    create a new object type; the server assigns its NodeId in namespace ns
+    """
+    return await create_object_type_with_id(parent, _server_assigned_id(ns), ua.QualifiedName(name, ns))
+
+
+async def create_object_type_with_id(parent: asyncua.Node, nodeid: ua.NodeId, bname: ua.QualifiedName) -> asyncua.Node:
+    return make_node(parent.session, await _create_object_type(parent.session, parent.nodeid, nodeid, bname))
+
+
+async def create_method(
+    parent: asyncua.Node,
+    ns: int,
+    name: str,
+    callback: Callable[..., Any],
+    inputs: Sequence[ua.Argument] = (),
+    outputs: Sequence[ua.Argument] = (),
 ) -> asyncua.Node:
     """
-    Create a new object type to be instantiated in address space.
-    arguments are nodeid, browsename
-    or namespace index, name
+    create a child method, only possible on server side; the server assigns its NodeId in namespace ns
+    inputs and outputs describe the arguments the method takes and returns.
+    the callback receives the parent nodeid then the input variants and returns a list of variants
     """
-    nodeid, qname = _parse_nodeid_qname(nodeid, bname)
-    return make_node(parent.session, await _create_object_type(parent.session, parent.nodeid, nodeid, qname))
+    return await create_method_with_id(
+        parent, _server_assigned_id(ns), ua.QualifiedName(name, ns), callback, inputs, outputs
+    )
 
 
-async def create_method(parent: asyncua.Node, *args: Any) -> asyncua.Node:
-    """
-    create a child method object
-    This is only possible on server side!!
-    args are nodeid, browsename, method_to_be_called, [input argument types], [output argument types]
-    or idx, name, method_to_be_called, [input argument types], [output argument types]
-    if argument types is specified, child nodes advertising what arguments the method uses and returns will be created
-    a callback is a method accepting the nodeid of the parent as first argument and variants after.
-    returns a list of variants
-    """
+async def create_method_with_id(
+    parent: asyncua.Node,
+    nodeid: ua.NodeId,
+    bname: ua.QualifiedName,
+    callback: Callable[..., Any],
+    inputs: Sequence[ua.Argument] = (),
+    outputs: Sequence[ua.Argument] = (),
+) -> asyncua.Node:
     _logger.info("create_method %r", parent)
-    nodeid, qname = _parse_nodeid_qname(*args[:2])
-    callback = args[2]
-    if len(args) > 3:
-        inputs = args[3]
-    else:
-        inputs = []
-    if len(args) > 4:
-        outputs = args[4]
-    else:
-        outputs = []
-    return make_node(parent.session, await _create_method(parent, nodeid, qname, callback, inputs, outputs))
+    return make_node(parent.session, await _create_method(parent, nodeid, bname, callback, inputs, outputs))
 
 
 async def _create_object(
@@ -221,7 +228,7 @@ async def _create_object(
     parentnodeid: ua.NodeId,
     nodeid: ua.NodeId,
     qname: ua.QualifiedName,
-    objecttype: ua.NodeId | int,
+    objecttype: ua.NodeId,
 ) -> ua.NodeId:
     addnode = ua.AddNodesItem()
     addnode.RequestedNewNodeId = nodeid
@@ -232,10 +239,7 @@ async def _create_object(
     else:
         addnode.ReferenceTypeId = ua.NodeId(ua.ObjectIds.HasComponent)
     addnode.NodeClass = ua.NodeClass.Object
-    if isinstance(objecttype, int):
-        addnode.TypeDefinition = ua.NodeId(objecttype)
-    else:
-        addnode.TypeDefinition = objecttype
+    addnode.TypeDefinition = objecttype
     attrs = ua.ObjectAttributes()
     attrs.EventNotifier = 0
     attrs.Description = ua.LocalizedText(qname.Name)
@@ -382,18 +386,19 @@ async def _create_variable_type(
     return results[0].AddedNodeId
 
 
-async def create_data_type(
+async def create_data_type(parent: asyncua.Node, ns: int, name: str, description: str | None = None) -> asyncua.Node:
+    """
+    create a new data type; the server assigns its NodeId in namespace ns
+    """
+    return await create_data_type_with_id(parent, _server_assigned_id(ns), ua.QualifiedName(name, ns), description)
+
+
+async def create_data_type_with_id(
     parent: asyncua.Node,
-    nodeid: ua.NodeId | str | int,
-    bname: ua.QualifiedName | str,
+    nodeid: ua.NodeId,
+    qname: ua.QualifiedName,
     description: str | None = None,
 ) -> asyncua.Node:
-    """
-    Create a new data type to be used in new variables, etc ..
-    arguments are nodeid, browsename
-    or namespace index, name
-    """
-    nodeid, qname = _parse_nodeid_qname(nodeid, bname)
     addnode = ua.AddNodesItem()
     addnode.RequestedNewNodeId = nodeid
     addnode.BrowseName = qname
@@ -428,15 +433,10 @@ async def create_data_type(
     return make_node(parent.session, new_node_id)
 
 
-async def create_encoding(
-    parent: asyncua.Node, nodeid: ua.NodeId | str | int, bname: ua.QualifiedName | str
-) -> asyncua.Node:
+async def create_encoding(parent: asyncua.Node, nodeid: ua.NodeId, qname: ua.QualifiedName) -> asyncua.Node:
     """
     Create a new encoding object to be instantiated in address space.
-    arguments are nodeid, browsename
-    or namespace index, name
     """
-    nodeid, qname = _parse_nodeid_qname(nodeid, bname)
     if qname.NamespaceIndex != 0:
         raise ua.UaError("Encoding QualigiedName index must be 0")
     return make_node(parent.session, await _create_encoding(parent.session, parent.nodeid, nodeid, qname))
@@ -470,9 +470,9 @@ async def _create_method(
     parent: asyncua.Node,
     nodeid: ua.NodeId,
     qname: ua.QualifiedName,
-    callback: Any,
-    inputs: list[Any],
-    outputs: list[Any],
+    callback: Callable[..., Any],
+    inputs: Sequence[ua.Argument],
+    outputs: Sequence[ua.Argument],
 ) -> ua.NodeId:
     addnode = ua.AddNodesItem()
     addnode.RequestedNewNodeId = nodeid
@@ -493,51 +493,26 @@ async def _create_method(
     results[0].StatusCode.check()
     method = make_node(parent.session, results[0].AddedNodeId)
     if inputs:
-        prob = await create_property(
+        prob = await create_property_with_id(
             method,
             ua.NodeId(NamespaceIndex=method.nodeid.NamespaceIndex),
             ua.QualifiedName("InputArguments", 0),
-            [_vtype_to_argument(vtype) for vtype in inputs],
-            varianttype=ua.VariantType.ExtensionObject,
-            datatype=ua.ObjectIds.Argument,
+            ua.Variant.array(ua.VariantType.ExtensionObject, inputs),
+            datatype=ua.NodeIds.Argument,
         )
         await prob.set_modelling_rule(True)
     if outputs:
-        prob = await create_property(
+        prob = await create_property_with_id(
             method,
             ua.NodeId(NamespaceIndex=method.nodeid.NamespaceIndex),
             ua.QualifiedName("OutputArguments", 0),
-            [_vtype_to_argument(vtype) for vtype in outputs],
-            varianttype=ua.VariantType.ExtensionObject,
-            datatype=ua.ObjectIds.Argument,
+            ua.Variant.array(ua.VariantType.ExtensionObject, outputs),
+            datatype=ua.NodeIds.Argument,
         )
         await prob.set_modelling_rule(True)
     if hasattr(parent.session, "add_method_callback"):
         parent.session.add_method_callback(method.nodeid, callback)
     return results[0].AddedNodeId
-
-
-def _vtype_to_argument(vtype: Any) -> ua.Argument:
-    if isinstance(vtype, ua.Argument):
-        return vtype
-    arg = ua.Argument()
-    if isinstance(vtype, list | tuple) and len(vtype) > 0:
-        vtype = vtype[0]
-    if hasattr(vtype, "data_type"):
-        arg.DataType = vtype.data_type
-    elif inspect.isclass(vtype) and issubclass(vtype, Enum):
-        arg.DataType = ua.enums_datatypes[vtype]
-    elif isinstance(vtype, ua.VariantType):
-        arg.DataType = ua.NodeId(vtype.value)
-    elif isinstance(vtype, ua.NodeId):
-        arg.DataType = vtype
-    elif hasattr(vtype, "nodeid"):  # NodeId case but we cannot import Node object here
-        arg.DataType = vtype.nodeid
-    elif hasattr(vtype, "__name__") and hasattr(ua.VariantType, vtype.__name__):
-        arg.DataType = ua.NodeId(ua.VariantType[vtype.__name__].value)
-    else:
-        arg.DataType = ua.NodeId(vtype)
-    return arg
 
 
 def _guess_datatype(variant: ua.Variant) -> ua.NodeId:

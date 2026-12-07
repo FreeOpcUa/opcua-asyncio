@@ -117,9 +117,10 @@ is created and, similar to the objects and variables, registered on the server. 
 also be possible to register a undecorated function on the server, but in this case the
 conversion from and to UA Variant types would be up to us.
 
-Passing only a :class:`~asyncua.ua.VariantType` per argument, as above, gives the arguments
-no names, so clients such as UaExpert show them without a label. To give arguments a name and
-a description, pass :class:`~asyncua.ua.Argument` instances instead:
+Arguments are described with :class:`~asyncua.ua.Argument` instances. :meth:`~asyncua.ua.Argument.scalar`
+and :meth:`~asyncua.ua.Argument.array`, as above, only set the data type, so clients such as UaExpert show
+the arguments without a label. To give arguments a name and a description, build the
+:class:`~asyncua.ua.Argument` yourself:
 
 .. code-block:: python
 
@@ -135,7 +136,7 @@ a description, pass :class:`~asyncua.ua.Argument` instances instead:
         ValueRank=-1,
         Description=ua.LocalizedText("Twice the input value"),
     )
-    await server.nodes.objects.add_method(
+    await server.nodes.objects.add_method_with_id(
         ua.NodeId("ServerMethod", idx),
         ua.QualifiedName("ServerMethod", idx),
         func,
@@ -143,7 +144,9 @@ a description, pass :class:`~asyncua.ua.Argument` instances instead:
         [result_arg],
     )
 
-Both forms can be mixed in the same list.
+:meth:`~asyncua.common.node.Node.add_method_with_id` takes the NodeId and browse name of the new method;
+:meth:`~asyncua.common.node.Node.add_method` takes a namespace index and a name and lets the server
+assign the NodeId.
 
 Starting the Server
 ===================

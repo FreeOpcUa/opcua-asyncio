@@ -40,6 +40,7 @@ from ..ua.uatypes import (
     Int32,
     LocalizedText,
     NodeId,
+    QualifiedName,
     StatusCode,
     String,
     UInt16,
@@ -420,8 +421,10 @@ class ReaderGroup(PubSubInformationModel):
             Variant(self._cfg.MaxNetworkMessageSize, VariantType.UInt32),
         )
         if self._node is not None:
-            await self._node.add_variable(
-                NodeId(NamespaceIndex=Int16(1)), "0:SecurityGroupId", self._cfg.SecurityGroupId
+            await self._node.add_variable_with_id(
+                NodeId(NamespaceIndex=Int16(1)),
+                QualifiedName("SecurityGroupId", 0),
+                Variant.from_python(self._cfg.SecurityGroupId),
             )
         else:
             logger.warning("self._node is None, cannot add variable")

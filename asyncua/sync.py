@@ -988,49 +988,93 @@ class SyncNode:
     @syncmethod
     def add_variable(
         self,
-        nodeid: ua.NodeId | str,
-        bname: ua.QualifiedName | str,
-        val: Any,
+        ns: int,
+        name: str,
+        value: Any,
         varianttype: ua.VariantType | None = None,
-        datatype: ua.NodeId | int | None = None,
+        datatype: ua.NodeId | None = None,
+    ) -> SyncNode: ...
+
+    @syncmethod
+    def add_variable_with_id(
+        self, nodeid: ua.NodeId, bname: ua.QualifiedName, value: ua.Variant, datatype: ua.NodeId | None = None
     ) -> SyncNode: ...
 
     @syncmethod
     def add_property(
         self,
-        nodeid: ua.NodeId | str,
-        bname: ua.QualifiedName | str,
-        val: Any,
+        ns: int,
+        name: str,
+        value: Any,
         varianttype: ua.VariantType | None = None,
-        datatype: ua.NodeId | int | None = None,
+        datatype: ua.NodeId | None = None,
+    ) -> SyncNode: ...
+
+    @syncmethod
+    def add_property_with_id(
+        self, nodeid: ua.NodeId, bname: ua.QualifiedName, value: ua.Variant, datatype: ua.NodeId | None = None
     ) -> SyncNode: ...
 
     @syncmethod
     def add_object(
+        self, ns: int, name: str, objecttype: ua.NodeId | None = None, instantiate_optional: bool = True
+    ) -> SyncNode: ...
+
+    @syncmethod
+    def add_object_with_id(
         self,
-        nodeid: ua.NodeId | str,
-        bname: ua.QualifiedName | str,
-        objecttype: int | None = None,
+        nodeid: ua.NodeId,
+        bname: ua.QualifiedName,
+        objecttype: ua.NodeId | None = None,
         instantiate_optional: bool = True,
     ) -> SyncNode: ...
 
     @syncmethod
-    def add_object_type(self, nodeid: ua.NodeId | str, bname: ua.QualifiedName | str) -> SyncNode: ...
+    def add_object_type(self, ns: int, name: str) -> SyncNode: ...
 
     @syncmethod
-    def add_variable_type(
-        self, nodeid: ua.NodeId | str, bname: ua.QualifiedName | str, datatype: ua.NodeId | int
+    def add_object_type_with_id(self, nodeid: ua.NodeId, bname: ua.QualifiedName) -> SyncNode: ...
+
+    @syncmethod
+    def add_variable_type(self, ns: int, name: str, datatype: ua.NodeId) -> SyncNode: ...
+
+    @syncmethod
+    def add_variable_type_with_id(
+        self, nodeid: ua.NodeId, bname: ua.QualifiedName, datatype: ua.NodeId
     ) -> SyncNode: ...
 
     @syncmethod
-    def add_folder(self, nodeid: ua.NodeId | str, bname: ua.QualifiedName | str) -> SyncNode: ...
+    def add_folder(self, ns: int, name: str) -> SyncNode: ...
 
     @syncmethod
-    def add_method(self, *args: Any) -> SyncNode: ...
+    def add_folder_with_id(self, nodeid: ua.NodeId, bname: ua.QualifiedName) -> SyncNode: ...
 
     @syncmethod
-    def add_data_type(
-        self, nodeid: ua.NodeId | str, bname: ua.QualifiedName | str, description: str | None = None
+    def add_method(
+        self,
+        ns: int,
+        name: str,
+        callback: Callable[..., Any],
+        inputs: Sequence[ua.Argument] = (),
+        outputs: Sequence[ua.Argument] = (),
+    ) -> SyncNode: ...
+
+    @syncmethod
+    def add_method_with_id(
+        self,
+        nodeid: ua.NodeId,
+        bname: ua.QualifiedName,
+        callback: Callable[..., Any],
+        inputs: Sequence[ua.Argument] = (),
+        outputs: Sequence[ua.Argument] = (),
+    ) -> SyncNode: ...
+
+    @syncmethod
+    def add_data_type(self, ns: int, name: str, description: str | None = None) -> SyncNode: ...
+
+    @syncmethod
+    def add_data_type_with_id(
+        self, nodeid: ua.NodeId, bname: ua.QualifiedName, description: str | None = None
     ) -> SyncNode: ...
 
     @syncmethod
@@ -1104,11 +1148,12 @@ class SyncNode:
 
     @syncmethod
     def add_reference_type(
-        self,
-        nodeid: ua.NodeId | str,
-        bname: ua.QualifiedName | str,
-        symmetric: bool = True,
-        inversename: str | None = None,
+        self, ns: int, name: str, symmetric: bool = True, inversename: str | None = None
+    ) -> SyncNode: ...
+
+    @syncmethod
+    def add_reference_type_with_id(
+        self, nodeid: ua.NodeId, bname: ua.QualifiedName, symmetric: bool = True, inversename: str | None = None
     ) -> SyncNode: ...
 
     @syncmethod
@@ -1323,30 +1368,49 @@ class DataTypeDictionaryBuilder:
 
 def new_struct_field(
     name: str,
-    dtype: ua.NodeId | SyncNode | ua.VariantType,
+    datatype: ua.NodeId,
     array: bool = False,
     optional: bool = False,
     description: str = "",
 ) -> ua.StructureField:
-    if isinstance(dtype, SyncNode):
-        dtype = dtype.aio_obj
-    return common.structures104.new_struct_field(name, dtype, array, optional, description)
+    return common.structures104.new_struct_field(name, datatype, array, optional, description)
 
 
 @syncfunc(aio_func=common.structures104.new_enum)
 def new_enum(
     server: Server | Client,
-    idx: int | ua.NodeId,
-    name: str | ua.QualifiedName,
-    values: list[str],
-    optional: bool = False,
+    ns: int,
+    name: str,
+    fields: list[str | ua.EnumField],
+    option_set: bool = False,
+) -> SyncNode: ...
+
+
+@syncfunc(aio_func=common.structures104.new_enum_with_id)
+def new_enum_with_id(
+    server: Server | Client,
+    nodeid: ua.NodeId,
+    bname: ua.QualifiedName,
+    fields: list[str | ua.EnumField],
+    option_set: bool = False,
 ) -> SyncNode: ...
 
 
 @syncfunc(aio_func=common.structures104.new_struct)
 def new_struct(
     server: Server | Client,
-    idx: int | ua.NodeId,
-    name: int | ua.QualifiedName,
+    ns: int,
+    name: str,
     fields: list[ua.StructureField],
+    is_union: bool = False,
+) -> tuple[SyncNode, list[SyncNode]]: ...
+
+
+@syncfunc(aio_func=common.structures104.new_struct_with_id)
+def new_struct_with_id(
+    server: Server | Client,
+    nodeid: ua.NodeId,
+    bname: ua.QualifiedName,
+    fields: list[ua.StructureField],
+    is_union: bool = False,
 ) -> tuple[SyncNode, list[SyncNode]]: ...

@@ -138,7 +138,13 @@ async def test_xml_method(opc, tmpdir):
     await opc.opc.register_namespace("foo")
     await opc.opc.register_namespace("bar")
     o = await opc.opc.nodes.objects.add_object(2, "xmlexportmethod")
-    m = await o.add_method(2, "callme", func, [ua.VariantType.Double, ua.VariantType.String], [ua.VariantType.Float])
+    m = await o.add_method(
+        2,
+        "callme",
+        func,
+        [ua.Argument.scalar(ua.NodeIds.Double), ua.Argument.scalar(ua.NodeIds.String)],
+        [ua.Argument.scalar(ua.NodeIds.Float)],
+    )
     # set an arg dimension to a list to test list export
     inputs = await m.get_child("InputArguments")
     val = await inputs.read_value()
@@ -203,7 +209,7 @@ async def test_xml_ns(opc, tmpdir):
     vnew = await onew.add_variable(new_ns, "xmlns_new_var", 9.99)
     o_no_export = await opc.opc.nodes.objects.add_object(ref_ns, "xmlns_parent")
     v_no_parent = await o_no_export.add_variable(new_ns, "xmlns_new_var_no_parent", 9.99)
-    o_bname = await onew.add_object(f"ns={new_ns};i=4000", f"{bname_ns}:BNAME")
+    o_bname = await onew.add_object_with_id(ua.NodeId(4000, new_ns), ua.QualifiedName("BNAME", bname_ns))
     nodes = [o, onew, vnew, v_no_parent, o_bname]
     tmp_path = tmpdir.join("tmp_test_export-ns.xml").strpath
     await opc.opc.export_xml(nodes, tmp_path, export_values=True)
@@ -644,7 +650,7 @@ async def test_xml_ext_obj_array(opc, tmpdir):
 
 async def test_xml_enum(opc, tmpdir):
     o = await opc.opc.nodes.objects.add_variable(
-        2, "xmlenum", 0, varianttype=ua.VariantType.Int32, datatype=ua.ObjectIds.ApplicationType
+        2, "xmlenum", 0, varianttype=ua.VariantType.Int32, datatype=ua.NodeIds.ApplicationType
     )
     await _test_xml_var_type(opc, tmpdir, o, "enum")
     await opc.opc.delete_nodes([o])
@@ -652,7 +658,7 @@ async def test_xml_enum(opc, tmpdir):
 
 async def test_xml_enumvalues(opc, tmpdir):
     o = await opc.opc.nodes.objects.add_variable(
-        2, "xmlenumvalues", 0, varianttype=ua.VariantType.UInt32, datatype=ua.ObjectIds.AttributeWriteMask
+        2, "xmlenumvalues", 0, varianttype=ua.VariantType.UInt32, datatype=ua.NodeIds.AttributeWriteMask
     )
     await _test_xml_var_type(opc, tmpdir, o, "enumvalues")
     await opc.opc.delete_nodes([o])
@@ -778,7 +784,9 @@ async def _test_xml_var_type(opc, tmpdir, node: Node, typename: str, test_equali
 )
 async def test_xml_var_with_abstract_datatype(opc, tmpdir, datatype, value):
     idx = await opc.opc.register_namespace("http://examples.freeopcua.github.io/abstract_datatype")
-    o = await opc.opc.nodes.objects.add_variable(idx, "abstract_datatype", value, datatype=ua.NodeId(datatype))
+    o = await opc.opc.nodes.objects.add_variable_with_id(
+        ua.NodeId(NamespaceIndex=idx), ua.QualifiedName("abstract_datatype", idx), value, datatype=ua.NodeId(datatype)
+    )
     await _test_xml_var_type(opc, tmpdir, o, "abstract_datatype")
     await opc.opc.delete_nodes([o])
 
@@ -786,13 +794,13 @@ async def test_xml_var_with_abstract_datatype(opc, tmpdir, datatype, value):
 async def test_xml_var_with_abstract_datatype_custom_struct(opc, tmpdir):
     idx = await opc.opc.register_namespace("http://examples.freeopcua.github.io/abstract_datatype")
     name = f"MyAbstractDatatypeStruct{type(opc.opc).__name__}"
-    struct, _ = await new_struct(opc.opc, idx, name, [new_struct_field("MyInt32", ua.VariantType.Int32)])
+    struct, _ = await new_struct(opc.opc, idx, name, [new_struct_field("MyInt32", ua.NodeIds.Int32)])
     await opc.opc.load_data_type_definitions()
     o = await opc.opc.nodes.objects.add_variable(
         idx,
         "abstract_datatype_struct",
-        ua.Variant.from_python(ua.get_type(struct.nodeid)(MyInt32=5)),
-        datatype=ua.NodeId(ua.ObjectIds.BaseDataType),
+        ua.get_type(struct.nodeid)(MyInt32=5),
+        datatype=ua.NodeIds.BaseDataType,
     )
     await _test_xml_var_type(opc, tmpdir, o, "abstract_datatype_struct")
     await opc.opc.delete_nodes([o])
@@ -820,8 +828,8 @@ async def test_xml_union(opc, tmpdir):
         idx,
         "MyUnionStruct2",
         [
-            new_struct_field("MyString", ua.VariantType.String),
-            new_struct_field("MyInt64", ua.VariantType.Int64),
+            new_struct_field("MyString", ua.NodeIds.String),
+            new_struct_field("MyInt64", ua.NodeIds.Int64),
         ],
         is_union=True,
     )
@@ -840,7 +848,7 @@ async def test_xml_union(opc, tmpdir):
 
 async def test_xml_struct_fields(opc, tmpdir):
     idx = 1
-    field = new_struct_field("int_value", ua.VariantType.Int64, description="My nice description.")
+    field = new_struct_field("int_value", ua.NodeIds.Int64, description="My nice description.")
     my_struct, _ = await new_struct(
         opc.opc,
         idx,
@@ -868,8 +876,8 @@ async def test_xml_struct_optional(opc, tmpdir):
         idx,
         "MyOptionalStruct2",
         [
-            new_struct_field("MyString", ua.VariantType.String, optional=True),
-            new_struct_field("MyInt64", ua.VariantType.Int64, optional=True),
+            new_struct_field("MyString", ua.NodeIds.String, optional=True),
+            new_struct_field("MyInt64", ua.NodeIds.Int64, optional=True),
         ],
     )
     tmp_path = tmpdir.join("export-optional.xml").strpath
@@ -892,12 +900,12 @@ async def test_xml_struct_optional_fields_unset_with_value(opc, tmpdir):
         opc.opc,
         idx,
         "MyOptionalUnsetStruct",
-        [new_struct_field("MyInt32", ua.VariantType.Int32)]
-        + [new_struct_field(f"My{kind}", getattr(ua.VariantType, kind), optional=True) for kind in kinds],
+        [new_struct_field("MyInt32", ua.NodeIds.Int32)]
+        + [new_struct_field(f"My{kind}", getattr(ua.NodeIds, kind), optional=True) for kind in kinds],
     )
     await opc.opc.load_data_type_definitions()
     valnode = await opc.opc.nodes.objects.add_variable(
-        idx, "my_optional_unset", ua.Variant.extension_object(ua.MyOptionalUnsetStruct(MyInt32=1))
+        idx, "my_optional_unset", ua.MyOptionalUnsetStruct(MyInt32=1), ua.VariantType.ExtensionObject
     )
     node2 = await _test_xml_var_type(opc, tmpdir, valnode, "optional_unset")
     await opc.opc.delete_nodes([node2])
@@ -910,12 +918,12 @@ async def test_xml_struct_with_value(opc, tmpdir):
         idx,
         "MyStructWithValue",
         [
-            new_struct_field("int_value", ua.VariantType.Int64, optional=False),
+            new_struct_field("int_value", ua.NodeIds.Int64, optional=False),
         ],
     )
     await opc.opc.load_data_type_definitions()
     valnode = await opc.opc.nodes.objects.add_variable(
-        idx, "my_struct", ua.Variant.extension_object(ua.MyStructWithValue())
+        idx, "my_struct", ua.MyStructWithValue(), ua.VariantType.ExtensionObject
     )
 
     new_value = ua.MyStructWithValue()
@@ -944,13 +952,13 @@ async def test_xml_struct_bytestring_fields(opc, tmpdir):
         idx,
         "MyBytesStruct",
         [
-            new_struct_field("MyBytes", ua.VariantType.ByteString),
-            new_struct_field("MyBytesList", ua.VariantType.ByteString, array=True),
+            new_struct_field("MyBytes", ua.NodeIds.ByteString),
+            new_struct_field("MyBytesList", ua.NodeIds.ByteString, array=True),
         ],
     )
     await opc.opc.load_data_type_definitions()
     value = ua.MyBytesStruct(MyBytes=b"\x00\xffab", MyBytesList=[b"cd", b"\x01\x02"])
-    valnode = await opc.opc.nodes.objects.add_variable(idx, "my_bytes_struct", ua.Variant.extension_object(value))
+    valnode = await opc.opc.nodes.objects.add_variable(idx, "my_bytes_struct", value, ua.VariantType.ExtensionObject)
     node2 = await _test_xml_var_type(opc, tmpdir, valnode, "struct_bytestring")
     assert (await node2.read_value()) == value
     await opc.opc.delete_nodes([node2])
@@ -963,8 +971,8 @@ async def test_xml_struct_with_struct_array_field(opc, tmpdir):
         idx,
         "MyArrayItem",
         [
-            new_struct_field("A", ua.VariantType.Int32),
-            new_struct_field("Names", ua.VariantType.String, array=True),
+            new_struct_field("A", ua.NodeIds.Int32),
+            new_struct_field("Names", ua.NodeIds.String, array=True),
         ],
     )
     await new_struct(
@@ -972,8 +980,8 @@ async def test_xml_struct_with_struct_array_field(opc, tmpdir):
         idx,
         "MyArrayHolder",
         [
-            new_struct_field("Items", item, array=True),
-            new_struct_field("Single", item),
+            new_struct_field("Items", item.nodeid, array=True),
+            new_struct_field("Single", item.nodeid),
         ],
     )
     await opc.opc.load_data_type_definitions()
@@ -981,7 +989,7 @@ async def test_xml_struct_with_struct_array_field(opc, tmpdir):
         Items=[ua.MyArrayItem(A=1, Names=["x", "y"]), ua.MyArrayItem(A=2, Names=["z"])],
         Single=ua.MyArrayItem(A=3, Names=["w"]),
     )
-    valnode = await opc.opc.nodes.objects.add_variable(idx, "my_array_holder", ua.Variant.extension_object(value))
+    valnode = await opc.opc.nodes.objects.add_variable(idx, "my_array_holder", value, ua.VariantType.ExtensionObject)
     node2 = await _test_xml_var_type(opc, tmpdir, valnode, "struct_with_struct_array")
     assert (await node2.read_value()) == value
     await opc.opc.delete_nodes([node2])
@@ -994,8 +1002,8 @@ async def test_xml_struct_guid_fields(opc, tmpdir):
         idx,
         "MyGuidStruct",
         [
-            new_struct_field("MyGuid", ua.VariantType.Guid),
-            new_struct_field("MyOptGuid", ua.VariantType.Guid, optional=True),
+            new_struct_field("MyGuid", ua.NodeIds.Guid),
+            new_struct_field("MyOptGuid", ua.NodeIds.Guid, optional=True),
         ],
     )
     await opc.opc.load_data_type_definitions()
@@ -1003,7 +1011,7 @@ async def test_xml_struct_guid_fields(opc, tmpdir):
         MyGuid=uuid.UUID("72962b91-fa75-4ae6-8d28-b404dc7daf63"),
         MyOptGuid=uuid.UUID("00000000-0000-0000-0000-000000000007"),
     )
-    valnode = await opc.opc.nodes.objects.add_variable(idx, "my_guid_struct", ua.Variant.extension_object(value))
+    valnode = await opc.opc.nodes.objects.add_variable(idx, "my_guid_struct", value, ua.VariantType.ExtensionObject)
     node2 = await _test_xml_var_type(opc, tmpdir, valnode, "struct_guid")
     assert (await node2.read_value()) == value
     await opc.opc.delete_nodes([node2])
@@ -1024,9 +1032,9 @@ async def test_xml_struct_statuscode_fields(opc, tmpdir):
         idx,
         "MyStatusCodeStruct",
         [
-            new_struct_field("MyStatus", ua.VariantType.StatusCode),
-            new_struct_field("MyGoodStatus", ua.VariantType.StatusCode),
-            new_struct_field("MyOptStatus", ua.VariantType.StatusCode, optional=True),
+            new_struct_field("MyStatus", ua.NodeIds.StatusCode),
+            new_struct_field("MyGoodStatus", ua.NodeIds.StatusCode),
+            new_struct_field("MyOptStatus", ua.NodeIds.StatusCode, optional=True),
         ],
     )
     await opc.opc.load_data_type_definitions()
@@ -1036,7 +1044,7 @@ async def test_xml_struct_statuscode_fields(opc, tmpdir):
         MyOptStatus=ua.StatusCode(ua.StatusCodes.UncertainInitialValue),
     )
     valnode = await opc.opc.nodes.objects.add_variable(
-        idx, "my_statuscode_struct", ua.Variant(value, ua.VariantType.ExtensionObject)
+        idx, "my_statuscode_struct", value, ua.VariantType.ExtensionObject
     )
     node2 = await _test_xml_var_type(opc, tmpdir, valnode, "struct_statuscode")
     assert (await node2.read_value()) == value
@@ -1058,7 +1066,7 @@ async def test_xml_struct_in_struct_with_value(opc, tmpdir):
         idx,
         "MyInnerStruct",
         [
-            new_struct_field("int_value", ua.VariantType.Int64, optional=False),
+            new_struct_field("int_value", ua.NodeIds.Int64, optional=False),
         ],
     )
     outer_struct, _ = await new_struct(
@@ -1066,12 +1074,12 @@ async def test_xml_struct_in_struct_with_value(opc, tmpdir):
         idx,
         "MyOuterStruct",
         [
-            new_struct_field("inner_struct_value", inner_struct, optional=False),
+            new_struct_field("inner_struct_value", inner_struct.nodeid, optional=False),
         ],
     )
     await opc.opc.load_data_type_definitions()
     valnode = await opc.opc.nodes.objects.add_variable(
-        idx, "my_outer_struct", ua.Variant.extension_object(ua.MyOuterStruct())
+        idx, "my_outer_struct", ua.MyOuterStruct(), ua.VariantType.ExtensionObject
     )
 
     new_value = ua.MyOuterStruct()
@@ -1097,7 +1105,9 @@ async def test_xml_struct_in_struct_with_value(opc, tmpdir):
 async def test_basetype_alias(opc):
     idx = 1
     # Alias double
-    _ = await opc.opc.get_node(ua.NodeId(11)).add_data_type(ua.NodeId(NamespaceIndex=idx), "4:MyDouble")
+    _ = await opc.opc.get_node(ua.NodeId(11)).add_data_type_with_id(
+        ua.NodeId(NamespaceIndex=idx), ua.QualifiedName("MyDouble", 4)
+    )
     await opc.opc.load_data_type_definitions()
     assert ua.MyDouble(4.0) == ua.Double(4.0)
 

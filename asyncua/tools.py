@@ -671,8 +671,8 @@ async def _uaserver() -> None:
             idx,
             "MyMethod",
             multiply,
-            [ua.VariantType.Double, ua.VariantType.Int64],
-            [ua.VariantType.Double],
+            [ua.Argument.scalar(ua.NodeIds.Double), ua.Argument.scalar(ua.NodeIds.Int64)],
+            [ua.Argument.scalar(ua.NodeIds.Double)],
         )
 
     try:

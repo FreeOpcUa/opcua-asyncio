@@ -24,11 +24,27 @@ async def create_published_dataset(server: Server, nodes: list[Node]) -> pubsub.
 
 async def create_variables(node: Node, ns: ua.UInt16) -> list[Node]:
     nodes = []
-    folder = await node.add_folder(NodeId("PublisherDemo", ns), "PublisherDemoNodes")
-    nodes.append(await folder.add_variable(NodeId("PubInt32", ns), "Int32", 1, VariantType.Int32))
-    nodes.append(await folder.add_variable(NodeId("PubString", ns), "String", "DemoString"))
-    nodes.append(await folder.add_variable(NodeId("PubBool", ns), "Bool", True, VariantType.Boolean))
-    nodes.append(await folder.add_variable(NodeId("PubArrayInt16", ns), "ArrayInt16", [1, 2, 3], VariantType.Int16))
+    folder = await node.add_folder_with_id(NodeId("PublisherDemo", ns), ua.QualifiedName("PublisherDemoNodes"))
+    nodes.append(
+        await folder.add_variable_with_id(
+            NodeId("PubInt32", ns), ua.QualifiedName("Int32"), ua.Variant(1, VariantType.Int32)
+        )
+    )
+    nodes.append(
+        await folder.add_variable_with_id(
+            NodeId("PubString", ns), ua.QualifiedName("String"), ua.Variant.from_python("DemoString")
+        )
+    )
+    nodes.append(
+        await folder.add_variable_with_id(
+            NodeId("PubBool", ns), ua.QualifiedName("Bool"), ua.Variant(True, VariantType.Boolean)
+        )
+    )
+    nodes.append(
+        await folder.add_variable_with_id(
+            NodeId("PubArrayInt16", ns), ua.QualifiedName("ArrayInt16"), ua.Variant([1, 2, 3], VariantType.Int16)
+        )
+    )
     for n in nodes:
         await n.set_writable()
     return nodes

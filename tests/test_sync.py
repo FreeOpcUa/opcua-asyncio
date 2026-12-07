@@ -57,7 +57,11 @@ def server(tloop):
     myobj.add_variable(ns_idx, "MyVariable", 6.7)
     myobj.add_variable(ns_idx, "MySin", 0, ua.VariantType.Float)
     s.nodes.objects.add_method(
-        ns_idx, "Divide", divide, [ua.VariantType.Float, ua.VariantType.Float], [ua.VariantType.Float]
+        ns_idx,
+        "Divide",
+        divide,
+        [ua.Argument.scalar(ua.NodeIds.Float), ua.Argument.scalar(ua.NodeIds.Float)],
+        [ua.Argument.scalar(ua.NodeIds.Float)],
     )
     with s:
         yield s
@@ -370,8 +374,8 @@ def test_create_struct_sync(server):
         idx,
         "MyMyStruct",
         [
-            new_struct_field("MyBool", ua.VariantType.Boolean),
-            new_struct_field("MyUInt32", ua.VariantType.UInt32, array=True),
+            new_struct_field("MyBool", ua.NodeIds.Boolean),
+            new_struct_field("MyUInt32", ua.NodeIds.UInt32, array=True),
         ],
     )
 
@@ -391,8 +395,8 @@ def test_create_struct_sync_client(client):
         idx,
         "MyMyStruct",
         [
-            new_struct_field("MyBool", ua.VariantType.Boolean),
-            new_struct_field("MyUInt32", ua.VariantType.UInt32, array=True),
+            new_struct_field("MyBool", ua.NodeIds.Boolean),
+            new_struct_field("MyUInt32", ua.NodeIds.UInt32, array=True),
         ],
     )
 

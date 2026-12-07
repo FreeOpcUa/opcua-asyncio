@@ -59,16 +59,18 @@ async def main():
     await mydtvar.set_writable()
     myarrayvar = await myobj.add_variable(idx, "myarrayvar", [6.7, 7.9])
     await myobj.add_variable(idx, "myuintvar", ua.UInt16(4))
-    await myobj.add_variable(idx, "myStronglyTypedVariable", ua.Variant([], ua.VariantType.UInt32))
+    await myobj.add_variable(idx, "myStronglyTypedVariable", [], ua.VariantType.UInt32)
     await myarrayvar.set_writable(True)
     await myobj.add_property(idx, "myproperty", "I am a property")
-    await myobj.add_method(idx, "mymethod", func, [ua.VariantType.Int64], [ua.VariantType.Boolean])
+    await myobj.add_method(
+        idx, "mymethod", func, [ua.Argument.scalar(ua.NodeIds.Int64)], [ua.Argument.scalar(ua.NodeIds.Boolean)]
+    )
     await myobj.add_method(
         idx,
         "multiply",
         multiply,
-        [ua.VariantType.Int64, ua.VariantType.Int64],
-        [ua.VariantType.Int64],
+        [ua.Argument.scalar(ua.NodeIds.Int64), ua.Argument.scalar(ua.NodeIds.Int64)],
+        [ua.Argument.scalar(ua.NodeIds.Int64)],
     )
 
     await server.import_xml("custom_nodes.xml")

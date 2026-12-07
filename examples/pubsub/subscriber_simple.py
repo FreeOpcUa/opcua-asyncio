@@ -67,16 +67,21 @@ async def init_pubsub_connection(server: Server, nodes: list[Node]) -> pubsub.Pu
 
 
 async def create_variables(node: Node, ns: ua.UInt16) -> list[Node]:
-    folder = await node.add_folder(ua.NodeId("SubscriberDemo", ns), "PublisherDemoNodes")
+    folder = await node.add_folder_with_id(ua.NodeId("SubscriberDemo", ns), ua.QualifiedName("PublisherDemoNodes"))
     return [
-        await folder.add_variable(ua.NodeId("SubInt32", ns), "Int32", 1, ua.VariantType.Int32),
-        await folder.add_variable(ua.NodeId("SubString", ns), "String", "DemoString"),
-        await folder.add_variable(ua.NodeId("SubBool", ns), "Bool", True, ua.VariantType.Boolean),
-        await folder.add_variable(
+        await folder.add_variable_with_id(
+            ua.NodeId("SubInt32", ns), ua.QualifiedName("Int32"), ua.Variant(1, ua.VariantType.Int32)
+        ),
+        await folder.add_variable_with_id(
+            ua.NodeId("SubString", ns), ua.QualifiedName("String"), ua.Variant.from_python("DemoString")
+        ),
+        await folder.add_variable_with_id(
+            ua.NodeId("SubBool", ns), ua.QualifiedName("Bool"), ua.Variant(True, ua.VariantType.Boolean)
+        ),
+        await folder.add_variable_with_id(
             ua.NodeId("SubArrayInt16", ns),
-            "ArrayInt16",
-            [1, 2, 3],
-            ua.VariantType.Int16,
+            ua.QualifiedName("ArrayInt16"),
+            ua.Variant([1, 2, 3], ua.VariantType.Int16),
         ),
     ]
 
