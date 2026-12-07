@@ -7,6 +7,10 @@ Date:2026-12-04 11:50:26.811655+00:00
 from datetime import datetime, timezone
 from enum import IntEnum, IntFlag
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from asyncua import ua
 
 from asyncua.ua.uatypes import SByte, Byte, Bytes, ByteString, Int16, Int32, Int64, UInt16, UInt32
 from asyncua.ua.uatypes import UInt64, Boolean, Float, Double, Null, String, CharArray, DateTime, Guid
