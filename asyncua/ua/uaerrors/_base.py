@@ -91,15 +91,14 @@ class UaStatusCodeErrors(UaStatusCodeError):
         )
 
     @property
-    def code(self) -> int | None:
+    def code(self) -> int:
         """
-        The code of the status error.
+        The first code that is not good.
         """
         # import here to avoid circular import problems
         from asyncua.ua.uatypes import StatusCode
 
-        error_codes = [code for code in self.codes if not StatusCode(code).is_good()]
-        return error_codes[0] if len(error_codes) > 0 else None
+        return next((code for code in self.codes if not StatusCode(code).is_good()), self.codes[0])
 
 
 class UaStringParsingError(UaError):

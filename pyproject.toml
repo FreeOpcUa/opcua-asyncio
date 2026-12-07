@@ -137,11 +137,6 @@ module = "asyncua.pubsub.*"
 disable_error_code = ["arg-type", "assignment"]
 
 [[tool.mypy.overrides]]
-# UaStatusCodeErrors.code returns None when every code is good
-module = "asyncua.ua.uaerrors._base"
-disable_error_code = ["override"]
-
-[[tool.mypy.overrides]]
 module = ["asynctest.*", "wait_for2.*", "aiosqlite.*", "IPython.*"]
 ignore_missing_imports = true
 
