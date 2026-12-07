@@ -147,8 +147,7 @@ Values
     * - ``read_value_rank()`` returned a ``ua.ValueRank``
       - returns a plain ``int``; ranks above 4 no longer raise
 
-Passing a ``ua.DataValue`` to ``write_value`` is not rejected yet but writes a value of type ``DataValue``,
-which is not what you want: use ``write_data_value``.
+Passing a ``ua.DataValue`` to ``write_value`` raises ``UaError``: use ``write_data_value``.
 
 
 Method calls

@@ -2225,6 +2225,15 @@ def test_argument_scalar_and_array() -> None:
     assert struct_from_binary(ua.Argument, ua.utils.Buffer(struct_to_binary(array))).ValueRank == 1
 
 
+def test_from_python_rejects_a_datavalue() -> None:
+    dv = ua.DataValue.from_python(3)
+    with pytest.raises(ua.UaError):
+        ua.Variant.from_python(dv)
+    with pytest.raises(ua.UaError):
+        ua.DataValue.from_python(dv)
+    assert ua.Variant.from_python(dv, ua.VariantType.DataValue).Value is dv
+
+
 def test_variant_needs_a_variant_type_for_a_value() -> None:
     assert ua.Variant().VariantType == ua.VariantType.Null
     assert ua.Variant(None).VariantType == ua.VariantType.Null

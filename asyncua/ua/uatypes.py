@@ -1209,6 +1209,8 @@ class Variant:
         if isinstance(value, Variant):
             raise UaError("value is already a Variant")
         if varianttype is None:
+            if isinstance(value, DataValue):
+                raise UaError("value is a DataValue, not a python value")
             varianttype = cls._guess_type(value)
         return cls(value, varianttype)
 
