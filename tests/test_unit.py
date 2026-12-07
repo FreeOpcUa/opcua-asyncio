@@ -13,7 +13,9 @@ import uuid
 from dataclasses import FrozenInstanceError, dataclass, field, fields, make_dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
+from urllib.parse import urlparse
 
 import pytest
 from cryptography import x509
@@ -2312,3 +2314,28 @@ def test_encrypt_password_without_server_certificate_raises() -> None:
     client = asyncua.Client("opc.tcp://localhost:4840")
     with pytest.raises(ua.UaError, match="server certificate"):
         client._encrypt_password("secret", SecurityPolicyBasic256Sha256.URI)
+
+
+async def test_register_server2_sends_discovery_configuration_as_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = asyncua.Client("opc.tcp://localhost:4840")
+    sent: list[ua.RegisterServer2Parameters] = []
+
+    async def register_server2(params: ua.RegisterServer2Parameters) -> None:
+        sent.append(params)
+
+    async def register_server(server: ua.RegisteredServer) -> None:
+        pass
+
+    monkeypatch.setattr(client.uaclient, "register_server2", register_server2)
+    monkeypatch.setattr(client.uaclient, "register_server", register_server)
+    server = SimpleNamespace(
+        get_application_uri=lambda: "urn:test",
+        product_uri="urn:product",
+        endpoint=urlparse("opc.tcp://localhost:4840"),
+        application_type=ua.ApplicationType.Server,
+        name="test",
+    )
+    config = ua.MdnsDiscoveryConfiguration(MdnsServerName="test")
+    await client.register_server(server, config)
+    assert sent[0].DiscoveryConfiguration == [config]
+    assert struct_from_binary(ua.RegisterServer2Parameters, ua.utils.Buffer(struct_to_binary(sent[0]))) == sent[0]

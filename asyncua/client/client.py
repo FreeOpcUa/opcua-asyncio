@@ -737,7 +737,7 @@ class Client:
         if discovery_configuration:
             params = ua.RegisterServer2Parameters()
             params.Server = serv
-            params.DiscoveryConfiguration = discovery_configuration
+            params.DiscoveryConfiguration = [discovery_configuration]
             await self.uaclient.register_server2(params)
         await self.uaclient.register_server(serv)
 
@@ -758,7 +758,7 @@ class Client:
         if discovery_configuration:
             params = ua.RegisterServer2Parameters()
             params.Server = serv
-            params.DiscoveryConfiguration = discovery_configuration
+            params.DiscoveryConfiguration = [discovery_configuration]
             await self.uaclient.unregister_server2(params)
         await self.uaclient.unregister_server(serv)
 
