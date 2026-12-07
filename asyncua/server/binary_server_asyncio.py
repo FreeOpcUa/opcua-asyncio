@@ -61,8 +61,9 @@ class OPCUAProtocol(asyncio.Protocol):
             transport.close()
             return
         _logger.info("New connection from %s", self.peer_name)
-        self.transport = transport  # type: ignore[assignment]
-        self.processor = UaProcessor(self.iserver, self.transport, self.limits)
+        stream_transport: asyncio.Transport = transport  # type: ignore[assignment]
+        self.transport = stream_transport
+        self.processor = UaProcessor(self.iserver, stream_transport, self.limits)
         self.processor.set_policies(self.policies)
         self.iserver.asyncio_transports.append(transport)
         self.clients.append(self)
