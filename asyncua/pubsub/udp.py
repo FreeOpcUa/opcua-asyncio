@@ -161,9 +161,7 @@ class OpcUdp(asyncio.DatagramProtocol):
         self.receiver = receiver
         self.publisher_id = publisher_id.Value
 
-    def connection_made(self, transport: asyncio.transports.BaseTransport) -> None:
-        if not isinstance(transport, asyncio.transports.DatagramTransport):
-            raise TypeError(f"OpcUdp needs a datagram transport, got {transport}")
+    def connection_made(self, transport: asyncio.DatagramTransport) -> None:  # type: ignore[override]
         self.transport = transport
 
     def datagram_received(self, data: bytes, source: tuple[str, int]) -> None:
