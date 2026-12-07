@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import IntEnum
-from typing import TYPE_CHECKING, Any, ClassVar, Self, get_args, get_origin
+from typing import TYPE_CHECKING, Any, ClassVar, Self, TypeVar, get_args, get_origin
 
 from asyncua.ua.object_ids import ObjectIds
 
@@ -245,7 +245,10 @@ def win_epoch_to_datetime(epch: int) -> datetime:
     return FILETIME_EPOCH_AS_UTC_DATETIME + timedelta(microseconds=epch // 10)
 
 
-def _keep_slots_pickle_state(cls: type) -> type:
+_ClassT = TypeVar("_ClassT", bound=type)
+
+
+def _keep_slots_pickle_state(cls: _ClassT) -> _ClassT:
     """
     Frozen dataclasses pickle their fields as a list; keep the (None, {field: value}) state of the
     former non-frozen classes so that pickles are exchangeable with older versions.
