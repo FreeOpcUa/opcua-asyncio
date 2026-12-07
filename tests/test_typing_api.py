@@ -5,10 +5,11 @@ Static checks of the public API types. mypy checks this file with no error code 
 from datetime import datetime
 from typing import Any, assert_type
 
-from asyncua import Node, Subscription, ua, uamethod
+from asyncua import Client, Node, Server, Subscription, ua, uamethod
 from asyncua.common import events
 from asyncua.common.event_objects import AlarmCondition, BaseEvent
 from asyncua.common.events import Event
+from asyncua.server.event_generator import EventGenerator
 
 
 def check_ua_constructors() -> None:
@@ -79,6 +80,45 @@ async def check_subscription_signatures(sub: Subscription, node: Node) -> None:
     assert_type(await sub.subscribe_alarms_and_conditions_with_filter(ua.NodeIds.Server, evfilter), int)
     assert_type(await events.get_filter_from_event_type([node]), ua.EventFilter)
     assert_type(await events.get_default_filter_from_event_type([node]), ua.EventFilter)
+
+
+class _Handler:
+    def datachange_notification(self, node: Node, val: Any, data: Any) -> None:
+        pass
+
+
+async def check_client_signatures(client: Client, node: Node) -> None:
+    params = ua.CreateSubscriptionParameters()
+    assert_type(client.get_node(ua.NodeIds.Server), Node)
+    assert_type(client.get_node_from_string("ns=2;i=3"), Node)
+    assert_type(await client.import_xml("nodes.xml"), list[ua.NodeId])
+    assert_type(await client.import_xml_string("<UANodeSet/>"), list[ua.NodeId])
+    assert_type(await client.create_subscription(100.0, _Handler()), Subscription)
+    assert_type(await client.create_subscription_with_params(params, _Handler()), Subscription)
+    assert_type(await client.create_subscription_with_params(params), Subscription)
+    assert_type(await client.read_values([node]), list[Any])
+    assert_type(await client.write_values([node], [1.0]), None)
+    assert_type(await client.try_write_values([node], [1.0]), list[ua.StatusCode])
+    assert_type(await client.read_attributes([node]), list[ua.DataValue])
+    assert_type(await client.register_nodes([node]), list[Node])
+    assert_type(await client.browse_nodes([node]), list[tuple[Node, ua.BrowseResult]])
+    assert_type(await client.delete_nodes([node]), tuple[list[Node], list[ua.StatusCode]])
+
+
+async def check_server_signatures(server: Server, node: Node, event: BaseEvent) -> None:
+    params = ua.CreateSubscriptionParameters()
+    datavalue = ua.DataValue.from_python(1.0)
+    assert_type(server.get_node(ua.NodeIds.Server), Node)
+    assert_type(server.get_node_from_string("ns=2;i=3"), Node)
+    assert_type(await server.import_xml("nodes.xml"), list[ua.NodeId])
+    assert_type(await server.import_xml_string("<UANodeSet/>"), list[ua.NodeId])
+    assert_type(await server.create_subscription(100.0, _Handler()), Subscription)
+    assert_type(await server.create_subscription_with_params(params), Subscription)
+    assert_type(await server.get_event_generator(ua.NodeIds.BaseEventType, ua.NodeIds.Server), EventGenerator)
+    assert_type(await server.get_event_generator_from_event(event, ua.NodeIds.Server), EventGenerator)
+    assert_type(await server.write_attribute_value(ua.NodeIds.Server, datavalue), None)
+    assert_type(await server.delete_nodes([node]), tuple[list[Node], list[ua.StatusCode]])
+    assert_type(await node.read_event_history_with_filter(ua.EventFilter()), list[Event])
 
 
 def check_event_fields(event: BaseEvent, alarm: AlarmCondition) -> None:
