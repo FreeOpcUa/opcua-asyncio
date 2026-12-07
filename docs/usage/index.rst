@@ -35,3 +35,9 @@ Usage Guide
     :caption: Sync Interface
 
     sync/overview
+
+.. toctree::
+    :maxdepth: 2
+    :caption: Upgrading
+
+    migration-3.0
