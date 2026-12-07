@@ -66,6 +66,7 @@ from .uadp import (
     UadpDataSetVariant,
     UadpNetworkMessage,
 )
+from .utils import browse_name
 
 if TYPE_CHECKING:
     from ..server.server import Server
@@ -241,7 +242,7 @@ class DataSetReader(PubSubInformationModel):
             parent,
             reader_grp_type,
             idx=1,
-            bname=QualifiedName.from_string(self._cfg.Name),
+            bname=browse_name(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
         )
@@ -275,11 +276,12 @@ class DataSetReader(PubSubInformationModel):
         TransportSettings
         MessageSettings
         """
+        subscribed_cfg = self._cfg.SubscribedDataSet
         if self._subscribed is not None:
-            if self._cfg.SubscribedDataSet.data_type == SubscribedDataSetMirrorDataType.data_type:
-                self._subscribed = SubscribedDataSetMirror(self._cfg.SubscribedDataSet, reader_obj)
-            elif self._cfg.SubscribedDataSet.data_type == TargetVariablesDataType.data_type:
-                self._subscribed = SubScribedTargetVariables(server, self._cfg.SubscribedDataSet)
+            if isinstance(subscribed_cfg, SubscribedDataSetMirrorDataType):
+                self._subscribed = SubscribedDataSetMirror(subscribed_cfg, reader_obj)
+            elif isinstance(subscribed_cfg, TargetVariablesDataType):
+                self._subscribed = SubScribedTargetVariables(server, subscribed_cfg)
         if self._subscribed is not None:
             if isinstance(self._subscribed, SubScribedTargetVariables):
                 nodes = await instantiate_util.instantiate(
@@ -338,10 +340,10 @@ class ReaderGroup(PubSubInformationModel):
         obj._cfg.Enabled = enable
         return obj
 
-    def get_name(self) -> String:
+    def get_name(self) -> String | None:
         return self._cfg.Name
 
-    async def set_name(self) -> String:
+    async def set_name(self) -> String | None:
         return self._cfg.Name
 
     async def add_dataset_reader(self, reader: DataSetReader) -> None:
@@ -408,7 +410,7 @@ class ReaderGroup(PubSubInformationModel):
             parent,
             reader_grp_type,
             idx=1,
-            bname=QualifiedName.from_string(self._cfg.Name),
+            bname=browse_name(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
         )

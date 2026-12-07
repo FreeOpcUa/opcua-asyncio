@@ -37,6 +37,7 @@ from .protocols import IPubSub, PubSubReceiver
 from .reader import ReaderGroup
 from .uadp import UadpNetworkMessage
 from .udp import OpcUdp, UdpSettings
+from .utils import browse_name
 from .writer import WriterGroup
 
 if TYPE_CHECKING:
@@ -125,7 +126,7 @@ class PubSubConnection(PubSubInformationModel):
             o._reader_groups = reader_groups
         return o
 
-    async def get_name(self) -> String:
+    async def get_name(self) -> String | None:
         """
         the name of the connection
         """
@@ -157,19 +158,19 @@ class PubSubConnection(PubSubInformationModel):
         """
         return self._cfg
 
-    def get_writer_group(self, name: String) -> WriterGroup | None:
+    def get_writer_group(self, name: String | None) -> WriterGroup | None:
         """
         Returns a writer group via name, if found.
         """
         return next((w for w in self._writer_groups if w._cfg.Name == name), None)
 
-    def get_reader_group(self, name: String) -> ReaderGroup | None:
+    def get_reader_group(self, name: String | None) -> ReaderGroup | None:
         """
         Returns a reader group via name, if found.
         """
         return next((r for r in self._reader_groups if r.get_name() == name), None)
 
-    async def remove_reader_group(self, name: String) -> None:
+    async def remove_reader_group(self, name: String | None) -> None:
         """
         Removes a reader group from the connection
         """
@@ -178,7 +179,7 @@ class PubSubConnection(PubSubInformationModel):
             await r._node.delete()
             del r
 
-    async def remove_writer_group(self, name: String) -> None:
+    async def remove_writer_group(self, name: String | None) -> None:
         """
         Removes a writer group from the connection
         """
@@ -292,7 +293,7 @@ class PubSubConnection(PubSubInformationModel):
             parent_pubsub,
             con_type,
             idx=1,
-            bname=QualifiedName.from_string(self._cfg.Name),
+            bname=browse_name(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
         )

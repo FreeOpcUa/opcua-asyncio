@@ -17,7 +17,7 @@ from ..ua import DataSetMetaDataType, FieldMetaData, LocalizedText, NodeIds, Str
 from ..ua.attribute_ids import AttributeIds
 from ..ua.status_codes import StatusCodes
 from ..ua.ua_binary import pack_uatype
-from ..ua.uaerrors import UaStatusCodeError
+from ..ua.uaerrors import UaError, UaStatusCodeError
 from ..ua.uaprotocol_auto import (
     ConfigurationVersionDataType,
     DataSetFieldFlags,
@@ -42,7 +42,7 @@ from ..ua.uatypes import (
     VariantType,
     extension_objects_by_datatype,
 )
-from .utils import version_time_now
+from .utils import browse_name, version_time_now
 
 if TYPE_CHECKING:
     from ..server.server import Server
@@ -131,7 +131,7 @@ class DataSetField:
         return self._meta.DataSetFieldId
 
     @property
-    def Name(self) -> String:
+    def Name(self) -> String | None:
         return self._meta.Name
 
     @property
@@ -201,7 +201,7 @@ class DataSetMeta:
         return cls(meta, dataset_fields)
 
     @property
-    def Name(self) -> String:
+    def Name(self) -> String | None:
         return self._meta.Name
 
     @property
@@ -220,7 +220,7 @@ class DataSetMeta:
     def add_array(self, name: String, datatype: NodeId | VariantType | int) -> None:
         self.add_field(DataSetField.CreateArray(name, datatype))
 
-    def get_field(self, name: String) -> DataSetField | None:
+    def get_field(self, name: String | None) -> DataSetField | None:
         return next((f for f in self._fields if f.Name == name), None)
 
     def remove_field(self, field_name: str) -> None:
@@ -293,7 +293,7 @@ class PubSubDataSourceDict(PubSubDataSource):
     Implements getting the values to publishing.
     """
 
-    datasources: dict[String, dict[String, DataValue]]
+    datasources: dict[String | None, dict[String | None, DataValue]]
 
     def __init__(self, ds: DataSetMeta) -> None:
         super().__init__()
@@ -381,7 +381,7 @@ class PublishedDataSet(PubSubInformationModel):
             parent,
             pds_type,
             idx=1,
-            bname=QualifiedName.from_string(self._data.Name),
+            bname=browse_name(self._data.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._data.Name, ""),
         )
@@ -420,7 +420,7 @@ class PublishedDataSet(PubSubInformationModel):
     def get_source(self) -> PubSubDataSource:
         return self._source
 
-    def get_name(self) -> String:
+    def get_name(self) -> String | None:
         # @TODO return node value
         return self._data.Name
 
@@ -475,7 +475,10 @@ class PublishedDataItems(PubSubInformationModel):
             self._data.DataSetMetaData = dataset.get_config()
         else:
             self.dataset = DataSetMeta(self._data.DataSetMetaData)
-        self._published_data: PublishedDataItemsDataType = self._data.DataSetSource
+        source = self._data.DataSetSource
+        if not isinstance(source, PublishedDataItemsDataType):
+            raise UaError(f"PublishedDataItems needs a PublishedDataItemsDataType source, got {source}")
+        self._published_data = source
         self._source = PubSubDataSourceServer(server, self.dataset, self._published_data)
         self._server = server
 
@@ -485,7 +488,7 @@ class PublishedDataItems(PubSubInformationModel):
             parent,
             pds_type,
             idx=1,
-            bname=QualifiedName.from_string(self._data.Name),
+            bname=browse_name(self._data.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._data.Name, ""),
         )
@@ -573,6 +576,8 @@ class PublishedDataItems(PubSubInformationModel):
         items = PublishedDataItemsDataType()
         fields = []
         for v in variables:
+            if v.SourceNode is None:
+                raise UaError(f"TargetVariable {v.Name} needs a SourceNode")
             items.PublishedData.append(
                 PublishedVariableDataType(v.SourceNode, AttributeIds.Value, SubstituteValue=v.SubstituteValue)
             )
@@ -601,7 +606,7 @@ class PublishedDataItems(PubSubInformationModel):
     def get_source(self) -> PubSubDataSource:
         return self._source
 
-    def get_name(self) -> String:
+    def get_name(self) -> String | None:
         # @TODO return node value
         return self._data.Name
 
@@ -617,6 +622,6 @@ class PublishedDataItems(PubSubInformationModel):
 class DataSetValue:
     """Value of a subscribed value, with all infos need to process it"""
 
-    Name: String
+    Name: String | None
     Value: DataValue
     Meta: DataSetField

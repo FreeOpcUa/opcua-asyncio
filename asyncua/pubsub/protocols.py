@@ -33,7 +33,7 @@ class IPubSub(Protocol):
     Interface to glue PublishedDataSet and Connection together
     """
 
-    def get_published_dataset(self, name: String) -> PublishedDataSet | PublishedDataItems | None:
+    def get_published_dataset(self, name: String | None) -> PublishedDataSet | PublishedDataItems | None:
         raise NotImplementedError
 
 

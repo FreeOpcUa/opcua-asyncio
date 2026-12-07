@@ -60,6 +60,7 @@ from .uadp import (
     UadpGroupHeader,
     UadpNetworkMessage,
 )
+from .utils import browse_name
 
 if TYPE_CHECKING:
     from ..server.server import Server
@@ -85,7 +86,7 @@ class DataSetWriter(PubSubInformationModel):
     def get_id(self) -> UInt16:
         return self._cfg.DataSetWriterId
 
-    def get_name(self) -> String:
+    def get_name(self) -> String | None:
         return self._cfg.Name
 
     @classmethod
@@ -150,7 +151,9 @@ class DataSetWriter(PubSubInformationModel):
         pass
 
     async def generate_uadp_dataset(self, pds: PublishedDataSet | PublishedDataItems) -> UadpDataSetMessage:
-        msg_cfg: UadpDataSetWriterMessageDataType = self._cfg.MessageSettings
+        msg_cfg = self._cfg.MessageSettings
+        if not isinstance(msg_cfg, UadpDataSetWriterMessageDataType):
+            raise UaError(f"DataSetWriter {self._cfg.Name} needs UADP message settings, got {msg_cfg}")
         header = UadpDataSetMessageHeader(Valid=True)
         self._seq_no = (self._seq_no % 65535) + 1
         if UadpDataSetMessageContentMask.MajorVersion in msg_cfg.DataSetMessageContentMask:
@@ -190,7 +193,7 @@ class DataSetWriter(PubSubInformationModel):
             parent,
             dsw_type,
             idx=1,
-            bname=QualifiedName.from_string(self._cfg.Name),
+            bname=browse_name(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
         )
@@ -226,7 +229,7 @@ class DataSetWriter(PubSubInformationModel):
         #      await self.set_node_value("0:Enabled", self._cfg.Enabled)
         # UadpDataSetWriterMessageType
 
-        msg_cfg: UadpDataSetWriterMessageDataType | None = self._cfg.MessageSettings
+        msg_cfg = self._cfg.MessageSettings
         if isinstance(msg_cfg, UadpDataSetWriterMessageDataType):
             object_type_id = NodeId(Int32(ObjectIds.UadpDataSetWriterMessageType), Int16(0))
             nodes = await instantiate_util.instantiate(
@@ -327,7 +330,7 @@ class WriterGroup(PubSubInformationModel):
         if self._node is not None and self._server is not None:
             await writer._init_information_model(self._node, self._server, self._ps)
 
-    def get_writer(self, name: String) -> DataSetWriter | None:
+    def get_writer(self, name: String | None) -> DataSetWriter | None:
         return next((c for c in self._writer if c._cfg.Name == name), None)
 
     def _init_msg(
@@ -428,7 +431,7 @@ class WriterGroup(PubSubInformationModel):
             parent,
             writer_grp_type,
             idx=1,
-            bname=QualifiedName.from_string(self._cfg.Name),
+            bname=browse_name(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
         )

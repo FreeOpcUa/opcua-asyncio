@@ -101,14 +101,14 @@ class PubSub(PubSubInformationModel):
         if self._node is not None and self._server is not None:
             await con._init_information_model(self._server)
 
-    def get_connection(self, name: String) -> PubSubConnection | None:
+    def get_connection(self, name: String | None) -> PubSubConnection | None:
         print([c._cfg.Name for c in self._con])
         return next((c for c in self._con if c._cfg.Name == name), None)
 
-    def get_published_dataset(self, name: String) -> PublishedDataSet | PublishedDataItems | None:
+    def get_published_dataset(self, name: String | None) -> PublishedDataSet | PublishedDataItems | None:
         return next((pds for pds in self._pds if pds.get_name() == name), None)
 
-    async def remove_published_dataset(self, name: String) -> None:
+    async def remove_published_dataset(self, name: String | None) -> None:
         elm = self.get_published_dataset(name)
         if elm is None:
             raise ValueError(f"Unknown Published Dataset {name}")
@@ -116,7 +116,7 @@ class PubSub(PubSubInformationModel):
         if elm._node is not None:
             await elm._node.delete()
 
-    async def remove_connection(self, name: String) -> None:
+    async def remove_connection(self, name: String | None) -> None:
         elm = self.get_connection(name)
         if elm is None:
             raise ValueError(f"Unknown Connection {name}")
