@@ -227,13 +227,6 @@ class UaProcessor:
         _logger.debug("process_message %r %r", typeid, requesthdr)
         try:
             return await self._process_message(typeid, requesthdr, seqhdr, body)
-        except (ServiceError, ua.uaerrors.UaStatusCodeError) as e:
-            status = ua.StatusCode(e.code)
-            response = ua.ServiceFault()
-            response.ResponseHeader.ServiceResult = status
-            _logger.error("sending service fault response: %s (%s)", status.doc, status.name)
-            self.send_response(requesthdr.RequestHandle, seqhdr, response)
-            return True
         except ua.uaerrors.BadUserAccessDenied:
             user: User | str
             if self.session:
@@ -244,6 +237,14 @@ class UaProcessor:
             response = ua.ServiceFault()
             response.ResponseHeader.ServiceResult = ua.StatusCode(ua.StatusCodes.BadUserAccessDenied)
             self.send_response(requesthdr.RequestHandle, seqhdr, response)
+            return True
+        except (ServiceError, ua.uaerrors.UaStatusCodeError) as e:
+            status = ua.StatusCode(e.code)
+            response = ua.ServiceFault()
+            response.ResponseHeader.ServiceResult = status
+            _logger.error("sending service fault response: %s (%s)", status.doc, status.name)
+            self.send_response(requesthdr.RequestHandle, seqhdr, response)
+            return True
         except Exception:
             _logger.exception("Error while processing message")
             response = ua.ServiceFault()

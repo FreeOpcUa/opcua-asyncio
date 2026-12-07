@@ -30,7 +30,7 @@ from asyncua.common.event_objects import (
 from asyncua.common.statemachine import State, StateMachine, Transition
 from asyncua.common.utils import Buffer
 from asyncua.server.uaprocessor import UaProcessor
-from asyncua.ua.ua_binary import struct_from_binary, uatcp_to_binary
+from asyncua.ua.ua_binary import nodeid_to_binary, struct_from_binary, struct_to_binary, uatcp_to_binary
 
 from .conftest import find_free_port
 
@@ -1056,6 +1056,24 @@ async def test_transport_limit_error_closes_the_connection(restore_transport_lim
 
     async with Client(server.endpoint.geturl()) as fresh:
         assert await fresh.nodes.server_state.read_value() is not None
+
+
+async def test_process_message_logs_a_request_without_session_as_access_denied(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    transport = Mock()
+    processor = UaProcessor(Mock(), transport, TransportLimits())
+    processor._connection = Mock()
+    read_request = ua.NodeId(ua.ObjectIds.ReadRequest_Encoding_DefaultBinary)
+    body = Buffer(nodeid_to_binary(read_request) + struct_to_binary(ua.RequestHeader()))
+
+    with caplog.at_level(logging.WARNING, logger="asyncua.server.uaprocessor"):
+        keep_open = await processor.process_message(ua.SequenceHeader(), body)
+
+    assert keep_open is True
+    assert "Someone attempted to do something they are not permitted to do" in caplog.text
+    fault = struct_from_binary(ua.ServiceFault, Buffer(processor._connection.message_to_binary.call_args.args[0]))
+    assert fault.ResponseHeader.ServiceResult == ua.StatusCode(ua.StatusCodes.BadUserAccessDenied)
 
 
 async def test_process_reports_the_connection_should_close_on_a_limit_error():
