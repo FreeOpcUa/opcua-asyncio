@@ -4,6 +4,7 @@
 
 - Use `uv` to run commands: `uv run pytest ...`
 - Use `uv` to run commands: `uv run mypy ...`
+- Type-check the examples with `uv run mypy --explicit-package-bases examples` (script names have dashes and repeat across folders)
 - Use `uv` to run commands: `uv run ruff ...`
 - Use `uv` to run commands: `uv run python ...`
 
