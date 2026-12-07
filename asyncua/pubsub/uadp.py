@@ -382,7 +382,7 @@ class UadpDiscoveryResponse:
 @dataclass
 class DeltaVariant:
     No: UInt16 = field(default_factory=lambda: UInt16(0))
-    Value: Variant = field(default_factory=lambda: Variant)
+    Value: Variant = field(default_factory=Variant)
 
 
 @dataclass
