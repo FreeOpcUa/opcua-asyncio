@@ -10,10 +10,10 @@ import logging
 import uuid
 from dataclasses import fields, is_dataclass
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import TYPE_CHECKING, Any, TypeVar, get_type_hints
 
 import asyncua
-from asyncua import Node, ua
+from asyncua import ua
 from asyncua.common.structures104 import (
     load_basetype_alias_xml_import,
     load_custom_struct_xml_import,
@@ -31,9 +31,15 @@ from asyncua.ua.uatypes import (
 )
 
 from ..ua.uaerrors import UaError
-from .xmlparser import ExtObj, XMLParser, ua_type_to_python
+from .xmlparser import ExtObj, NodeData, XMLParser, ua_type_to_python
+
+if TYPE_CHECKING:
+    from asyncua.client.ua_client import UaClient
+    from asyncua.server.internal_session import InternalSession
 
 _logger = logging.getLogger(__name__)
+
+_NsT = TypeVar("_NsT", ua.NodeId, ua.QualifiedName)
 
 
 def _parse_version(version_string: str) -> list[int]:
@@ -46,7 +52,7 @@ class XmlImporter:
         server: asyncua.Server | asyncua.Client,
         strict_mode: bool = True,
         auto_load_definitions: bool = True,
-    ):
+    ) -> None:
         """
         strict_mode: stop on an error, if False only an error message is logged,
                      but the import continues
@@ -57,11 +63,11 @@ class XmlImporter:
         self.namespaces: dict[int, int] = {}  # dict[IndexInXml, IndexInServer]
         self.aliases: dict[str, ua.NodeId] = {}
         self._unmigrated_aliases: dict[str, str] = {}  # dict[name, nodeId string]
-        self.refs = None
+        self.refs: list[ua.AddReferencesItem] | None = None
         self.strict_mode = strict_mode
         self.auto_load_definitions = auto_load_definitions
 
-    async def _map_namespaces(self):
+    async def _map_namespaces(self) -> dict[int, int]:
         """
         creates a mapping between the namespaces in the xml file and in the server.
         if not present the namespace is registered.
@@ -77,7 +83,7 @@ class XmlImporter:
                 xml_uris.pop(0)
 
         server_uris = await self.session.get_namespace_array()
-        namespaces_map = {}
+        namespaces_map: dict[int, int] = {}
         for ns_index, ns_uri in enumerate(xml_uris):
             ns_index += 1  # since namespaces start at 1 in xml files
             if ns_uri in server_uris:
@@ -87,7 +93,7 @@ class XmlImporter:
                 namespaces_map[ns_index] = ns_server_index
         return namespaces_map
 
-    def _map_aliases(self, aliases: dict):
+    def _map_aliases(self, aliases: dict[str, str | None]) -> dict[str, ua.NodeId]:
         """
         maps the import aliases to the correct namespaces
         """
@@ -96,7 +102,7 @@ class XmlImporter:
             aliases_mapped[alias] = self._to_migrated_nodeid(node_id)
         return aliases_mapped
 
-    async def _get_existing_model_in_namespace(self):
+    async def _get_existing_model_in_namespace(self) -> list[dict[str, str]]:
         server_model_list = []
         server_namespaces_node = await self.session.nodes.namespaces.get_children()
         for model_node in server_namespaces_node:
@@ -111,7 +117,7 @@ class XmlImporter:
             )
         return server_model_list
 
-    async def _check_required_models(self):
+    async def _check_required_models(self) -> None:
         req_models = self.parser.list_required_models()
         if not req_models:
             return
@@ -138,7 +144,7 @@ class XmlImporter:
             raise ValueError("Server doesn't satisfy required XML-Models. Import them first!")
         return
 
-    async def _check_if_namespace_meta_information_is_added(self):
+    async def _check_if_namespace_meta_information_is_added(self) -> None:
         """
         check if the NamespaceMetadata objects in server namespaces exists otherwise add them
         to prevent errors when other nodesets depend on this namespace.
@@ -212,7 +218,7 @@ class XmlImporter:
         await self._check_if_namespace_meta_information_is_added()
         return nodes
 
-    async def _add_missing_reverse_references(self, new_nodes: list[Node]) -> set[Node]:
+    async def _add_missing_reverse_references(self, new_nodes: list[ua.NodeId]) -> set[ua.NodeId]:
         __unidirectional_types = {
             ua.ObjectIds.GuardVariableType,
             ua.ObjectIds.HasGuard,
@@ -245,8 +251,8 @@ class XmlImporter:
                     ref_key: RefSpecKey = (new_node_id, ref.NodeId, ref.ReferenceTypeId)
                     node_reference_map[ref_key] = ref
 
-        for node in dangling_refs_to_missing_nodes:
-            _logger.warning("Node %s has no references, so it does not exist in Server!", node)
+        for missing_node_id in dangling_refs_to_missing_nodes:
+            _logger.warning("Node %s has no references, so it does not exist in Server!", missing_node_id)
 
         reference_fixes = []
 
@@ -269,9 +275,9 @@ class XmlImporter:
 
         return dangling_refs_to_missing_nodes
 
-    def _add_missing_parents(self, dnodes):
+    def _add_missing_parents(self, dnodes: list[NodeData]) -> None:
         missing = []
-        childs = {}
+        childs: dict[str | ua.NodeId | None, tuple[str | ua.NodeId | None, str | ua.NodeId | None]] = {}
         for nd in dnodes:
             if not nd.parent or nd.parent == nd.nodeid:
                 missing.append(nd)
@@ -294,7 +300,7 @@ class XmlImporter:
                 nd.parent = target
                 nd.parentlink = reftype
 
-    async def _add_node_data(self, nodedata, no_namespace_migration=False) -> ua.NodeId:
+    async def _add_node_data(self, nodedata: NodeData, no_namespace_migration: bool = False) -> ua.NodeId:
         if nodedata.nodetype == "UAObject":
             node = await self.add_object(nodedata, no_namespace_migration)
         elif nodedata.nodetype == "UAObjectType":
@@ -313,19 +319,19 @@ class XmlImporter:
             raise ValueError(f"Not implemented node type: {nodedata.nodetype} ")
         return node
 
-    def _get_server(self):
+    def _get_server(self) -> InternalSession | UaClient:
         if hasattr(self.session, "iserver"):
             return self.session.iserver.isession
         return self.session.uaclient
 
-    async def _add_references(self, refs):
+    async def _add_references(self, refs: list[ua.AddReferencesItem]) -> None:
         res = await self._get_server().add_references(refs)
 
         for sc, ref in zip(res, refs):
             if not sc.is_good():
                 self.refs.append(ref)
 
-    def make_objects(self, node_data):
+    def make_objects(self, node_data: list[NodeData]) -> list[NodeData]:
         new_nodes = []
         for node_datum in node_data:
             node_datum.nodeid = self._to_migrated_nodeid(node_datum.nodeid)
@@ -347,7 +353,7 @@ class XmlImporter:
                     field.datatype = self._to_migrated_nodeid(field.datatype)
         return new_nodes
 
-    def _migrate_ns(self, obj: ua.NodeId | ua.QualifiedName) -> ua.NodeId | ua.QualifiedName:
+    def _migrate_ns(self, obj: _NsT) -> _NsT:
         """
         Check if the index of nodeid or browsename  given in the xml model file
         must be converted to an already existing namespace id based on the files
@@ -371,7 +377,7 @@ class XmlImporter:
                 obj = ua.QualifiedName(Name=obj.Name, NamespaceIndex=self.namespaces[obj.NamespaceIndex])
         return obj
 
-    def _get_add_node_item(self, obj, no_namespace_migration=False):
+    def _get_add_node_item(self, obj: NodeData, no_namespace_migration: bool = False) -> ua.AddNodesItem:
         node = ua.AddNodesItem()
         node.NodeClass = getattr(ua.NodeClass, obj.nodetype[2:])
         if no_namespace_migration:
@@ -399,7 +405,7 @@ class XmlImporter:
         )
         return node
 
-    def _to_migrated_nodeid(self, nodeid: ua.NodeId | str | None) -> ua.NodeId | ua.QualifiedName:
+    def _to_migrated_nodeid(self, nodeid: ua.NodeId | str | None) -> ua.NodeId:
         nodeid = self._to_nodeid(nodeid)
         return self._migrate_ns(nodeid)
 
@@ -416,7 +422,7 @@ class XmlImporter:
             return ua.NodeId.from_string(self._unmigrated_aliases[nodeid])
         return ua.NodeId(getattr(ua.ObjectIds, nodeid))
 
-    async def add_object(self, obj, no_namespace_migration=False):
+    async def add_object(self, obj: NodeData, no_namespace_migration: bool = False) -> ua.NodeId:
         node = self._get_add_node_item(obj, no_namespace_migration)
         attrs = ua.ObjectAttributes()
         if obj.desc:
@@ -435,7 +441,7 @@ class XmlImporter:
             res[0].StatusCode.check()
         return res[0].AddedNodeId
 
-    async def add_object_type(self, obj, no_namespace_migration=False):
+    async def add_object_type(self, obj: NodeData, no_namespace_migration: bool = False) -> ua.NodeId:
         node = self._get_add_node_item(obj, no_namespace_migration)
         attrs = ua.ObjectTypeAttributes()
         if obj.desc:
@@ -448,7 +454,7 @@ class XmlImporter:
         res[0].StatusCode.check()
         return res[0].AddedNodeId
 
-    async def add_variable(self, obj, no_namespace_migration=False):
+    async def add_variable(self, obj: NodeData, no_namespace_migration: bool = False) -> ua.NodeId:
         node = self._get_add_node_item(obj, no_namespace_migration)
         attrs = ua.VariableAttributes()
         if obj.desc:
@@ -476,7 +482,7 @@ class XmlImporter:
         res[0].StatusCode.check()
         return res[0].AddedNodeId
 
-    def _get_ext_class(self, name: str):
+    def _get_ext_class(self, name: str) -> type[Any]:
         if hasattr(ua, name):
             return getattr(ua, name)
         if name in self.aliases.keys():
@@ -487,7 +493,7 @@ class XmlImporter:
             raise Exception("Error no extension class registered ", name, nodeid)
         raise Exception("Error no alias found for extension class", name)
 
-    async def _make_ext_obj(self, obj):
+    async def _make_ext_obj(self, obj: ExtObj) -> Any:
         if obj.objname == "ByteString":
             return await self._make_binary_ext_obj(obj)
         try:
@@ -501,7 +507,7 @@ class XmlImporter:
             else:
                 raise exp
         resolved_types = get_type_hints(extclass, {"ua": ua})
-        args = {}
+        args: dict[str, Any] = {}
         for name, val in obj.body:
             if not isinstance(val, list):
                 raise Exception(
@@ -528,13 +534,13 @@ class XmlImporter:
             return ua.ExtensionObject(TypeId=typeid, Body=data)
         return struct_from_binary(extclass, Buffer(data))
 
-    def _get_val_type(self, objclass, attname: str):
+    def _get_val_type(self, objclass: Any, attname: str) -> Any:
         for field in fields(objclass):
             if field.name == attname:
                 return field.type
         raise UaError(f"Attribute '{attname}' defined in xml is not found in object '{objclass}'")
 
-    def _set_attr(self, atttype, fargs, attname: str, val):
+    def _set_attr(self, atttype: Any, fargs: dict[str, Any], attname: str, val: Any) -> None:
         # tow possible values:
         # either we get value directly
         # or a dict if it s an object or a list
@@ -580,7 +586,7 @@ class XmlImporter:
                 raise ValueError(f"Expected a Code element in StatusCode field {attname}, got {val}")
             fargs[attname] = ua.StatusCode(ua_type_to_python(val[0][1], "UInt32"))
         elif is_dataclass(atttype):
-            subargs = {}
+            subargs: dict[str, Any] = {}
             for attname2, v2 in val:
                 if attname2 != "EncodingMask":
                     # Skip Encoding Mask used for optional types
@@ -593,7 +599,7 @@ class XmlImporter:
         else:
             raise RuntimeError(f"Could not handle type {atttype} of type {type(atttype)}")
 
-    async def _add_variable_value(self, obj):
+    async def _add_variable_value(self, obj: NodeData) -> ua.Variant:
         """
         Returns the value for a Variable based on the objects value type.
         """
@@ -631,7 +637,7 @@ class XmlImporter:
             return ua.Variant.nodeid(ua.NodeId.from_string(obj.value))
         return ua.Variant(obj.value, getattr(ua.VariantType, obj.valuetype))
 
-    async def add_variable_type(self, obj, no_namespace_migration=False):
+    async def add_variable_type(self, obj: NodeData, no_namespace_migration: bool = False) -> ua.NodeId:
         node = self._get_add_node_item(obj, no_namespace_migration)
         attrs = ua.VariableTypeAttributes()
         if obj.desc:
@@ -657,7 +663,7 @@ class XmlImporter:
         res[0].StatusCode.check()
         return res[0].AddedNodeId
 
-    async def add_method(self, obj, no_namespace_migration=False):
+    async def add_method(self, obj: NodeData, no_namespace_migration: bool = False) -> ua.NodeId:
         node = self._get_add_node_item(obj, no_namespace_migration)
         attrs = ua.MethodAttributes()
         if obj.desc:
@@ -677,7 +683,7 @@ class XmlImporter:
         res[0].StatusCode.check()
         return res[0].AddedNodeId
 
-    async def add_reference_type(self, obj, no_namespace_migration=False):
+    async def add_reference_type(self, obj: NodeData, no_namespace_migration: bool = False) -> ua.NodeId:
         node = self._get_add_node_item(obj, no_namespace_migration)
         attrs = ua.ReferenceTypeAttributes()
         if obj.desc:
@@ -696,7 +702,7 @@ class XmlImporter:
         res[0].StatusCode.check()
         return res[0].AddedNodeId
 
-    async def add_datatype(self, obj, no_namespace_migration=False):
+    async def add_datatype(self, obj: NodeData, no_namespace_migration: bool = False) -> ua.NodeId:
         is_enum = False
         is_struct = False
         is_option_set = False
@@ -759,7 +765,7 @@ class XmlImporter:
                     )
         return res[0].AddedNodeId
 
-    async def _add_refs(self, obj):
+    async def _add_refs(self, obj: NodeData) -> None:
         if not obj.refs:
             return
         refs = []
@@ -772,7 +778,7 @@ class XmlImporter:
             refs.append(ref)
         await self._add_references(refs)
 
-    def _get_edef(self, obj):
+    def _get_edef(self, obj: NodeData) -> ua.EnumDefinition | None:
         if not obj.definitions:
             return None
         edef = ua.EnumDefinition()
@@ -788,7 +794,7 @@ class XmlImporter:
             edef.Fields.append(f)
         return edef
 
-    def _get_sdef(self, obj):
+    def _get_sdef(self, obj: NodeData) -> ua.StructureDefinition | None:
         if not obj.definitions:
             return None
         sdef = ua.StructureDefinition()
@@ -823,7 +829,7 @@ class XmlImporter:
             sdef.StructureType = ua.StructureType.Structure
         return sdef
 
-    def _sort_nodes(self, ndatas):
+    def _sort_nodes(self, ndatas: list[NodeData]) -> list[NodeData]:
         """
         Sort the list of nodes according their parent node in order to respect
         the dependency between nodes. Also respect the datatypes used in variables
@@ -834,9 +840,9 @@ class XmlImporter:
 
         sorted_ndatas = []
         all_nodes = {data.nodeid: data for data in ndatas}
-        sorted_nodes = {}
+        sorted_nodes: dict[str | ua.NodeId | None, NodeData] = {}
 
-        def add_to_sorted(nid, ndata):
+        def add_to_sorted(nid: str | ua.NodeId | None, ndata: NodeData) -> None:
             # check if a node is a datatype, if fields are imported already
             for field in ndata.definitions:
                 if field.datatype != nid and field.datatype in all_nodes:

@@ -11,8 +11,10 @@ import functools
 import logging
 import xml.etree.ElementTree as Et
 from collections import OrderedDict
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import is_dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Any, ClassVar
 
 import asyncua
@@ -46,31 +48,31 @@ class XmlExporter:
     order it can be added to the dictionary below.
     """
 
-    extobj_ordered_elements: ClassVar[dict] = {
+    extobj_ordered_elements: ClassVar[dict[ua.NodeId, list[str]]] = {
         ua.NodeId(ua.ObjectIds.Argument): ["Name", "DataType", "ValueRank", "ArrayDimensions", "Description"]
     }
 
-    def __init__(self, server: asyncua.Server | asyncua.Client, export_values: bool = False):
+    def __init__(self, server: asyncua.Server | asyncua.Client, export_values: bool = False) -> None:
         """
         param: export_values: exports values from variants (CustomDataTypes are not support!)
         """
         self.logger = logging.getLogger(__name__)
         self.server = server
-        self.aliases = {}
-        self._addr_idx_to_xml_idx = {}
+        self.aliases: dict[ua.NodeId, str] = {}
+        self._addr_idx_to_xml_idx: dict[int, int] = {}
 
-        node_write_attributes = OrderedDict()
+        node_write_attributes: OrderedDict[str, str] = OrderedDict()
         node_write_attributes["xmlns:xsi"] = "http://www.w3.org/2001/XMLSchema-instance"
         node_write_attributes["xmlns:uax"] = "http://opcfoundation.org/UA/2008/02/Types.xsd"
         node_write_attributes["xmlns:xsd"] = "http://www.w3.org/2001/XMLSchema"
         node_write_attributes["xmlns"] = "http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"
 
-        self.etree = Et.ElementTree(Et.Element("UANodeSet", node_write_attributes))
+        self.etree: Et.ElementTree[Et.Element] = Et.ElementTree(Et.Element("UANodeSet", node_write_attributes))
         self._export_values = export_values
         if self._export_values:
             self.logger.warning("Exporting values of variables is limited and can result in invalid xmls.")
 
-    async def build_etree(self, node_list, add_all_namespaces=False):
+    async def build_etree(self, node_list: Iterable[Node], add_all_namespaces: bool = False) -> None:
         """
         Create an XML etree object from a list of nodes;
         Namespaces used by nodes are always exported for consistency.
@@ -88,12 +90,14 @@ class XmlExporter:
         # add aliases to the XML etree
         self._add_alias_els()
 
-    def _chunked_iterable(self, iterable, chunk_size):
+    def _chunked_iterable(self, iterable: Sequence[Node], chunk_size: int) -> Iterator[Sequence[Node]]:
         """Yield successive chunk_size chunks from iterable."""
         for i in range(0, len(iterable), chunk_size):
             yield iterable[i : i + chunk_size]
 
-    async def build_etree_chunked(self, node_list, add_all_namespaces=False, chunk_size=500):
+    async def build_etree_chunked(
+        self, node_list: Sequence[Node], add_all_namespaces: bool = False, chunk_size: int = 500
+    ) -> None:
         """
         Create an XML etree object from a list of nodes in chunks to prevent a server-overload because of the mass requests;
         Namespaces used by nodes are always exported for consistency.
@@ -116,7 +120,7 @@ class XmlExporter:
         # add aliases to the XML etree
         self._add_alias_els()
 
-    async def _add_namespaces(self, nodes, add_all_namespaces=False):
+    async def _add_namespaces(self, nodes: Iterable[Node], add_all_namespaces: bool = False) -> None:
         if add_all_namespaces:
             # add all namespaces
             ns_array = await self.server.get_namespace_array()
@@ -133,7 +137,7 @@ class XmlExporter:
             # write namespaces to xml
             self._add_namespace_uri_els(ns_to_export)
 
-    def _make_idx_dict(self, idxs, ns_array):
+    def _make_idx_dict(self, idxs: list[int], ns_array: list[str]) -> dict[int, int]:
         idxs.sort()
         addr_idx_to_xml_idx = {0: 0}
         for xml_idx, addr_idx in enumerate(idxs):
@@ -142,11 +146,11 @@ class XmlExporter:
             addr_idx_to_xml_idx[addr_idx] = xml_idx + 1
         return addr_idx_to_xml_idx
 
-    async def _get_ns_idxs_of_nodes(self, nodes):
+    async def _get_ns_idxs_of_nodes(self, nodes: Iterable[Node]) -> list[int]:
         """
         get a list of all indexes used or references by nodes
         """
-        idxs = []
+        idxs: list[int] = []
         for node in nodes:
             node_idxs = [node.nodeid.NamespaceIndex]
             try:
@@ -167,14 +171,14 @@ class XmlExporter:
                     idxs.append(i)
         return idxs
 
-    def _add_idxs_from_uris(self, idxs, uris, ns_array):
+    def _add_idxs_from_uris(self, idxs: list[int], uris: list[str], ns_array: list[str]) -> None:
         for uri in uris:
             if uri in ns_array:
                 i = ns_array.index(uri)
                 if i not in idxs:
                     idxs.append(i)
 
-    async def write_xml(self, xmlpath, pretty=True):
+    async def write_xml(self, xmlpath: str | Path, pretty: bool = True) -> None:
         """
         Write the XML etree in the exporter object to a file
         Args:
@@ -189,7 +193,7 @@ class XmlExporter:
         func = functools.partial(self.etree.write, xmlpath, encoding="utf-8", xml_declaration=True)
         await asyncio.get_running_loop().run_in_executor(None, func)
 
-    def dump_etree(self):
+    def dump_etree(self) -> None:
         """
         Dump etree to console for debugging
         Returns:
@@ -197,7 +201,7 @@ class XmlExporter:
         self.logger.info("Dumping XML etree to console")
         Et.dump(self.etree)
 
-    async def node_to_etree(self, node):
+    async def node_to_etree(self, node: Node) -> None:
         """
         Add the necessary XML sub elements to the etree for exporting the node
         Args:
@@ -224,12 +228,12 @@ class XmlExporter:
         else:
             self.logger.info("Exporting node class not implemented: %s ", node_class)
 
-    def _add_sub_el(self, el, name, text):
+    def _add_sub_el(self, el: Et.Element, name: str, text: str | None) -> Et.Element:
         child_el = Et.SubElement(el, name)
         child_el.text = text
         return child_el
 
-    def _node_to_string(self, nodeid):
+    def _node_to_string(self, nodeid: ua.NodeId | Node) -> str:
         if not isinstance(nodeid, ua.NodeId):
             nodeid = nodeid.nodeid
 
@@ -237,20 +241,19 @@ class XmlExporter:
             nodeid = ua.NodeId(nodeid.Identifier, NamespaceIndex=self._addr_idx_to_xml_idx[nodeid.NamespaceIndex])
         return nodeid.to_string()
 
-    def _bname_to_string(self, bname):
+    def _bname_to_string(self, bname: ua.QualifiedName) -> str:
         if bname.NamespaceIndex in self._addr_idx_to_xml_idx:
             bname = ua.QualifiedName(Name=bname.Name, NamespaceIndex=self._addr_idx_to_xml_idx[bname.NamespaceIndex])
         return bname.to_string()
 
-    async def _add_node_common(self, nodetype, node):
+    async def _add_node_common(self, nodetype: str, node: Node) -> Et.Element:
         browsename = await node.read_browse_name()
         nodeid = node.nodeid
         parent = await node.get_parent()
         displayname = (await node.read_display_name()).Text
         try:
-            desc = await node.read_description()
-            if desc:
-                desc = desc.Text
+            description = await node.read_description()
+            desc = description.Text if description else None
         except ua.uaerrors.BadAttributeIdInvalid:
             desc = None
         node_el = Et.SubElement(self.etree.getroot(), nodetype)
@@ -267,7 +270,7 @@ class XmlExporter:
         await self._add_ref_els(node_el, node)
         return node_el
 
-    async def add_etree_object(self, node):
+    async def add_etree_object(self, node: Node) -> None:
         """
         Add a UA object element to the XML etree
         """
@@ -276,7 +279,7 @@ class XmlExporter:
         if var.Value.Value != 0:
             obj_el.attrib["EventNotifier"] = str(var.Value.Value)
 
-    async def add_etree_object_type(self, node):
+    async def add_etree_object_type(self, node: Node) -> None:
         """
         Add a UA object type element to the XML etree
         """
@@ -285,9 +288,9 @@ class XmlExporter:
         if abstract:
             obj_el.attrib["IsAbstract"] = "true"
 
-    async def add_variable_common(self, node, el, export_value: bool):
+    async def add_variable_common(self, node: Node, el: Et.Element, export_value: bool) -> None:
         dtype = await node.read_data_type()
-        if dtype.NamespaceIndex == 0 and dtype.Identifier in o_ids.ObjectIdNames:
+        if dtype.NamespaceIndex == 0 and isinstance(dtype.Identifier, int) and dtype.Identifier in o_ids.ObjectIdNames:
             dtype_name = o_ids.ObjectIdNames[dtype.Identifier]
             self.aliases[dtype] = dtype_name
         else:
@@ -306,7 +309,7 @@ class XmlExporter:
         if export_value:
             await self.value_to_etree(el, dtype_name, dtype, node)
 
-    async def add_etree_variable(self, node):
+    async def add_etree_variable(self, node: Node) -> None:
         """
         Add a UA variable element to the XML etree
         """
@@ -330,7 +333,7 @@ class XmlExporter:
         if var.Value.Value:
             var_el.attrib["Historizing"] = "true"
 
-    async def add_etree_variable_type(self, node):
+    async def add_etree_variable_type(self, node: Node) -> None:
         """
         Add a UA variable type element to the XML etree
         """
@@ -340,7 +343,7 @@ class XmlExporter:
         if abstract.Value.Value:
             var_el.attrib["IsAbstract"] = "true"
 
-    async def add_etree_method(self, node):
+    async def add_etree_method(self, node: Node) -> None:
         obj_el = await self._add_node_common("UAMethod", node)
         var = await node.read_attribute(ua.AttributeIds.Executable)
         if var.Value.Value is False:
@@ -349,13 +352,13 @@ class XmlExporter:
         if var.Value.Value is False:
             obj_el.attrib["UserExecutable"] = "false"
 
-    async def add_etree_reference_type(self, obj):
+    async def add_etree_reference_type(self, obj: Node) -> None:
         obj_el = await self._add_node_common("UAReferenceType", obj)
         var = await obj.read_attribute(ua.AttributeIds.InverseName, raise_on_bad_status=False)
         if var is not None and var.Value.Value is not None and var.Value.Value.Text is not None:
             self._add_sub_el(obj_el, "InverseName", var.Value.Value.Text)
 
-    async def add_etree_datatype(self, obj):
+    async def add_etree_datatype(self, obj: Node) -> None:
         """
         Add a UA data type element to the XML etree
         """
@@ -379,7 +382,7 @@ class XmlExporter:
             else:
                 self.logger.warning("Unknown DataTypeSpecification element: %s", sdef)
 
-    def _structure_fields_to_etree(self, sdef_el, sdef):
+    def _structure_fields_to_etree(self, sdef_el: Et.Element, sdef: ua.StructureDefinition) -> None:
         for field in sdef.Fields:
             field_el = Et.SubElement(sdef_el, "Field")
             field_el.attrib["Name"] = field.Name
@@ -393,7 +396,7 @@ class XmlExporter:
             if field.Description and field.Description.Text not in (None, ""):
                 self._add_sub_el(field_el, "Description", field.Description.Text)
 
-    def _enum_fields_to_etree(self, sdef_el, sdef):
+    def _enum_fields_to_etree(self, sdef_el: Et.Element, sdef: ua.EnumDefinition) -> None:
         for field in sdef.Fields:
             field_el = Et.SubElement(sdef_el, "Field")
             field_el.attrib["Name"] = field.Name
@@ -401,13 +404,13 @@ class XmlExporter:
             if field.Description and field.Description.Text not in (None, ""):
                 self._add_sub_el(field_el, "Description", field.Description.Text)
 
-    def _add_namespace_uri_els(self, uris):
+    def _add_namespace_uri_els(self, uris: list[str]) -> None:
         nuris_el = Et.Element("NamespaceUris")
         for uri in uris:
             self._add_sub_el(nuris_el, "Uri", uri)
         self.etree.getroot().insert(0, nuris_el)
 
-    def _add_alias_els(self):
+    def _add_alias_els(self) -> None:
         aliases_el = Et.Element("Aliases")
         ordered_keys = list(self.aliases.keys())
         ordered_keys.sort()
@@ -418,11 +421,15 @@ class XmlExporter:
         # insert behind the namespace element
         self.etree.getroot().insert(1, aliases_el)
 
-    async def _add_ref_els(self, parent_el, obj):
+    async def _add_ref_els(self, parent_el: Et.Element, obj: Node) -> None:
         refs = await obj.get_references()
         refs_el = Et.SubElement(parent_el, "References")
         for ref in refs:
-            if ref.ReferenceTypeId.NamespaceIndex == 0 and ref.ReferenceTypeId.Identifier in o_ids.ObjectIdNames:
+            if (
+                ref.ReferenceTypeId.NamespaceIndex == 0
+                and isinstance(ref.ReferenceTypeId.Identifier, int)
+                and ref.ReferenceTypeId.Identifier in o_ids.ObjectIdNames
+            ):
                 ref_name = o_ids.ObjectIdNames[ref.ReferenceTypeId.Identifier]
             else:
                 ref_name = self._node_to_string(ref.ReferenceTypeId)
@@ -434,7 +441,7 @@ class XmlExporter:
 
             self.aliases[ref.ReferenceTypeId] = ref_name
 
-    async def member_to_etree(self, el, name, dtype, val):
+    async def member_to_etree(self, el: Et.Element, name: str, dtype: ua.NodeId, val: Any) -> None:
         member_el = Et.SubElement(el, "uax:" + name)
         if isinstance(val, list | tuple):
             for v in val:
@@ -454,7 +461,7 @@ class XmlExporter:
         else:
             await self._val_to_etree(member_el, dtype, val)
 
-    async def _val_to_etree(self, el, dtype, val):
+    async def _val_to_etree(self, el: Et.Element, dtype: ua.NodeId, val: Any) -> None:
         if val is None:
             return
         if dtype == ua.NodeId(ua.ObjectIds.NodeId) or dtype == ua.NodeId(ua.ObjectIds.ExpandedNodeId):
@@ -495,12 +502,12 @@ class XmlExporter:
         else:
             await self._all_fields_to_etree(el, val)
 
-    async def value_to_etree(self, el, dtype_name, dtype, node):
+    async def value_to_etree(self, el: Et.Element, dtype_name: str, dtype: ua.NodeId, node: Node) -> None:
         var = await node.read_data_value(raise_on_bad_status=False)
         if var.Value.Value is not None:
             if dtype in _ABSTRACT_DATATYPES and var.Value.VariantType != ua.VariantType.ExtensionObject:
                 dtype = ua.NodeId(var.Value.VariantType.value)
-                dtype_name = o_ids.ObjectIdNames[dtype.Identifier]
+                dtype_name = o_ids.ObjectIdNames[var.Value.VariantType.value]
             val_el = Et.SubElement(el, "Value")
             await self._value_to_etree(val_el, dtype_name, dtype, var.Value.Value)
 
@@ -526,15 +533,14 @@ class XmlExporter:
                     type_name = o_ids.ObjectIdNames[int(dtype.Identifier)]
                 else:
                     type_name = self._node_to_string(dtype)
-            dtype_base = await get_base_data_type(self.server.get_node(dtype))
-            dtype_base = dtype_base.nodeid
+            dtype_base = (await get_base_data_type(self.server.get_node(dtype))).nodeid
 
             if dtype_base == ua.NodeId(ua.ObjectIds.Enumeration):
                 dtype_base = ua.NodeId(ua.ObjectIds.Int32)
-                type_name = ua.ObjectIdNames[int(dtype_base.Identifier)]  # type: ignore[attr-defined,arg-type]
+                type_name = ua.ObjectIdNames[int(dtype_base.Identifier)]
 
-            if dtype_base.NamespaceIndex == 0 and dtype_base.Identifier <= 21:  # type: ignore[attr-defined,operator]
-                type_name = ua.ObjectIdNames[dtype_base.Identifier]  # type: ignore[attr-defined,index]
+            if dtype_base.NamespaceIndex == 0 and dtype_base.Identifier <= 21:
+                type_name = ua.ObjectIdNames[dtype_base.Identifier]
                 val_el = Et.SubElement(el, "uax:" + type_name)
                 await self._val_to_etree(val_el, dtype_base, val)
             else:
