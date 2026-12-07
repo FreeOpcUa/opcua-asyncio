@@ -54,7 +54,7 @@ class InternalSession(AbstractSession):
         self.subscription_service: SubscriptionService = submgr
         self.name: str = name
         self.user: User = user
-        self.nonce: bytes | None = None
+        self.nonce: bytes = b""
         self._browse_continuation_points = BrowseContinuationPoints()
         self.state = SessionState.Created
         self.session_id = ua.NodeId(self._counter)
@@ -62,7 +62,7 @@ class InternalSession(AbstractSession):
         self.auth_token = ua.NodeId(self._auth_counter)
         InternalSession._auth_counter += 1
         self.logger.info("Created internal session %s", self.name)
-        self.session_timeout: float | None = None
+        self.session_timeout: float = 0.0
         self._last_activity: float = time.monotonic()
         self._timeout_task: asyncio.Task[None] | None = None
         if self.external:
@@ -134,7 +134,7 @@ class InternalSession(AbstractSession):
         self._last_activity = time.monotonic()
 
     def _start_timeout_watchdog(self) -> None:
-        if self.session_timeout is None or self.session_timeout <= 0:
+        if self.session_timeout <= 0:
             return
         if self._timeout_task is not None and not self._timeout_task.done():
             return
@@ -143,7 +143,7 @@ class InternalSession(AbstractSession):
     async def _timeout_loop(self) -> None:
         try:
             while self.state is not SessionState.Closed:
-                timeout = self.session_timeout or 0
+                timeout = self.session_timeout
                 idle = time.monotonic() - self._last_activity
                 remaining = timeout - idle
                 if remaining <= 0:

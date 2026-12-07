@@ -124,7 +124,7 @@ class ReverseConnectManager:
             self.server_endpoint_url,
         )
 
-    async def _connect_and_wait_until_closed(self, host: str | None, port: int) -> None:
+    async def _connect_and_wait_until_closed(self, host: str, port: int) -> None:
         loop = asyncio.get_running_loop()
         async with asyncio.timeout(self.config.connect_timeout / 1000):
             _, protocol = await loop.create_connection(self._new_protocol, host, port)
@@ -136,7 +136,7 @@ class ReverseConnectManager:
         while True:
             retry_delay = self.config.connect_interval
             try:
-                await self._connect_and_wait_until_closed(url.hostname, port)
+                await self._connect_and_wait_until_closed(url.hostname or "localhost", port)
             except ConnectionRefusedError:
                 retry_delay = self.config.reject_timeout
                 _logger.warning("Reverse connection to %s was refused", entry.endpoint_url)

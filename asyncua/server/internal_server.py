@@ -114,7 +114,11 @@ class InternalServer:
         self._time_task_stop = False
         self.match_discovery_endpoint_url: bool = True
         self.match_discovery_source_ip: bool = True
-        self.supported_tokens = (ua.AnonymousIdentityToken, ua.X509IdentityToken, ua.UserNameIdentityToken)
+        self.supported_tokens: tuple[type, ...] = (
+            ua.AnonymousIdentityToken,
+            ua.X509IdentityToken,
+            ua.UserNameIdentityToken,
+        )
 
     async def init(self, shelffile: Path | None = None) -> None:
         await self.load_standard_address_space(shelffile)
@@ -498,6 +502,8 @@ class InternalServer:
 
         if not (alg and sig):
             raise ValueError("No signature")
+        if cert is None:
+            raise ValueError("No certificate")
 
         if alg == "http://www.w3.org/2000/09/xmldsig#rsa-sha1":
             uacrypto.verify_sha1(cert, challenge, sig)

@@ -34,9 +34,9 @@ MIN_HELLO_BUFFER_SIZE = 8192
 class PublishRequestData:
     def __init__(
         self,
-        requesthdr: ua.RequestHeader | None = None,
-        seqhdr: ua.SequenceHeader | None = None,
-        results: list[ua.StatusCode] | None = None,
+        requesthdr: ua.RequestHeader,
+        seqhdr: ua.SequenceHeader,
+        results: list[ua.StatusCode],
     ) -> None:
         self.requesthdr = requesthdr
         self.seqhdr = seqhdr
@@ -175,7 +175,10 @@ class UaProcessor:
             return False
         if isinstance(msg, ua.Message):
             if header.MessageType == ua.MessageType.SecureOpen:
-                self.open_secure_channel(msg.SecurityHeader(), msg.SequenceHeader(), msg.body())
+                security_header = msg.SecurityHeader()
+                if not isinstance(security_header, ua.AsymmetricAlgorithmHeader):
+                    raise ServiceError(ua.StatusCodes.BadTcpMessageTypeInvalid)
+                self.open_secure_channel(security_header, msg.SequenceHeader(), msg.body())
             elif header.MessageType == ua.MessageType.SecureClose:
                 self._connection.close()
                 return False
@@ -276,7 +279,7 @@ class UaProcessor:
             # get a session creation result to send back
             sessiondata = await self.session.create_session(params, sockname=self.sockname)
             self._closing = False
-            self._session_watchdog_task = asyncio.create_task(self._session_watchdog_loop())
+            self._session_watchdog_task = asyncio.create_task(self._session_watchdog_loop(self.session.session_timeout))
             response = ua.CreateSessionResponse()
             response.Parameters = sessiondata
             response.Parameters.ServerCertificate = self._connection.security_policy.host_certificate
@@ -319,7 +322,9 @@ class UaProcessor:
                 self.session = existing
                 self._closing = False
                 if self._session_watchdog_task is None or self._session_watchdog_task.done():
-                    self._session_watchdog_task = asyncio.create_task(self._session_watchdog_loop())
+                    self._session_watchdog_task = asyncio.create_task(
+                        self._session_watchdog_loop(self.session.session_timeout)
+                    )
                 for sub in self.iserver.subscription_service.subscriptions.values():
                     if sub.session_id == existing.session_id:
                         sub.pub_result_callback = self.forward_publish_response
@@ -681,12 +686,11 @@ class UaProcessor:
         )
         return not has_subs
 
-    async def _session_watchdog_loop(self) -> None:
+    async def _session_watchdog_loop(self, session_timeout: float) -> None:
         """
         Checks if the session is alive
         """
-        timeout = min(self.session.session_timeout / 2, self._watchdog_interval)
-        session_timeout = self.session.session_timeout
+        timeout = min(session_timeout / 2, self._watchdog_interval)
         while not self._closing:
             await asyncio.sleep(timeout)
             if self.session_last_activity is None:

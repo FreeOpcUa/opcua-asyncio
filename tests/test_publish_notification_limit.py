@@ -16,6 +16,10 @@ async def _callback(*args: Any) -> None:
     pass
 
 
+def _publish_request_data() -> PublishRequestData:
+    return PublishRequestData(ua.RequestHeader(), ua.SequenceHeader(), [])
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("limit", [0, 1, 2, 10, 15, 20])
 async def test_publish_notification_limit(limit: int) -> None:
@@ -104,7 +108,7 @@ async def test_modify_subscription_applies_requested_interval_and_counts() -> No
 @pytest.mark.parametrize("with_requests", [False, True])
 async def test_publish_drains_available_requests(with_requests: bool) -> None:
     responses: list[ua.PublishResult] = []
-    requests = [PublishRequestData(), PublishRequestData()]
+    requests = [_publish_request_data(), _publish_request_data()]
     consumed: list[PublishRequestData | None] = []
 
     async def callback(response: ua.PublishResult, request: PublishRequestData | None = None) -> None:
@@ -129,7 +133,7 @@ async def test_publish_drains_available_requests(with_requests: bool) -> None:
         assert len(sub._triggered_datachanges[1]) == 1
         assert not await sub.publish_results()
         assert len(responses) == 2
-        assert await sub.publish_results(PublishRequestData())
+        assert await sub.publish_results(_publish_request_data())
         assert len({id(request) for request in consumed}) == 3
         assert [response.NotificationMessage.SequenceNumber for response in responses] == [1, 2, 3]
         assert sub.republish(1).NotificationData[0].MonitoredItems[0].ClientHandle == 0

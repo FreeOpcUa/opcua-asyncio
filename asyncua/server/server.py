@@ -684,7 +684,7 @@ class Server:
         idx: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseDataType,
-        properties: list[tuple] | None = None,
+        properties: list[tuple[Any, ...]] | None = None,
         description: str | None = None,
     ) -> Node:
         if properties is None:
@@ -706,7 +706,7 @@ class Server:
         idx: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseEventType,
-        properties: list[tuple] | None = None,
+        properties: list[tuple[Any, ...]] | None = None,
     ) -> Node:
         if properties is None:
             properties = []
@@ -717,9 +717,9 @@ class Server:
         idx: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseObjectType,
-        properties: list[tuple] | None = None,
-        variables: list[tuple] | None = None,
-        methods: list[tuple] | None = None,
+        properties: list[tuple[Any, ...]] | None = None,
+        variables: list[tuple[Any, ...]] | None = None,
+        methods: list[tuple[Any, ...]] | None = None,
     ) -> Node:
         if properties is None:
             properties = []
@@ -737,9 +737,9 @@ class Server:
         idx: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseVariableType,
-        properties: list[tuple] | None = None,
-        variables: list[tuple] | None = None,
-        methods: list[tuple] | None = None,
+        properties: list[tuple[Any, ...]] | None = None,
+        variables: list[tuple[Any, ...]] | None = None,
+        methods: list[tuple[Any, ...]] | None = None,
     ) -> Node:
         if properties is None:
             properties = []
@@ -756,9 +756,9 @@ class Server:
         idx: int,
         name: str,
         basetype: ua.NodeId,
-        properties: list[tuple],
-        variables: list[tuple],
-        methods: list[tuple],
+        properties: list[tuple[Any, ...]],
+        variables: list[tuple[Any, ...]],
+        methods: list[tuple[Any, ...]],
     ) -> Node:
         base_t = self.get_node(basetype)
         custom_t = await base_t.add_object_type(idx, name)
@@ -768,9 +768,9 @@ class Server:
         self,
         custom_t: Node,
         idx: int,
-        properties: list[tuple],
-        variables: list[tuple],
-        methods: list[tuple],
+        properties: list[tuple[Any, ...]],
+        variables: list[tuple[Any, ...]],
+        methods: list[tuple[Any, ...]],
     ) -> Node:
         for prop in properties:
             datatype = None

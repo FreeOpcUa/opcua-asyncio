@@ -195,7 +195,7 @@ class HistoryDict(HistoryStorageInterface):
         period, count = self._events_periods[event.emitting_node]
         now = datetime.now(UTC)
         if period:
-            while len(evts) and now - evts[0].Time > period:  # type: ignore[attr-defined,operator]
+            while len(evts) and now - evts[0].Time > period:  # type: ignore[attr-defined]
                 evts.pop(0)
         if count and len(evts) > count:
             evts.pop(0)
@@ -220,14 +220,14 @@ class HistoryDict(HistoryStorageInterface):
         if end is None:
             end = ua.get_win_epoch()
         if start == ua.get_win_epoch():
-            results = [ev for ev in reversed(self._events[source_id]) if start <= ev.Time]  # type: ignore[attr-defined,operator]
+            results = [ev for ev in reversed(self._events[source_id]) if start <= ev.Time]  # type: ignore[attr-defined]
         elif end == ua.get_win_epoch():
-            results = [ev for ev in self._events[source_id] if start <= ev.Time]  # type: ignore[attr-defined,operator]
+            results = [ev for ev in self._events[source_id] if start <= ev.Time]  # type: ignore[attr-defined]
         elif start > end:
-            results = [ev for ev in reversed(self._events[source_id]) if end <= ev.Time <= start]  # type: ignore[attr-defined,operator]
+            results = [ev for ev in reversed(self._events[source_id]) if end <= ev.Time <= start]  # type: ignore[attr-defined]
 
         else:
-            results = [ev for ev in self._events[source_id] if start <= ev.Time <= end]  # type: ignore[attr-defined,operator]
+            results = [ev for ev in self._events[source_id] if start <= ev.Time <= end]  # type: ignore[attr-defined]
 
         if nb_values and len(results) > nb_values:
             results = results[:nb_values]
@@ -252,7 +252,7 @@ class SubHandler:
         self.datachange_task = asyncio.create_task(self.storage.save_node_value(node.nodeid, data.monitored_item.Value))
 
     def event_notification(self, event: Event) -> None:
-        source = self.event_sources.get(event.server_handle)
+        source = None if event.server_handle is None else self.event_sources.get(event.server_handle)
         if source is not None:
             event.emitting_node = source
         self.event_task = asyncio.create_task(self.storage.save_event(event))
@@ -401,7 +401,7 @@ class HistoryManager:
 
     async def _read_datavalue_history(
         self, rv: ua.HistoryReadValueId, details: ua.ReadRawModifiedDetails
-    ) -> tuple[list[ua.DataValue], Any]:
+    ) -> tuple[list[ua.DataValue], bytes | None]:
         starttime = details.StartTime
         if rv.ContinuationPoint:
             # Spec says we should ignore details if cont point is present
@@ -410,16 +410,17 @@ class HistoryManager:
             # send correctly with continuation point
             starttime = ua.ua_binary.Primitives.DateTime.unpack(Buffer(rv.ContinuationPoint))
 
-        dv, cont = await self.storage.read_node_history(rv.NodeId, starttime, details.EndTime, details.NumValuesPerNode)
-        if cont:
-            cont = ua.ua_binary.Primitives.DateTime.pack(cont)
+        dv, cont_time = await self.storage.read_node_history(
+            rv.NodeId, starttime, details.EndTime, details.NumValuesPerNode
+        )
+        cont = ua.ua_binary.Primitives.DateTime.pack(cont_time) if cont_time else None
         # rv.IndexRange
         # rv.DataEncoding # xml or binary, seems spec say we can ignore that one
         return dv, cont
 
     async def _read_event_history(
         self, rv: ua.HistoryReadValueId, details: ua.ReadEventDetails
-    ) -> tuple[list[ua.HistoryEventFieldList], Any]:
+    ) -> tuple[list[ua.HistoryEventFieldList], bytes | None]:
         starttime = details.StartTime
         if rv.ContinuationPoint:
             # Spec says we should ignore details if cont point is present
@@ -428,7 +429,7 @@ class HistoryManager:
             # send correctly with continuation point
             starttime = ua.ua_binary.Primitives.DateTime.unpack(Buffer(rv.ContinuationPoint))
 
-        evts, cont = await self.storage.read_event_history(
+        evts, cont_time = await self.storage.read_event_history(
             rv.NodeId, starttime, details.EndTime, details.NumValuesPerNode, details.Filter
         )
         results = []
@@ -436,8 +437,7 @@ class HistoryManager:
             field_list = ua.HistoryEventFieldList()
             field_list.EventFields = ev.to_event_fields(details.Filter.SelectClauses)
             results.append(field_list)
-        if cont:
-            cont = ua.ua_binary.Primitives.DateTime.pack(cont)
+        cont = ua.ua_binary.Primitives.DateTime.pack(cont_time) if cont_time else None
         return results, cont
 
     def update_history(self, params: ua.HistoryUpdateParameters) -> list[ua.HistoryUpdateResult]:

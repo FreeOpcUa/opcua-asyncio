@@ -95,7 +95,7 @@ class MonitoredItemService:
         return f"MonitoredItemService({self.isub.data.SubscriptionId})"
 
     def delete_all_monitored_items(self) -> None:
-        self.delete_monitored_items([mdata.monitored_item_id for mdata in self._monitored_items.values()])
+        self.delete_monitored_items(list(self._monitored_items))
 
     async def create_monitored_items(
         self, params: ua.CreateMonitoredItemsParameters, read_denial: ReadDenial | None = None

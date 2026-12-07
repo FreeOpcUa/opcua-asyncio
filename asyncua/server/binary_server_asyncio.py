@@ -210,7 +210,9 @@ class BinaryServer:
         )
 
     async def start(self) -> None:
-        self._server = await asyncio.get_running_loop().create_server(self._make_protocol, self.hostname, self.port)
+        self._server = await asyncio.get_running_loop().create_server(
+            self._make_protocol, self.hostname, self.port or 0
+        )
         # get the port and the hostname from the created server socket
         # only relevant for dynamic port asignment (when self.port == 0)
         if self.port == 0 and len(self._server.sockets) == 1:

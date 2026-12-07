@@ -21,7 +21,7 @@ class BrowseContinuationPoints:
         return self._page(result.References, page_size)
 
     def next_page(self, continuation_point: bytes | None, release: bool) -> ua.BrowseResult:
-        pending = self._pending.pop(continuation_point, None)
+        pending = None if continuation_point is None else self._pending.pop(continuation_point, None)
         if pending is None:
             return ua.BrowseResult(StatusCode=ua.StatusCode(ua.StatusCodes.BadContinuationPointInvalid))
         if release:

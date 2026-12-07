@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Generator
+    from collections.abc import Callable, Collection, Generator, Iterator
 
     from asyncua.ua.uaprotocol_auto import (
         DataTypeAttributes,
@@ -85,7 +85,7 @@ _NODE_ATTRIBUTE_TABLE = tuple(
         ("WriteMask", ua.VariantType.UInt32, False),
         ("UserWriteMask", ua.VariantType.UInt32, False),
         ("DataTypeDefinition", ua.VariantType.ExtensionObject, False),
-        ("Value", None, False),
+        ("Value", ua.VariantType.Variant, False),
     )
 )
 
@@ -864,7 +864,7 @@ class AddressSpace:
     def __init__(self) -> None:
         self.logger = logging.getLogger(__name__)
         self.force_server_timestamp: bool = True
-        self._nodes: dict[ua.NodeId, NodeData] = {}
+        self._nodes: collections.abc.MutableMapping[ua.NodeId, NodeData] = {}
         self._datachange_callback_counter = 200
         self._handle_to_attribute_map: dict[int, tuple[ua.NodeId, ua.AttributeIds]] = {}
         self._default_idx = 2
@@ -925,12 +925,13 @@ class AddressSpace:
             self._nodeid_counter[idx] += 1
         else:
             # get the biggest identifier number from the existed nodes in address space
-            identifier_list = sorted(  # type: ignore
+            identifier_list = sorted(
                 [
                     nodeid.Identifier
                     for nodeid in self._nodes.keys()
                     if nodeid.NamespaceIndex == idx
                     and nodeid.NodeIdType in (ua.NodeIdType.Numeric, ua.NodeIdType.TwoByte, ua.NodeIdType.FourByte)
+                    and isinstance(nodeid.Identifier, int)
                 ]
             )
             if identifier_list:
@@ -1001,15 +1002,15 @@ class AddressSpace:
         Note: Intended for slow devices, such as Raspberry Pi, to greatly improve start up time
         """
 
-        class LazyLoadingDict(collections.abc.MutableMapping):
+        class LazyLoadingDict(collections.abc.MutableMapping[ua.NodeId, NodeData]):
             """
             Special dict that only loads nodes as they are accessed. If a node is accessed it gets copied from the
             shelf to the cache dict. All user nodes are saved in the cache ONLY. Saving data back to the shelf
             is currently NOT supported
             """
 
-            def __init__(self, source: shelve.Shelf) -> None:
-                self.source: shelve.Shelf = source
+            def __init__(self, source: shelve.Shelf[NodeData]) -> None:
+                self.source: shelve.Shelf[NodeData] = source
                 self.cache: dict[ua.NodeId, NodeData] = {}
 
             def __getitem__(self, key: ua.NodeId) -> NodeData:
@@ -1022,13 +1023,13 @@ class AddressSpace:
             def __setitem__(self, key: ua.NodeId, value: NodeData) -> None:
                 self.cache[key] = value
 
-            def __contains__(self, key: object) -> bool:  # type: ignore[override]
+            def __contains__(self, key: object) -> bool:
                 return key in self.cache or (isinstance(key, ua.NodeId) and key.to_string() in self.source)
 
             def __delitem__(self, key: ua.NodeId) -> None:
                 del self.cache[key]
 
-            def __iter__(self) -> "Generator[ua.NodeId, None, None]":
+            def __iter__(self) -> Iterator[ua.NodeId]:
                 return iter(self.cache.keys())
 
             def __len__(self) -> int:
@@ -1126,12 +1127,12 @@ class AddressSpace:
             # we should check what the real type is
             if declared is None:
                 return True
-            if self._is_builtin_data_type(declared):
-                vtype = ua.VariantType(declared.Identifier)
-            else:
+            builtin_vtype = self._builtin_variant_type(declared)
+            if builtin_vtype is None:
                 # FIXME: should find the correct variant type given data type but
                 # this is a bit complicated so trusting the first write
                 return True
+            vtype = builtin_vtype
         return self._accept_variant_type(value, {vtype})
 
     @staticmethod
@@ -1143,13 +1144,16 @@ class AddressSpace:
         return dtype if isinstance(dtype, ua.NodeId) else None
 
     @staticmethod
-    def _is_builtin_data_type(dtype: ua.NodeId) -> bool:
-        return (
+    def _builtin_variant_type(dtype: ua.NodeId) -> ua.VariantType | None:
+        identifier = dtype.Identifier
+        if (
             dtype.NamespaceIndex == 0
-            and isinstance(dtype.Identifier, int)
-            and dtype.Identifier <= 25
-            and dtype.Identifier != ua.ObjectIds.BaseDataType
-        )
+            and isinstance(identifier, int)
+            and identifier <= 25
+            and identifier != ua.ObjectIds.BaseDataType
+        ):
+            return ua.VariantType(identifier)
+        return None
 
     @staticmethod
     def _accept_variant_type(value: ua.DataValue, accepted: Collection[ua.VariantType]) -> bool:
@@ -1188,7 +1192,7 @@ class AddressSpace:
         self,
         nodeid: ua.NodeId,
         attr: ua.AttributeIds,
-        setter: Callable[[NodeData, ua.AttributeIds], ua.DataValue],
+        setter: Callable[[NodeData, ua.AttributeIds, ua.DataValue], None],
     ) -> ua.StatusCode:
         node = self._nodes.get(nodeid, None)
         if node is None:
@@ -1200,7 +1204,7 @@ class AddressSpace:
         return ua.StatusCode()
 
     def add_datachange_callback(
-        self, nodeid: ua.NodeId, attr: ua.AttributeIds, callback: Callable
+        self, nodeid: ua.NodeId, attr: ua.AttributeIds, callback: Callable[..., Any]
     ) -> tuple[ua.StatusCode, int]:
         # self.logger.debug("set attr callback: %s %s %s", nodeid, attr, callback)
         if nodeid not in self._nodes:
