@@ -29,7 +29,12 @@ from ..ua.object_ids import ObjectIds
 from ..ua.ua_binary import unpack_uatype
 from ..ua.uaerrors import UaError
 from ..ua.uaprotocol_auto import (
+    BrokerDataSetReaderTransportDataType,
+    BrokerTransportQualityOfService,
     DataSetReaderDataType,
+    FieldMetaData,
+    JsonDataSetMessageContentMask,
+    JsonDataSetReaderMessageDataType,
     PubSubState,
     ReaderGroupDataType,
     SubscribedDataSetMirrorDataType,
@@ -49,8 +54,9 @@ from ..ua.uatypes import (
     Variant,
     VariantType,
 )
-from .dataset import DataSetMeta, DataSetValue
+from .dataset import DataSetField, DataSetMeta, DataSetValue
 from .information_model import PubSubInformationModel
+from .json_message import JsonDataSetMsg, JsonMetaDataMsg, JsonNetworkMsg, decode_payload
 from .protocols import SubscribedDataSet
 from .subscribed_dataset import (
     SubscribedDataSetMirror,
@@ -116,6 +122,42 @@ class DataSetReader(PubSubInformationModel):
             if callable(get_subscribed_dataset):
                 self._cfg.SubscribedDataSet = get_subscribed_dataset()
         self._task: asyncio.Task[None] | None = None
+        self.timeout_ev: asyncio.Event | None = None
+
+    @classmethod
+    def new_json(
+        cls,
+        publisher_id: Variant,
+        dataset_writer_id: UInt16,
+        meta: DataSetMeta | None = None,
+        name: str | None = None,
+        enabled: bool | None = True,
+        subscribed: SubscribedDataSet | None = None,
+        *,
+        writer_group_id: UInt16 = UInt16(0),
+        message_mask: JsonDataSetMessageContentMask | None = None,
+        queue_name: String | None = None,
+        metadata_queue_name: String | None = None,
+        qos: BrokerTransportQualityOfService = BrokerTransportQualityOfService.NotSpecified,
+    ):
+        """
+        Create a DataSetReader for JSON
+        publisher_id: PublisherId of the publisher as Variant, the publisher id of JSON messages is a string
+        dataset_writer_id: DataSetWriterId to read, 0 is a wildcard
+        queue_name: MQTT topic filter of the data messages, default is all data topics of the publisher
+        metadata_queue_name: MQTT topic filter of the metadata messages
+        """
+        o = cls.new(publisher_id, writer_group_id, dataset_writer_id, meta, name, enabled, subscribed)
+        o._cfg.MessageSettings = JsonDataSetReaderMessageDataType(
+            DataSetMessageContentMask=message_mask or JsonDataSetMessageContentMask(0)
+        )
+        if queue_name or metadata_queue_name or qos != BrokerTransportQualityOfService.NotSpecified:
+            o._cfg.TransportSettings = BrokerDataSetReaderTransportDataType(
+                QueueName=queue_name,
+                MetaDataQueueName=metadata_queue_name,
+                RequestedDeliveryGuarantee=qos,
+            )
+        return o
 
     @classmethod
     def new(
@@ -180,6 +222,58 @@ class DataSetReader(PubSubInformationModel):
         else:
             logger.warning("DataSet %s: got Message without a SubscribedDataSet Handler", self._cfg.Name)
 
+    def _publisher_matches(self, publisher_id: str | None) -> bool:
+        wanted = self._cfg.PublisherId
+        if publisher_id is None or wanted is None or wanted.Value is None:
+            return True
+        return str(wanted.Value) == publisher_id
+
+    def _writer_matches(self, writer_id: int | None) -> bool:
+        return writer_id is None or self._cfg.DataSetWriterId in (0, writer_id)
+
+    async def handle_json_message(self, msg: JsonNetworkMsg) -> bool:
+        """Handles a JSON NetworkMessage, returns True if a DataSetMessage was delivered to this reader"""
+        if not self._cfg.Enabled or not self._publisher_matches(msg.PublisherId):
+            return False
+        delivered = False
+        for ds in msg.Messages:
+            if not self._publisher_matches(ds.PublisherId) or not self._writer_matches(ds.DataSetWriterId):
+                continue
+            if ds.RawPayload is None:
+                if self.timeout_ev is not None:
+                    self.timeout_ev.set()
+                continue
+            await self.handle_json_dataset(ds)
+            delivered = True
+        return delivered
+
+    async def handle_json_dataset(self, ds: JsonDataSetMsg) -> None:
+        if ds.RawPayload is None:
+            return
+        values = decode_payload(ds.RawPayload, self._meta._meta.Fields, self._json_mask)
+        fields = []
+        for name, value in values.items():
+            meta_field = self._meta.get_field(name) or DataSetField(FieldMetaData(Name=name))
+            if value.ServerTimestamp is None and ds.Timestamp is not None:
+                value.ServerTimestamp = ds.Timestamp
+            fields.append(DataSetValue(name, value, meta_field))
+        if self._subscribed:
+            await self._subscribed.on_dataset_received(self._meta, fields)
+        else:
+            logger.warning("DataSet %s: got Message without a SubscribedDataSet Handler", self._cfg.Name)
+
+    async def handle_json_metadata(self, msg: JsonMetaDataMsg) -> None:
+        if not self._publisher_matches(msg.PublisherId) or not self._writer_matches(msg.DataSetWriterId):
+            return
+        await self.set_meta_data(DataSetMeta(msg.MetaData))
+
+    @property
+    def _json_mask(self) -> JsonDataSetMessageContentMask | None:
+        settings = self._cfg.MessageSettings
+        if isinstance(settings, JsonDataSetReaderMessageDataType):
+            return settings.DataSetMessageContentMask
+        return None
+
     def _datavalues_from_raw(self, data: UadpDataSetRaw, header: UadpDataSetMessageHeader) -> list[DataValue]:
         """Converts Raw dataset to DataValue"""
         buf = Buffer(data.Data)
@@ -210,7 +304,7 @@ class DataSetReader(PubSubInformationModel):
         if self._subscribed:
             await self._subscribed.on_state_change(self._meta, PubSubState.Operational)
         while 1:
-            if self._cfg.MessageReceiveTimeout == 0:
+            if self._cfg.MessageReceiveTimeout == 0 or self.timeout_ev is None:
                 await asyncio.sleep(0.1)
             else:
                 try:
