@@ -216,7 +216,7 @@ class PubSubConnection(PubSubInformationModel):
         await reader_tasks
         if self._writer_tasks is not None:
             self._writer_tasks.cancel()
-            await self._writer_tasks
+            await asyncio.wait([self._writer_tasks])
         if self._transport is not None:
             self._transport.close()
             self._transport = None

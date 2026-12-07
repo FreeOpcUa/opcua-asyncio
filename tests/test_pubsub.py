@@ -800,3 +800,17 @@ async def test_dataset_reader_stops_its_timeout_task() -> None:
     assert reader._task is not None
     assert reader._task.cancelled()
     assert await reader.get_state() == ua.PubSubState.Disabled
+
+
+async def test_connection_stop_closes_the_transport_of_running_writers() -> None:
+    group = pubsub.WriterGroup.new_uadp(name=String("Stopped writer group"), writer_group_id=UInt16(9))
+    con = PubSubConnection.udp_uadp(
+        "Stopped connection", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+    )
+    pubsub.PubSub.new(connections=[con])
+    await con.start()
+
+    await con.stop()
+
+    assert con._transport is None
+    assert await con.get_state() == ua.PubSubState.Disabled
