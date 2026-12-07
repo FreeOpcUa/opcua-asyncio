@@ -1255,3 +1255,29 @@ async def test_xml_parser_reads_field_children_only_as_field_attributes():
     field = parser.get_node_datas()[0].definitions[0]
     assert field.displayname == "Speed"
     assert field.desc == "Speed in m/s"
+
+
+_EMPTY_VALUE_VARIABLE = "<UAVariable NodeId='ns=1;i=1' BrowseName='1:V'><Value>{}</Value></UAVariable>"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "<Aliases><Alias Alias='Int32'/></Aliases>",
+        "<NamespaceUris><Uri/></NamespaceUris>",
+        _EMPTY_VALUE_VARIABLE.format("<uax:StatusCode><uax:Code/></uax:StatusCode>"),
+        _EMPTY_VALUE_VARIABLE.format("<uax:ExtensionObject><uax:Body/></uax:ExtensionObject>"),
+    ],
+)
+async def test_xml_parser_rejects_empty_elements(content):
+    from asyncua.common.xmlparser import XMLParser
+
+    parser = XMLParser()
+    parser.parse_string(
+        '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"'
+        f' xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">{content}</UANodeSet>'
+    )
+    with pytest.raises(ValueError):
+        parser.get_used_namespaces()
+        parser.get_aliases()
+        parser.get_node_datas()

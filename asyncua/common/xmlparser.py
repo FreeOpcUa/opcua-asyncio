@@ -154,7 +154,18 @@ class XMLParser:
             raise ValueError(f"XML element {tag!r} has no namespace")
         return match.group(2)
 
-    def get_used_namespaces(self) -> list[str | None]:
+    def _text(self, el: ET.Element) -> str:
+        if el.text is None:
+            raise ValueError(f"XML element {el.tag!r} is empty")
+        return el.text
+
+    def _first_child(self, el: ET.Element) -> ET.Element:
+        child = el.find("*")
+        if child is None:
+            raise ValueError(f"XML element {el.tag!r} has no child element")
+        return child
+
+    def get_used_namespaces(self) -> list[str]:
         """
         Return the used namespace uris in this import file
         """
@@ -162,11 +173,11 @@ class XMLParser:
         for child in self._get_root():
             tag = self._tag_name(child.tag)
             if tag == "NamespaceUris":
-                namespaces_uris = [ns_element.text for ns_element in child]
+                namespaces_uris = [self._text(ns_element) for ns_element in child]
                 break
         return namespaces_uris
 
-    def get_aliases(self) -> dict[str, str | None]:
+    def get_aliases(self) -> dict[str, str]:
         """
         Return the used node aliases in this import file
         """
@@ -175,7 +186,7 @@ class XMLParser:
             tag = self._tag_name(child.tag)
             if tag == "Aliases":
                 for el in child:
-                    aliases[el.attrib["Alias"]] = el.text
+                    aliases[el.attrib["Alias"]] = self._text(el)
                 break
         return aliases
 
@@ -302,9 +313,9 @@ class XMLParser:
             obj.value = None
         elif hasattr(ua.ua_binary.Primitives1, ntag):
             # Elementary types have their parsing directly relying on ua_type_to_python.
-            obj.value = ua_type_to_python(val_el.text, ntag)
+            obj.value = ua_type_to_python(self._text(val_el), ntag)
         elif ntag == "DateTime":
-            obj.value = ua_type_to_python(val_el.text, ntag)
+            obj.value = ua_type_to_python(self._text(val_el), ntag)
             # According to specs, DateTime should be either UTC or with a timezone.
             if obj.value.tzinfo is None or obj.value.tzinfo.utcoffset(obj.value) is None:
                 utc.localize(obj.value)  # FIXME Forcing to UTC if unaware, maybe should raise?
@@ -336,7 +347,7 @@ class XMLParser:
         elif ntag == "ExpandedNodeId":
             id_el = val_el.find("uax:Identifier", self.ns)
             if id_el is not None:
-                obj.value = ua.ExpandedNodeId.from_string(id_el.text)
+                obj.value = ua.ExpandedNodeId.from_string(self._text(id_el))
         elif ntag == "ExtensionObject":
             obj.value = self._parse_ext_obj(val_el)
         elif ntag == "LocalizedText":
@@ -347,7 +358,7 @@ class XMLParser:
             obj.value = self._parse_list_of_extension_object(val_el)
         elif ntag == "StatusCode":
             code_el = val_el.find("uax:Code", self.ns)
-            val = code_el.text if code_el is not None else "0"
+            val = self._text(code_el) if code_el is not None else "0"
             obj.value = ua.StatusCode(string_to_val(val, ua.VariantType.UInt32))
         elif ntag == "QualifiedName":
             obj.value = self._parse_qualifed_name(val_el)
@@ -396,10 +407,10 @@ class XMLParser:
         for extension_object_part in el:
             ntag = self._tag_name(extension_object_part.tag)
             if ntag == "TypeId":
-                ntag = self._tag_name(extension_object_part.find("*").tag)
+                ntag = self._tag_name(self._first_child(extension_object_part).tag)
                 ext.typeid = self._get_text(extension_object_part)
             elif ntag == "Body":
-                ext.objname = self._tag_name(extension_object_part.find("*").tag)
+                ext.objname = self._tag_name(self._first_child(extension_object_part).tag)
                 ext.body = self._parse_body(extension_object_part)
             else:
                 self.logger.warning("Unknown ntag: %s", ntag)
@@ -427,7 +438,7 @@ class XMLParser:
             name = nval.text
         nsval = el.find("uax:NamespaceIndex", self.ns)
         if nsval is not None:
-            ns = string_to_val(nsval.text, ua.VariantType.UInt16)
+            ns = string_to_val(self._text(nsval), ua.VariantType.UInt16)
         v = ua.QualifiedName(name, ns)
         return v
 
