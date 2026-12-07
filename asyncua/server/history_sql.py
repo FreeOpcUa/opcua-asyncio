@@ -261,9 +261,7 @@ class HistorySQLite(HistoryStorageInterface):
 
     @staticmethod
     def _select_clause_name(clause: ua.SimpleAttributeOperand) -> str:
-        if not clause.BrowsePath:
-            return ua.AttributeIds(clause.AttributeId).name
-        return Event.browse_path_to_attribute_name(clause.BrowsePath)
+        return Event.select_clause_name(clause)
 
     @staticmethod
     def _get_bounds(start: datetime | None, end: datetime | None, nb_values: int) -> tuple[str, str, str, int]:
@@ -298,6 +296,9 @@ class HistorySQLite(HistoryStorageInterface):
         placeholders = []
         ev_variant_binaries = []
         ev_variant_dict = event.get_event_props_as_fields_dict()
+        if event.select_clauses is not None:
+            selected = {self._select_clause_name(clause) for clause in event.select_clauses}
+            ev_variant_dict = {name: value for name, value in ev_variant_dict.items() if name in selected}
         names = list(ev_variant_dict.keys())
         names.sort()  # sort alphabetically since dict is not sorted
         columns: dict[str, str] = {}

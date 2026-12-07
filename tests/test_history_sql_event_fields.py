@@ -56,6 +56,25 @@ async def test_event_type_with_variable_is_stored(sqlite_server: Server) -> None
     assert getattr(events[0], "Station") == "S1"
 
 
+async def test_event_of_a_subtype_is_stored(sqlite_server: Server) -> None:
+    srv = sqlite_server
+    idx = await srv.register_namespace("urn:test:history")
+    emitter = await srv.nodes.objects.add_object(idx, "Boiler")
+    await emitter.set_event_notifier([ua.EventNotifier.SubscribeToEvents, ua.EventNotifier.HistoryRead])
+    condition_type = srv.get_node(ua.ObjectIds.ConditionType)
+    await emitter.add_reference(condition_type.nodeid, ua.NodeIds.GeneratesEvent)
+    await srv.historize_node_event(emitter, period=None)
+
+    gen = await srv.get_event_generator(ua.ObjectIds.AlarmConditionType, emitter)
+    gen.event.Severity = 600
+    await gen.trigger(message="subtype")
+    await asyncio.sleep(1)
+
+    events = await _read_all(emitter, condition_type)
+    assert len(events) == 1
+    assert getattr(events[0], "Severity") == 600
+
+
 async def test_alarm_states_are_stored(sqlite_server: Server) -> None:
     srv = sqlite_server
     idx = await srv.register_namespace("urn:test:history")

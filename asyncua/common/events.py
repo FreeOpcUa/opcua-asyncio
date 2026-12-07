@@ -110,16 +110,23 @@ class Event:
 
     @staticmethod
     def from_event_fields(select_clauses: list[ua.SimpleAttributeOperand], fields: list[ua.Variant]) -> "Event":
-        ev = Event()
+        """
+        Build an event from the fields of a notification. A standard event type gives an instance of its
+        class in `event_objects`, where the fields that were not selected are None; other types give an Event.
+        """
+        names = [Event.select_clause_name(sattr) for sattr in select_clauses]
+        ev = _empty_event(_event_type_field(names, fields))
         ev.select_clauses = select_clauses
         ev.event_fields = fields
-        for idx, sattr in enumerate(select_clauses):
-            if len(sattr.BrowsePath) == 0:
-                name = sattr.AttributeId.name
-            else:
-                name = Event.browse_path_to_attribute_name(sattr.BrowsePath)
-            ev.add_property(name, fields[idx].Value, fields[idx].VariantType)
+        for name, field in zip(names, fields, strict=True):
+            ev.add_property(name, field.Value, field.VariantType)
         return ev
+
+    @staticmethod
+    def select_clause_name(sattr: ua.SimpleAttributeOperand) -> str:
+        if not sattr.BrowsePath:
+            return ua.AttributeIds(sattr.AttributeId).name
+        return Event.browse_path_to_attribute_name(sattr.BrowsePath)
 
     @staticmethod
     def browse_path_to_attribute_name(browsePath: list[ua.QualifiedName]) -> str:
@@ -129,6 +136,25 @@ class Event:
         for path in iter_paths:
             name += "/" + path.Name
         return name
+
+
+def _event_type_field(names: list[str], fields: list[ua.Variant]) -> ua.NodeId | None:
+    if "EventType" not in names:
+        return None
+    value = fields[names.index("EventType")].Value
+    return value if isinstance(value, ua.NodeId) else None
+
+
+def _empty_event(evtype: ua.NodeId | None) -> Event:
+    if evtype is None or evtype.NamespaceIndex != 0 or not isinstance(evtype.Identifier, int):
+        return Event()
+    event_class = asyncua.common.event_objects.IMPLEMENTED_EVENTS.get(evtype.Identifier)
+    if event_class is None:
+        return Event()
+    ev = event_class()
+    for name in ev.data_types:
+        ev.add_property(name, None, ua.VariantType.Null)
+    return ev
 
 
 async def get_filter_from_event_type(

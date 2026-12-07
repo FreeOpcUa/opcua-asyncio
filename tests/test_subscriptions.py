@@ -12,6 +12,7 @@ except ImportError:
     from asynctest import CoroutineMock as AsyncMock  # type: ignore[no-redef]
 import asyncua
 from asyncua import Client, Subscription, ua
+from asyncua.common.event_objects import AlarmCondition
 from asyncua.ua.ua_binary import nodeid_from_binary, struct_from_binary
 
 from .conftest import Opc
@@ -925,6 +926,24 @@ async def test_events_default(opc):
     assert opc.opc.nodes.server.nodeid == ev.SourceNode
     assert msg == ev.Message.Text
     assert tid == ev.Time
+    await sub.unsubscribe(handle)
+    await sub.delete()
+
+
+async def test_events_unselected_fields_are_none(opc):
+    evgen = await opc.server.get_event_generator(ua.ObjectIds.AlarmConditionType)
+    myhandler = MySubHandler()
+    sub = await opc.opc.create_subscription(100, myhandler)
+    handle = await sub.subscribe_events()
+    evgen.event.Severity = 300
+    await evgen.trigger(message="alarm")
+    ev = await myhandler.result()
+    assert isinstance(ev, AlarmCondition)
+    assert ev.EventType == ua.NodeIds.AlarmConditionType
+    assert ev.Severity == 300
+    assert ev.Message.Text == "alarm"
+    assert ev.ActiveState is None
+    assert getattr(ev, "AckedState/Id") is None
     await sub.unsubscribe(handle)
     await sub.delete()
 
