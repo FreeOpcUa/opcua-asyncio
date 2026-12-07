@@ -642,11 +642,9 @@ async def test_modify_monitored_item(opc):
     handle = await sub.subscribe_data_change(server_time_node)
     await myhandler.result()
     myhandler.reset()
-    results = await sub.modify_monitored_item(handle, 2000)
-    assert results
-    assert len(results) == 1
-    assert type(results[0]) is ua.MonitoredItemModifyResult
-    assert results[0].RevisedSamplingInterval == 2000
+    result = await sub.modify_monitored_item(handle, 2000)
+    assert type(result) is ua.MonitoredItemModifyResult
+    assert result.RevisedSamplingInterval == 2000
     await sub.unsubscribe(handle)
     await sub.delete()
 
@@ -668,6 +666,16 @@ async def test_modify_monitored_item_unknown_handle(opc: Opc) -> None:
     sub = await opc.opc.create_subscription(1000, MySubHandler())
     with pytest.raises(ValueError):
         await sub.modify_monitored_item(999999, 2000)
+    await sub.delete()
+
+
+async def test_modify_monitored_item_refused_raises(opc: Opc) -> None:
+    sub = await opc.opc.create_subscription(1000, MySubHandler())
+    handle = await sub.subscribe_data_change(opc.opc.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime))
+    params = ua.DeleteMonitoredItemsParameters(SubscriptionId=sub.subscription_id, MonitoredItemIds=[handle])
+    await sub.server.delete_monitored_items(params)
+    with pytest.raises(ua.uaerrors.BadMonitoredItemIdInvalid):
+        await sub.modify_monitored_item(handle, 2000)
     await sub.delete()
 
 

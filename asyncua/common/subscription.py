@@ -819,14 +819,13 @@ class Subscription:
 
     async def modify_monitored_item(
         self, handle: int, new_samp_time: ua.Duration, new_queuesize: int = 0, mod_filter_val: int = -1
-    ) -> list[ua.MonitoredItemModifyResult]:
+    ) -> ua.MonitoredItemModifyResult:
         """
-        Modify a monitored item.
+        Modify a monitored item; raise `UaStatusCodeError` if the server refuses the change.
         :param handle: Handle returned when originally subscribing
         :param new_samp_time: New wanted sample time
         :param new_queuesize: New wanted queuesize, default is 0
         :param mod_filter_val: New deadband filter value
-        :return: Return a Modify Monitored Item Result
         """
         item_to_change = next((item for item in self._monitored_items.values() if item.server_handle == handle), None)
         if item_to_change is None:
@@ -854,8 +853,10 @@ class Subscription:
             results = await self.server.modify_monitored_items(params)
         except ServiceError as e:
             raise ua.UaStatusCodeError(e.code)
-        item_to_change.mfilter = results[0].FilterResult
-        return results
+        result = results[0]
+        result.StatusCode.check()
+        item_to_change.mfilter = result.FilterResult
+        return result
 
     def _modify_monitored_item_request(
         self,

@@ -1287,7 +1287,7 @@ class Subscription:
     @syncmethod
     def modify_monitored_item(
         self, handle: int, new_samp_time: ua.Duration, new_queuesize: int = 0, mod_filter_val: int = -1
-    ) -> list[ua.MonitoredItemModifyResult]: ...
+    ) -> ua.MonitoredItemModifyResult: ...
 
     @syncmethod
     def create_monitored_items(
