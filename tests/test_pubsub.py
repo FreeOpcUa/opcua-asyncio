@@ -13,11 +13,13 @@ from asyncua.pubsub.connection import PubSubConnection
 from asyncua.pubsub.dataset import DataSetMeta, PublishedDataSet
 from asyncua.pubsub.reader import DataSetReader, ReaderGroup
 from asyncua.pubsub.uadp import (
+    InformationType,
     UadpChunk,
     UadpDataSetDataValue,
     UadpDataSetMessageHeader,
     UadpDataSetRaw,
     UadpDataSetVariant,
+    UadpDiscoveryRequest,
     UadpGroupHeader,
     UadpHeader,
     UadpNetworkMessage,
@@ -425,6 +427,11 @@ def test_udp_settings_key_names_consistent():
     assert "loopback" in key_names
     assert "reuse" in key_names
     assert "ttl" in key_names
+
+
+def test_discovery_request_roundtrip() -> None:
+    msg = UadpNetworkMessage(Payload=UadpDiscoveryRequest(InformationType.DataSetWriter, [UInt16(1), UInt16(2)]))
+    assert UadpNetworkMessage.from_binary(Buffer(msg.to_binary())).Payload == msg.Payload
 
 
 def test_udp_settings_take_the_address_from_the_url() -> None:

@@ -366,7 +366,7 @@ class UadpDataSetWriterResp:
 
 @dataclass
 class UadpDiscoveryRequest:
-    Type: InformationType = 0
+    Type: InformationType
     DataSetWriterIds: list[UInt16] = field(default_factory=list)
 
 
