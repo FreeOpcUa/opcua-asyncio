@@ -714,3 +714,13 @@ async def test_target_variables_write_the_override_value_on_bad_status(server: S
 
     assert await target.read_value() == 7
     await server.delete_nodes([target])
+
+
+async def test_published_data_items_describes_each_variable_as_field_metadata(server: Server) -> None:
+    variables = [pubsub.TargetVariable(String("Described"), NodeId(1), DataType=NodeId(ObjectIds.Int32))]
+
+    items = await pubsub.PublishedDataItems.Create(String("Described items"), server, variables)
+
+    [field] = items.dataset._fields
+    assert isinstance(field.get_config(), ua.FieldMetaData)
+    assert field.Name == "Described"

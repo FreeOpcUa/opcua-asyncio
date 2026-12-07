@@ -594,7 +594,9 @@ class PublishedDataItems(PubSubInformationModel):
                 datatype = await server.get_node(v.SourceNode).read_data_type()
             meta.DataType, meta.BuiltInType = _get_datatype_or_built_in(datatype)
             fields.append(DataSetField(meta))
-        dataset_meta = DataSetMetaDataType(Name=name, Fields=fields, DataSetClassId=uuid.uuid4())
+        dataset_meta = DataSetMetaDataType(
+            Name=name, Fields=[f.get_config() for f in fields], DataSetClassId=uuid.uuid4()
+        )
         s = cls(
             PublishedDataSetDataType(Name=name, DataSetSource=items, DataSetMetaData=dataset_meta),
             server,
