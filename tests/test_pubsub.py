@@ -579,3 +579,19 @@ async def test_remove_group_method_deletes_the_group_node(server: Server) -> Non
     with pytest.raises(UaStatusCodeError):
         await group._node.read_browse_name()
     await ps.remove_connection(String("Connection with a remove group method call"))
+
+
+def test_pubsub_new_registers_itself_on_its_connections() -> None:
+    con = _udp_connection("Connection of a standalone pubsub")
+
+    ps = pubsub.PubSub.new(connections=[con])
+
+    assert con._app is ps
+
+
+def test_pubsub_from_configuration_registers_itself_on_its_connections() -> None:
+    cfg = ua.PubSubConfigurationDataType(Connections=[_udp_connection("Configured connection").get_config()])
+
+    ps = pubsub.PubSub(cfg)
+
+    assert ps._con[0]._app is ps

@@ -44,6 +44,8 @@ class PubSub(PubSubInformationModel):
         if cfg is not None:
             self._pds = [PublishedDataSet(pds) for pds in cfg.PublishedDataSets]
             self._con = [PubSubConnection(c) for c in cfg.Connections]
+        for con in self._con:
+            con.set_if(self)
 
     @classmethod
     def new(
@@ -54,6 +56,8 @@ class PubSub(PubSubInformationModel):
         o = cls()
         if connections is not None:
             o._con = connections
+            for con in connections:
+                con.set_if(o)
         if datasets is not None:
             o._pds = datasets
         return o
