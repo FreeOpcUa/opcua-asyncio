@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from asyncua import ua
 from asyncua.crypto.permission_rules import User, UserRole
 
-from ..common.callback import CallbackService
+from ..common.callback import CallbackService, EventName
 from ..common.node import Node
 from ..crypto import uacrypto
 from ..crypto.validator import CertificateValidatorMethod
@@ -386,13 +386,13 @@ class InternalServer:
         await source.unset_attr_bit(ua.AttributeIds.EventNotifier, ua.EventNotifier.HistoryRead)
         await self.history_manager.dehistorize(source)
 
-    def subscribe_server_callback(self, event: str, handle: Callable[..., Any]) -> None:
+    def subscribe_server_callback(self, event: EventName, handle: Callable[..., Any]) -> None:
         """
         Create a subscription from event to handle
         """
         self.callback_service.addListener(event, handle)
 
-    def unsubscribe_server_callback(self, event: str, handle: Callable[..., Any]) -> None:
+    def unsubscribe_server_callback(self, event: EventName, handle: Callable[..., Any]) -> None:
         """
         Remove a subscription from event to handle
         """

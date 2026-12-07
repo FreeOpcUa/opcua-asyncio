@@ -53,13 +53,14 @@ class CallbackSubscriberInterface:
 
 
 Listener = Callable[[Callback, "CallbackService"], Awaitable[None] | None]
+EventName = CallbackType | str
 
 
 class CallbackService:
     def __init__(self) -> None:
-        self._listeners: dict[str, dict[int, list[Listener]]] = {}
+        self._listeners: dict[EventName, dict[int, list[Listener]]] = {}
 
-    async def dispatch(self, eventName: str, event: Callback | None = None) -> Callback:
+    async def dispatch(self, eventName: EventName, event: Callback | None = None) -> Callback:
         if event is None:
             event = Callback()
         elif not isinstance(event, Callback):
@@ -69,7 +70,7 @@ class CallbackService:
             await self.call_listener(event, listener)
         return event
 
-    def _ordered_listeners(self, eventName: str) -> list[Listener]:
+    def _ordered_listeners(self, eventName: EventName) -> list[Listener]:
         by_priority = self._listeners.get(eventName, {})
         return [listener for priority in sorted(by_priority) for listener in by_priority[priority]]
 
@@ -79,10 +80,10 @@ class CallbackService:
         else:
             listener(event, self)
 
-    def addListener(self, eventName: str, listener: Listener, priority: int = 0) -> None:
+    def addListener(self, eventName: EventName, listener: Listener, priority: int = 0) -> None:
         self._listeners.setdefault(eventName, {}).setdefault(priority, []).append(listener)
 
-    def removeListener(self, eventName: str, listener: Listener | None = None) -> None:
+    def removeListener(self, eventName: EventName, listener: Listener | None = None) -> None:
         if eventName not in self._listeners:
             return
         if not listener:

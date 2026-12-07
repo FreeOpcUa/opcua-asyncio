@@ -393,7 +393,7 @@ class Server:
         Use set_identity_tokens instead.
         """
         _logger.warning("set_security_IDs is deprecated, use set_identity_tokens instead!")
-        tokens = []
+        tokens: list[type] = []
         if "Anonymous" in policy_ids:
             tokens.append(ua.AnonymousIdentityToken)
         if "Basic256Sha256" in policy_ids:
@@ -459,7 +459,7 @@ class Server:
                     token_policy, token_mode, _ = security_policies.SECURITY_POLICY_TYPE_MAP[token_policy_type]
                     if token_mode == ua.MessageSecurityMode.None_:
                         continue
-                    idtoken.SecurityPolicyUri = token_policy.URI  # type: ignore[attr-defined]
+                    idtoken.SecurityPolicyUri = token_policy.URI
                     idtokens.append(idtoken)
                     break
                 else:
@@ -481,7 +481,7 @@ class Server:
                     token_policy, token_mode, _ = security_policies.SECURITY_POLICY_TYPE_MAP[token_policy_type]
                     if token_mode != ua.MessageSecurityMode.SignAndEncrypt:
                         continue
-                    idtoken.SecurityPolicyUri = token_policy.URI  # type: ignore[attr-defined]
+                    idtoken.SecurityPolicyUri = token_policy.URI
                     break
                 else:
                     _logger.warning("No encrypting policy available, password may get transferred in plaintext")
@@ -895,7 +895,7 @@ class Server:
         """
         self.iserver.isession.add_method_callback(node.nodeid, callback)
 
-    async def load_type_definitions(self, nodes: Iterable[Node] | None = None) -> Any:
+    async def load_type_definitions(self, nodes: list[Node] | None = None) -> Any:
         """
         load custom structures from our server.
         Server side this can be used to create python objects from custom structures

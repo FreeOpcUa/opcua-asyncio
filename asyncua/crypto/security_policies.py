@@ -1025,32 +1025,32 @@ def sign_asymmetric(privkey, data, policy_uri):
 
 
 # policy, mode, security_level
-SECURITY_POLICY_TYPE_MAP = {
-    SecurityPolicyType.NoSecurity: [SecurityPolicyNone, MessageSecurityMode.None_, 0],
-    SecurityPolicyType.Basic128Rsa15_Sign: [SecurityPolicyBasic128Rsa15, MessageSecurityMode.Sign, 1],
-    SecurityPolicyType.Basic128Rsa15_SignAndEncrypt: [
+SECURITY_POLICY_TYPE_MAP: dict[SecurityPolicyType, tuple[type[SecurityPolicy], MessageSecurityMode, int]] = {
+    SecurityPolicyType.NoSecurity: (SecurityPolicyNone, MessageSecurityMode.None_, 0),
+    SecurityPolicyType.Basic128Rsa15_Sign: (SecurityPolicyBasic128Rsa15, MessageSecurityMode.Sign, 1),
+    SecurityPolicyType.Basic128Rsa15_SignAndEncrypt: (
         SecurityPolicyBasic128Rsa15,
         MessageSecurityMode.SignAndEncrypt,
         2,
-    ],
-    SecurityPolicyType.Basic256_Sign: [SecurityPolicyBasic256, MessageSecurityMode.Sign, 11],
-    SecurityPolicyType.Basic256_SignAndEncrypt: [SecurityPolicyBasic256, MessageSecurityMode.SignAndEncrypt, 21],
-    SecurityPolicyType.Basic256Sha256_Sign: [SecurityPolicyBasic256Sha256, MessageSecurityMode.Sign, 50],
-    SecurityPolicyType.Basic256Sha256_SignAndEncrypt: [
+    ),
+    SecurityPolicyType.Basic256_Sign: (SecurityPolicyBasic256, MessageSecurityMode.Sign, 11),
+    SecurityPolicyType.Basic256_SignAndEncrypt: (SecurityPolicyBasic256, MessageSecurityMode.SignAndEncrypt, 21),
+    SecurityPolicyType.Basic256Sha256_Sign: (SecurityPolicyBasic256Sha256, MessageSecurityMode.Sign, 50),
+    SecurityPolicyType.Basic256Sha256_SignAndEncrypt: (
         SecurityPolicyBasic256Sha256,
         MessageSecurityMode.SignAndEncrypt,
         70,
-    ],
-    SecurityPolicyType.Aes128Sha256RsaOaep_Sign: [SecurityPolicyAes128Sha256RsaOaep, MessageSecurityMode.Sign, 55],
-    SecurityPolicyType.Aes128Sha256RsaOaep_SignAndEncrypt: [
+    ),
+    SecurityPolicyType.Aes128Sha256RsaOaep_Sign: (SecurityPolicyAes128Sha256RsaOaep, MessageSecurityMode.Sign, 55),
+    SecurityPolicyType.Aes128Sha256RsaOaep_SignAndEncrypt: (
         SecurityPolicyAes128Sha256RsaOaep,
         MessageSecurityMode.SignAndEncrypt,
         75,
-    ],
-    SecurityPolicyType.Aes256Sha256RsaPss_Sign: [SecurityPolicyAes256Sha256RsaPss, MessageSecurityMode.Sign, 60],
-    SecurityPolicyType.Aes256Sha256RsaPss_SignAndEncrypt: [
+    ),
+    SecurityPolicyType.Aes256Sha256RsaPss_Sign: (SecurityPolicyAes256Sha256RsaPss, MessageSecurityMode.Sign, 60),
+    SecurityPolicyType.Aes256Sha256RsaPss_SignAndEncrypt: (
         SecurityPolicyAes256Sha256RsaPss,
         MessageSecurityMode.SignAndEncrypt,
         80,
-    ],
+    ),
 }

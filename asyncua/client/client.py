@@ -305,9 +305,13 @@ class Client:
             self.uaclient.security_policy = new_policy
             endpoints = await self.connect_and_get_server_endpoints()
             endpoint = Client.find_endpoint(endpoints, mode, policy.URI)
-            server_certificate = uacrypto.x509_from_der(_first_cert_from_chain(endpoint.ServerCertificate))
-        elif not isinstance(server_certificate, uacrypto.CertProperties):
-            server_certificate = uacrypto.CertProperties(server_certificate)
+            server_cert: uacrypto.CertProperties | x509.Certificate = uacrypto.x509_from_der(
+                _first_cert_from_chain(endpoint.ServerCertificate)
+            )
+        elif isinstance(server_certificate, uacrypto.CertProperties):
+            server_cert = server_certificate
+        else:
+            server_cert = uacrypto.CertProperties(server_certificate)
         if not isinstance(certificate, uacrypto.CertProperties):
             certificate = uacrypto.CertProperties(certificate)
         certificate_chain = certificate_chain or []
@@ -317,14 +321,14 @@ class Client:
         ]
         if not isinstance(private_key, uacrypto.CertProperties):
             private_key = uacrypto.CertProperties(private_key, password=private_key_password)
-        return await self._set_security(policy, certificate, private_key, server_certificate, mode, chain)
+        return await self._set_security(policy, certificate, private_key, server_cert, mode, chain)
 
     async def _set_security(
         self,
         policy: type[security_policies.SecurityPolicy],
         certificate: uacrypto.CertProperties,
         private_key: uacrypto.CertProperties,
-        server_cert: uacrypto.CertProperties,
+        server_cert: uacrypto.CertProperties | x509.Certificate,
         mode: ua.MessageSecurityMode = ua.MessageSecurityMode.SignAndEncrypt,
         certificate_chain: Sequence[uacrypto.CertProperties] | None = None,
     ) -> None:
@@ -821,7 +825,7 @@ class Client:
             try:
                 await self.certificate_validator(x509.load_der_x509_certificate(server_certificate), ep.Server)
             except ServiceError as exp:
-                status = ua.StatusCode(exp.code)
+                status = ua.StatusCode(ua.UInt32(exp.code))
                 _logger.error("create_session fault response: %s (%s)", status.doc, status.name)
                 raise ua.UaStatusCodeError(exp.code) from exp
 
@@ -930,7 +934,7 @@ class Client:
 
     async def _inform_subscriptions_lost(self) -> None:
         try:
-            await self.uaclient.inform_subscriptions(ua.StatusCode(ua.StatusCodes.BadShutdown))
+            await self.uaclient.inform_subscriptions(ua.StatusCode.BadShutdown)
         except Exception:
             _logger.debug("inform_subscriptions raised during loss handling", exc_info=True)
 
@@ -1363,7 +1367,7 @@ class Client:
         """
         Deletes the provided list of subscription_ids
         """
-        return await self.uaclient.delete_subscriptions(subscription_ids)
+        return await self.uaclient.delete_subscriptions(list(subscription_ids))
 
     def get_keepalive_count(self, period: float) -> int:
         """
@@ -1433,7 +1437,7 @@ class Client:
         await ns_node.write_value(uries)
         return len(uries) - 1
 
-    async def load_type_definitions(self, nodes: Iterable[Node] | None = None) -> Any:
+    async def load_type_definitions(self, nodes: list[Node] | None = None) -> Any:
         """
         Load custom types (custom structures/extension objects) definition from server
         Generate Python classes for custom structures/extension objects defined in server

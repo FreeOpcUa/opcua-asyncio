@@ -181,8 +181,8 @@ class BinaryServer:
     def __init__(
         self,
         internal_server: InternalServer,
-        hostname: str,
-        port: int,
+        hostname: str | None,
+        port: int | None,
         limits: TransportLimits,
     ) -> None:
         self.logger = logging.getLogger(__name__)

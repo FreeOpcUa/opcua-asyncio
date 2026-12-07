@@ -1348,7 +1348,7 @@ class DataValue:
         cls,
         value: Any,
         varianttype: "ua.VariantType | None" = None,
-        source_timestamp: "ua.DateTime | None" = None,
+        source_timestamp: datetime | None = None,
     ) -> Self:
         """
         Create a DataValue from a python value, guessing the VariantType when it is not given.
