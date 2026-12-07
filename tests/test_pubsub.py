@@ -427,6 +427,25 @@ def test_udp_settings_key_names_consistent():
     assert "ttl" in key_names
 
 
+def test_udp_settings_take_the_address_from_the_url() -> None:
+    settings = UdpSettings(Url="opc.udp://239.0.0.1:4841")
+    assert settings.Addr == ("239.0.0.1", 4841)
+    assert settings.Adapter == (None, 4841)
+
+
+@pytest.mark.parametrize("url", [None, "opc.udp://:4840"])
+def test_udp_settings_need_a_host(url: str | None) -> None:
+    with pytest.raises(ua.UaError):
+        UdpSettings(Url=url)
+
+
+def test_udp_settings_without_address_cannot_send() -> None:
+    settings = UdpSettings(Addr=("239.0.0.1", 4840))
+    settings.Addr = None
+    with pytest.raises(ua.UaError):
+        settings.get_address()
+
+
 async def test_raw_dataset_status_is_status_code():
     """Raw (fixed-layout) datasets must expose a StatusCode object, not a raw int.
 
