@@ -483,6 +483,9 @@ class KeepAlive:
                     if status != ua.ServerState.Running:
                         _logger.info("ServerState is not running")
                         server_info.status = ConnectionStates.NO_DATA
+                    elif isinstance(slevel, ua.UaStatusCodeError):
+                        _logger.info("ServiceLevel could not be read: %s", slevel)
+                        server_info.status = ConnectionStates.NO_DATA
                     else:
                         server_info.status = slevel
                 except BadSessionNotActivated:

@@ -54,6 +54,12 @@ _supervisor_owns_requests: contextvars.ContextVar[bool] = contextvars.ContextVar
 )
 
 
+def _value_or_error(datavalue: ua.DataValue) -> Any:
+    if datavalue.StatusCode is not None and not datavalue.StatusCode.is_good():
+        return ua.UaStatusCodeError(datavalue.StatusCode.value)
+    return datavalue.to_python()
+
+
 def _first_cert_from_chain(der: bytes) -> bytes:
     """Return only the leading certificate's bytes from a (possibly chained) DER blob.
 
@@ -1500,9 +1506,10 @@ class Client:
     async def read_values(self, nodes: Iterable[Node]) -> list[Any]:
         """
         Read the value of multiple nodes in one ua call.
+        An item is the value, or a `UaStatusCodeError` object where that read failed.
         """
         res = await self.read_attributes(nodes, attr=ua.AttributeIds.Value)
-        return [r.Value.Value if r.Value is not None else None for r in res]
+        return [_value_or_error(dv) for dv in res]
 
     async def write_values(
         self, nodes: Iterable[Node], values: Iterable[Any], raise_on_partial_error: bool = True

@@ -99,6 +99,20 @@ async def test_custom_enum_struct(server, client):
     assert ua.ExampleEnum.EnumVal2 == val.EnumVal
 
 
+async def test_read_values_gives_an_error_object_for_a_failed_read(server, client):
+    folder = await server.nodes.objects.add_folder(3, "Read_values_error_test")
+    value = await folder.add_variable(3, "value", 1)
+    null = await folder.add_variable(3, "null", None)
+    unknown = client.get_node(ua.NodeId.string("does-not-exist", 3))
+
+    vals = await client.read_values([value, unknown, null])
+
+    assert vals[0] == 1
+    assert isinstance(vals[1], ua.uaerrors.BadNodeIdUnknown)
+    assert vals[2] is None
+    await server.delete_nodes([folder], recursive=True)
+
+
 async def test_multiple_read_and_write_value(server, client):
     f = await server.nodes.objects.add_folder(3, "Multiple_read_write_test")
     v1 = await f.add_variable(3, "a", 1)
