@@ -83,7 +83,6 @@ class Server:
 
     :ivar product_uri:
     :ivar name:
-    :ivar default_timeout: timeout in milliseconds for sessions and secure channel
     :ivar iserver: `InternalServer` instance
     :ivar bserver: binary protocol server `BinaryServer`
     :ivar nodes: shortcuts to common nodes - `Shortcuts` instance
@@ -101,7 +100,6 @@ class Server:
         self.name: str = "FreeOpcUa Python Server"
         self.manufacturer_name: str = "FreeOpcUa"
         self.application_type: ua.ApplicationType = ua.ApplicationType.ClientAndServer
-        self.default_timeout: int = 60 * 60 * 1000
         self.iserver: InternalServer = iserver if iserver else InternalServer(user_manager=user_manager)
         self.bserver: BinaryServer | None = None
         self.socket_address: tuple[str, int] | None = None
