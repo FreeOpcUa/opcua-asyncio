@@ -15,7 +15,7 @@ from asyncua.common.session_interface import AbstractSession
 from asyncua.ua.uaerrors import UaInvalidParameterError
 
 from . import manage_nodes, methods
-from .events import Event, get_filter_from_event_type
+from .events import Event, get_default_filter_from_event_type
 from .ua_utils import data_type_to_variant_type
 
 _logger = logging.getLogger(__name__)
@@ -669,10 +669,25 @@ class Node:
         evtypes: Sequence[ua.NodeId] = (ua.NodeIds.BaseEventType,),
     ) -> list[Event]:
         """
-        Read event history of a source node
+        Read event history of a source node, selecting the default fields of the event types
+        (see `events.get_default_filter_from_event_type`).
         result code from server is checked and an exception is raised in case of error
         If numvalues is > 0 and number of events in period is > numvalues
         then result will be truncated
+        """
+        evtype_nodes = [Node(self.session, evtype) for evtype in evtypes]
+        evfilter = await get_default_filter_from_event_type(evtype_nodes)
+        return await self.read_event_history_with_filter(evfilter, starttime, endtime, numvalues)
+
+    async def read_event_history_with_filter(
+        self,
+        evfilter: ua.EventFilter,
+        starttime: datetime | None = None,
+        endtime: datetime | None = None,
+        numvalues: int = 0,
+    ) -> list[Event]:
+        """
+        Read event history of a source node, selecting the fields of evfilter; see read_event_history.
         """
         details = ua.ReadEventDetails()
         if starttime:
@@ -684,8 +699,6 @@ class Node:
         else:
             details.EndTime = ua.get_win_epoch()
         details.NumValuesPerNode = numvalues
-        evtype_nodes = [Node(self.session, evtype) for evtype in evtypes]
-        evfilter = await get_filter_from_event_type(evtype_nodes)
         details.Filter = evfilter
         event_res = []
         continuation_point = None

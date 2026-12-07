@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from asyncua import Server, ua
+from asyncua.common import events
 from asyncua.server.history_sql import HistorySQLite
 
 from .conftest import find_free_port
@@ -98,6 +99,18 @@ async def test_history_ev_read_all_filter_order_reversed(history_server):
     assert 20 == len(res)
     assert res[-1].Severity == history_server.ev_values[-1]
     assert res[0].Severity == history_server.ev_values[0]
+
+
+async def test_history_ev_read_with_filter(history_server):
+    now = datetime.now(UTC)
+    old = now - timedelta(days=6)
+    base_event_type = history_server.srv.get_node(ua.NodeIds.BaseEventType)
+    evfilter = await events.get_filter_from_event_type([base_event_type])
+
+    res = await history_server.srv_node.read_event_history_with_filter(evfilter, old, now, 0)
+
+    assert [ev.Severity for ev in res] == history_server.ev_values
+    assert all(ev.Message.Text == "test message" for ev in res)
 
 
 async def test_history_ev_node_other_than_server(history_server):

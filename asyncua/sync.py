@@ -984,6 +984,15 @@ class SyncNode:
     ) -> list[Event]: ...
 
     @syncmethod
+    def read_event_history_with_filter(
+        self,
+        evfilter: ua.EventFilter,
+        starttime: datetime | None = None,
+        endtime: datetime | None = None,
+        numvalues: int = 0,
+    ) -> list[Event]: ...
+
+    @syncmethod
     def history_read_events(self, details: Iterable[ua.ReadEventDetails]) -> ua.HistoryReadResult: ...
 
     @syncmethod
