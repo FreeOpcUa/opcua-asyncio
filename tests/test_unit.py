@@ -2253,3 +2253,10 @@ def test_datavalue_needs_a_variant() -> None:
 
 def test_ua_union_is_the_union_structure() -> None:
     assert ua.Union.data_type == ua.NodeId(ua.ObjectIds.Union)
+
+
+def test_bytestring_nodeid_with_str_identifier() -> None:
+    nodeid = ua.NodeId("abc", 2, ua.NodeIdType.ByteString)
+    assert nodeid.to_string() == "ns=2;b=YWJj"
+    decoded = nodeid_from_binary(ua.utils.Buffer(nodeid_to_binary(nodeid)))
+    assert decoded == ua.NodeId(b"abc", 2, ua.NodeIdType.ByteString)

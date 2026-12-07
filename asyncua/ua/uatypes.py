@@ -534,6 +534,14 @@ def _split_nodeid_string(string: str) -> _ParsedNodeIdString:
     return identifier, namespace, ntype, nsu, srv
 
 
+def _bytestring_identifier(identifier: int | str | uuid.UUID | bytes) -> bytes:
+    if isinstance(identifier, str):
+        return identifier.encode("utf-8")
+    if isinstance(identifier, bytes):
+        return identifier
+    raise UaError(f"ByteString NodeId has an identifier of type {type(identifier)}")
+
+
 @_keep_slots_pickle_state
 @dataclass(eq=False, order=False, slots=True, frozen=True, init=False)
 class NodeId:
@@ -688,7 +696,7 @@ class NodeId:
             ntype = "g"
         elif self.NodeIdType == NodeIdType.ByteString:
             ntype = "b"
-            identifier = b64encode(identifier).decode("ascii")
+            identifier = b64encode(_bytestring_identifier(identifier)).decode("ascii")
         string.append(f"{ntype}={identifier!s}")
         return ";".join(string)
 

@@ -24,6 +24,7 @@ from asyncua import ua
 from ..common.utils import Buffer
 from .uaerrors import UaError
 from .uatypes import (
+    _bytestring_identifier,
     type_allow_subclass,
     type_from_list,
     type_from_optional,
@@ -560,7 +561,9 @@ def nodeid_to_binary(nodeid: ua.NodeId) -> bytes:
             nodeid.Identifier
         )
     elif nidtype == ua.NodeIdType.ByteString:
-        packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.Bytes.pack(nodeid.Identifier)
+        packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.Bytes.pack(
+            _bytestring_identifier(nodeid.Identifier)
+        )
     elif nidtype == ua.NodeIdType.Guid:
         packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.Guid.pack(nodeid.Identifier)
     else:
