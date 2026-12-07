@@ -32,7 +32,7 @@ async def main():
             await sub.subscribe_events()
 
             multiply = await obj.get_child(ua.QualifiedName("multiply", 2))
-            res = await obj.call_method(multiply.nodeid, 3, "klk")
+            res = await obj.call_method(multiply.nodeid, 3, 4)
             _logger.info("method result is: %r", res)
 
             for _ in range(5):

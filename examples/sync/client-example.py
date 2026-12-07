@@ -30,7 +30,7 @@ if __name__ == "__main__":
                 sub.subscribe_events()
 
                 multiply = obj.get_child(ua.QualifiedName("multiply", idx))
-                res = obj.call_method(multiply.nodeid, 3, "klk")
+                res = obj.call_method(multiply.nodeid, 3, 4)
                 print("method result is: ", res)
 
                 for _ in range(5):

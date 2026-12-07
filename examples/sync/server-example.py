@@ -49,7 +49,7 @@ class VarUpdater(Thread):
     def run(self) -> None:
         while not self._stopev:
             v = sin(time.time() / 10)
-            self.var.write_value(v)
+            self.var.write_value(v, ua.VariantType.Float)
             time.sleep(0.1)
 
 
@@ -90,7 +90,7 @@ if __name__ == "__main__":
         mydtvar = myobj.add_variable(idx, "MyDateTimeVar", datetime.now(UTC))
         mydtvar.set_writable()
         myarrayvar = myobj.add_variable(idx, "myarrayvar", [6.7, 7.9])
-        myarrayvar = myobj.add_variable(idx, "myStronglyTypedVariable", [], ua.VariantType.UInt32)
+        mytypedvar = myobj.add_variable(idx, "myStronglyTypedVariable", [], ua.VariantType.UInt32)
         myprop = myobj.add_property(idx, "myproperty", "I am a property")
         mymethod = myobj.add_method(
             idx, "mymethod", func, [ua.Argument.scalar(ua.NodeIds.Int64)], [ua.Argument.scalar(ua.NodeIds.Boolean)]
