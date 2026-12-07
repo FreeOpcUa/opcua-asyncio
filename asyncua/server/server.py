@@ -908,7 +908,7 @@ class Server:
         _logger.warning("Deprecated since spec 1.04, call load_data_type_definitions")
         return await load_type_definitions(self, nodes)
 
-    async def load_data_type_definitions(self, node: Node | None = None) -> dict[str, type]:
+    async def load_data_type_definitions(self, node: Node | None = None) -> dict[str, type[Any]]:
         """
         Load custom types (custom structures/extension objects) definition from server
         Generate Python classes for custom structures/extension objects defined in server
@@ -916,7 +916,7 @@ class Server:
         """
         return await load_data_type_definitions(self, node)
 
-    async def load_enums(self) -> dict[str, type]:
+    async def load_enums(self) -> dict[str, type[Any]]:
         """
         load UA structures and generate python Enums in ua module for custom enums in server
         """

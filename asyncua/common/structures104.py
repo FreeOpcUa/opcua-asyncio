@@ -657,7 +657,7 @@ class RecursiveParser:
 
 async def load_data_type_definitions(
     server: Server | Client, base_node: Node | None = None, overwrite_existing: bool = False
-) -> dict[str, type]:
+) -> dict[str, type[Any]]:
     """
     Read DataTypeDefinition attribute on all Structure and Enumeration defined
     on server and generate Python objects in ua namespace to be used to talk with server
@@ -755,7 +755,7 @@ def make_enum(name: str, edef: ua.EnumDefinition, option_set: bool) -> dict[str,
 
 async def load_enums(
     server: Server | Client, base_node: Node | None = None, option_set: bool = False, overwrite_existing: bool = False
-) -> dict[str, type]:
+) -> dict[str, type[Any]]:
     """Return newly generated enums or option sets, regenerating existing types only when requested."""
     typename = "OptionSet" if option_set else "Enum"
     if base_node is None:
