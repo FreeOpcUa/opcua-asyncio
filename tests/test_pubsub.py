@@ -814,3 +814,12 @@ async def test_connection_stop_closes_the_transport_of_running_writers() -> None
 
     assert con._transport is None
     assert await con.get_state() == ua.PubSubState.Disabled
+
+
+def test_dataset_reader_takes_the_configuration_of_its_subscribed_dataset() -> None:
+    cfg = ua.SubscribedDataSetMirrorDataType(ParentNodeName="Configured mirror")
+    mirror = pubsub.SubscribedDataSetMirror(cfg, Node(None, NodeId(1)))
+
+    reader = DataSetReader(subscribed=mirror)
+
+    assert reader._cfg.SubscribedDataSet is cfg

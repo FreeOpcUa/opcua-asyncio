@@ -4,7 +4,7 @@ Protocols which are used to decouple components from pubsub
 
 from typing import Protocol
 
-from ..ua.uaprotocol_auto import PubSubState, SubscribedDataSetDataType
+from ..ua.uaprotocol_auto import PubSubState
 from ..ua.uatypes import Byte, String, UInt16, UInt32, UInt64
 from .dataset import DataSetMeta, DataSetValue, PublishedDataSet
 from .uadp import UadpNetworkMessage
@@ -56,10 +56,4 @@ class SubscribedDataSet(Protocol):
 
     async def on_state_change(self, meta: DataSetMeta, state: PubSubState) -> None:
         """Called when a DataSet state changes"""
-        raise NotImplementedError
-
-    def get_subscribed_dataset(self) -> SubscribedDataSetDataType:
-        """
-        Returns the ExtensionObject
-        """
         raise NotImplementedError

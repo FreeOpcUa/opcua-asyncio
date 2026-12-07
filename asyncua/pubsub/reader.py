@@ -113,7 +113,7 @@ class DataSetReader(PubSubInformationModel):
             self._subscribed = subscribed
             get_subscribed_dataset = getattr(self._subscribed, "get_subscribed_dataset", None)
             if callable(get_subscribed_dataset):
-                self._cfg.SubscribedDataSet = self._subscribed.get_subscribed_dataset()
+                self._cfg.SubscribedDataSet = get_subscribed_dataset()
         self._task: asyncio.Task[None] | None = None
 
     @classmethod
