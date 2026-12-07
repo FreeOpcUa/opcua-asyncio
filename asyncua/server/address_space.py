@@ -16,23 +16,6 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Iterator
 
-    from asyncua.ua.uaprotocol_auto import (
-        DataTypeAttributes,
-        ObjectAttributes,
-        ObjectTypeAttributes,
-        ReferenceTypeAttributes,
-        VariableAttributes,
-        VariableTypeAttributes,
-    )
-
-    __TYPE_ATTRIBUTES = (
-        DataTypeAttributes
-        | ReferenceTypeAttributes
-        | VariableTypeAttributes
-        | VariableAttributes
-        | ObjectTypeAttributes
-        | ObjectAttributes
-    )  # FIXME Check, if there are missing attribute types.
 
 from asyncua import ua
 from asyncua.crypto.permission_rules import User, UserRole
@@ -498,15 +481,20 @@ class NodeManagementService:
             result.StatusCode = ua.StatusCode(ua.StatusCodes.BadTypeDefinitionInvalid)
             return result
 
+        attributes = item.NodeAttributes
+        if not isinstance(attributes, ua.NodeAttributes):
+            result.StatusCode = ua.StatusCode(ua.StatusCodes.BadNodeAttributesInvalid)
+            return result
+
         nodedata = NodeData(item.RequestedNewNodeId)
 
-        self._add_node_attributes(nodedata, item, add_timestamps=check)
+        self._add_node_attributes(nodedata, item, attributes, add_timestamps=check)
 
         # now add our node to db
         self._aspace[nodedata.nodeid] = nodedata
 
         if parentdata is not None:
-            self._add_ref_from_parent(nodedata, item, parentdata)
+            self._add_ref_from_parent(nodedata, item, attributes.DisplayName, parentdata)
             self._add_ref_to_parent(nodedata, item, parentdata)
 
         # add type definition
@@ -518,7 +506,9 @@ class NodeManagementService:
 
         return result
 
-    def _add_node_attributes(self, nodedata: NodeData, item: ua.AddNodesItem, add_timestamps: bool) -> None:
+    def _add_node_attributes(
+        self, nodedata: NodeData, item: ua.AddNodesItem, attributes: ua.NodeAttributes, add_timestamps: bool
+    ) -> None:
         # add common attrs
         nodedata.attributes[ua.AttributeIds.NodeId] = AttributeValue(
             ua.DataValue(ua.Variant(nodedata.nodeid, ua.VariantType.NodeId))
@@ -530,7 +520,7 @@ class NodeManagementService:
             ua.DataValue(ua.Variant(item.NodeClass, ua.VariantType.Int32))
         )
         # add requested attrs
-        self._add_nodeattributes(item.NodeAttributes, nodedata, add_timestamps)
+        self._add_nodeattributes(attributes, nodedata, add_timestamps)
 
     def _add_unique_reference(self, nodedata: NodeData, desc: ua.ReferenceDescription) -> ua.StatusCode:
         existing = nodedata._find_reference(desc.ReferenceTypeId, desc.NodeId)
@@ -543,13 +533,15 @@ class NodeManagementService:
             return ua.StatusCode(ua.StatusCodes.BadReferenceNotAllowed)
         return ua.StatusCode()
 
-    def _add_ref_from_parent(self, nodedata: NodeData, item: ua.AddNodesItem, parentdata: NodeData) -> None:
+    def _add_ref_from_parent(
+        self, nodedata: NodeData, item: ua.AddNodesItem, display_name: ua.LocalizedText, parentdata: NodeData
+    ) -> None:
         desc = ua.ReferenceDescription(
             ReferenceTypeId=item.ReferenceTypeId,
             IsForward=True,
             NodeId=nodedata.nodeid,
             BrowseName=item.BrowseName,
-            DisplayName=item.NodeAttributes.DisplayName,
+            DisplayName=display_name,
             NodeClass=item.NodeClass,
             TypeDefinition=item.TypeDefinition,
         )
@@ -714,9 +706,7 @@ class NodeManagementService:
             self._delete_unique_reference(item, True)
         return self._delete_unique_reference(item)
 
-    def _add_nodeattributes(
-        self, node_attributes: "__TYPE_ATTRIBUTES", nodedata: NodeData, add_timestamps: bool
-    ) -> None:
+    def _add_nodeattributes(self, node_attributes: ua.NodeAttributes, nodedata: NodeData, add_timestamps: bool) -> None:
         specified = node_attributes.SpecifiedAttributes
         for name, mask, attribute_id, vtype, is_array in _NODE_ATTRIBUTE_TABLE:
             if not specified & mask:
@@ -1054,9 +1044,7 @@ class AddressSpace:
             return ua.DataValue(StatusCode=ua.StatusCode(ua.StatusCodes.BadAttributeIdInvalid))
         return attval.value
 
-    async def write_attribute_value(
-        self, nodeid: ua.NodeId, attr: int, value: ua.DataValue
-    ) -> ua.StatusCode:
+    async def write_attribute_value(self, nodeid: ua.NodeId, attr: int, value: ua.DataValue) -> ua.StatusCode:
         # self.logger.debug("set attr val: %s %s %s", nodeid, attr, value)
         node = self._nodes.get(nodeid, None)
         if node is None:
@@ -1090,9 +1078,7 @@ class AddressSpace:
 
         return ua.StatusCode()
 
-    def _sync_reference_names(
-        self, nodeid: ua.NodeId, node: NodeData, attr: int, value: ua.DataValue
-    ) -> None:
+    def _sync_reference_names(self, nodeid: ua.NodeId, node: NodeData, attr: int, value: ua.DataValue) -> None:
         # ReferenceDescriptions hold a name snapshot taken at creation time; keep the
         # copies stored on referencing nodes in sync so Browse returns the new name
         if value.Value is None or value.Value.Value is None:
@@ -1108,9 +1094,7 @@ class AddressSpace:
                     setattr(back_ref, field, new_name)
                     neighbor._forget_reference_index()
 
-    def _is_expected_variant_type(
-        self, attr: int, value: ua.DataValue, attval: AttributeValue, node: NodeData
-    ) -> bool:
+    def _is_expected_variant_type(self, attr: int, value: ua.DataValue, attval: AttributeValue, node: NodeData) -> bool:
         if attval.value is None or attval.value.Value is None:
             return True  # None data value can be overwritten anytime.
         if value.Value is None:

@@ -841,6 +841,20 @@ async def test_server_read_set_attribute_value_callback(server: Server):
     await server.delete_nodes([node])
 
 
+async def test_add_nodes_rejects_unknown_node_attributes(server: Server):
+    item = ua.AddNodesItem(
+        RequestedNewNodeId=ua.NodeId("UnknownAttributes", 2),
+        BrowseName=ua.QualifiedName("UnknownAttributes", 2),
+        ParentNodeId=ua.NodeId(ua.ObjectIds.ObjectsFolder),
+        ReferenceTypeId=ua.NodeId(ua.ObjectIds.Organizes),
+        NodeClass=ua.NodeClass.Object,
+        NodeAttributes=ua.ExtensionObject(),
+    )
+    [result] = server.iserver.node_mgt_service.add_nodes([item])
+    assert result.StatusCode == ua.StatusCode(ua.StatusCodes.BadNodeAttributesInvalid)
+    assert ua.NodeId("UnknownAttributes", 2) not in server.iserver.aspace
+
+
 async def test_attribute_callbacks_receive_attribute_ids_for_wire_reads_and_writes(server: Server):
     node = await server.get_objects_node().add_variable(0, "TestVar", 0, varianttype=ua.VariantType.Int64)
     received = []
