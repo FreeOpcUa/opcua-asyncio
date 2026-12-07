@@ -1902,6 +1902,45 @@ def test_frozen_nodeid_keeps_equality_hash_and_encoding():
     assert nodeid_to_binary(ua.NodeId("a", 2)) == b"\x03\x02\x00\x01\x00\x00\x00a"
 
 
+def test_plain_expanded_nodeid_in_nodeid_field_encodes_as_nodeid():
+    expanded = struct_to_binary(ua.ReadValueId(NodeId=ua.ExpandedNodeId("a", 2)))
+    assert expanded == struct_to_binary(ua.ReadValueId(NodeId=ua.NodeId("a", 2)))
+
+
+@pytest.mark.parametrize(
+    "nodeid",
+    [ua.ExpandedNodeId("a", 2, NamespaceUri="urn:other"), ua.ExpandedNodeId("a", 2, ServerIndex=1)],
+)
+def test_expanded_nodeid_with_uri_or_server_index_in_nodeid_field_raises(nodeid):
+    with pytest.raises(ua.UaError, match="NodeId field"):
+        struct_to_binary(ua.ReadValueId(NodeId=nodeid))
+    with pytest.raises(ua.UaError, match="NodeId field"):
+        struct_to_binary(ua.ReadRequest(RequestHeader=ua.RequestHeader(AuthenticationToken=nodeid)))
+
+
+def test_variant_keeps_expanded_nodeid_flags_in_nodeid_type():
+    nodeid = ua.ExpandedNodeId("a", 2, NamespaceUri="urn:other", ServerIndex=1)
+    assert variant_to_binary(ua.Variant(nodeid, ua.VariantType.NodeId))[1:] == nodeid_to_binary(nodeid)
+
+
+@pytest.mark.parametrize(
+    "nodeid",
+    [
+        ua.NodeId("a", 2),
+        ua.ExpandedNodeId("a", 2),
+        ua.ExpandedNodeId("a", 2, NamespaceUri="urn:other"),
+        ua.ExpandedNodeId("a", 2, ServerIndex=1),
+    ],
+)
+def test_expanded_nodeid_field_accepts_nodeid_and_expanded_nodeid(nodeid):
+    data = struct_to_binary(ua.AddNodesItem(ParentNodeId=nodeid))
+    decoded = struct_from_binary(ua.AddNodesItem, ua.utils.Buffer(data)).ParentNodeId
+    assert isinstance(decoded, ua.ExpandedNodeId)
+    assert decoded == nodeid
+    assert decoded.NamespaceUri == getattr(nodeid, "NamespaceUri", None)
+    assert decoded.ServerIndex == getattr(nodeid, "ServerIndex", 0)
+
+
 def test_statuscode_is_frozen():
     status = ua.StatusCode(ua.StatusCodes.BadNodeIdUnknown)
     with pytest.raises(FrozenInstanceError):

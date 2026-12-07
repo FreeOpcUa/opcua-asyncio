@@ -492,6 +492,8 @@ def create_type_serializer(uatype: type) -> Callable[[Any], bytes]:
         return create_enum_serializer(uatype)
     if hasattr(Primitives, uatype.__name__):
         return getattr(Primitives, uatype.__name__).pack
+    if uatype is ua.NodeId:
+        return nodeid_field_to_binary
     if hasattr(ua.VariantType, uatype.__name__):
         vtype = getattr(ua.VariantType, uatype.__name__)
         return create_uatype_serializer(vtype)
@@ -548,38 +550,49 @@ _unpack_fourbyte_nodeid = struct.Struct("<BH").unpack
 _unpack_numeric_nodeid = struct.Struct("<HI").unpack
 
 
-def nodeid_to_binary(nodeid: ua.NodeId) -> bytes:
-    nidtype = nodeid.NodeIdType
-    if nidtype == ua.NodeIdType.TwoByte:
-        packed = _pack_twobyte_nodeid(nidtype.value, nodeid.Identifier)
-    elif nidtype == ua.NodeIdType.FourByte:
-        packed = _pack_fourbyte_nodeid(nidtype.value, nodeid.NamespaceIndex, nodeid.Identifier)
-    elif nidtype == ua.NodeIdType.Numeric:
-        packed = _pack_numeric_nodeid(nidtype.value, nodeid.NamespaceIndex, nodeid.Identifier)
-    elif nidtype == ua.NodeIdType.String:
-        packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.String.pack(
-            nodeid.Identifier
-        )
-    elif nidtype == ua.NodeIdType.ByteString:
-        packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.Bytes.pack(
-            _bytestring_identifier(nodeid.Identifier)
-        )
-    elif nidtype == ua.NodeIdType.Guid:
-        packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.Guid.pack(nodeid.Identifier)
-    else:
-        raise UaError(f"Unknown NodeIdType: {nodeid.NodeIdType} for NodeId: {nodeid}")
-    if not isinstance(nodeid, ua.ExpandedNodeId):
-        return packed
-    if not nodeid.NamespaceUri and not nodeid.ServerIndex:
-        return packed
-    data = bytearray(packed)
-    if nodeid.NamespaceUri:
-        data[0] = set_bit(data[0], 7)
-        data.extend(Primitives.String.pack(nodeid.NamespaceUri))
-    if nodeid.ServerIndex:
-        data[0] = set_bit(data[0], 6)
-        data.extend(Primitives.UInt32.pack(nodeid.ServerIndex))
-    return bytes(data)
+def _create_nodeid_serializer(accept_expanded: bool) -> Callable[[ua.NodeId], bytes]:
+    def serialize(nodeid: ua.NodeId) -> bytes:
+        nidtype = nodeid.NodeIdType
+        if nidtype == ua.NodeIdType.TwoByte:
+            packed = _pack_twobyte_nodeid(nidtype.value, nodeid.Identifier)
+        elif nidtype == ua.NodeIdType.FourByte:
+            packed = _pack_fourbyte_nodeid(nidtype.value, nodeid.NamespaceIndex, nodeid.Identifier)
+        elif nidtype == ua.NodeIdType.Numeric:
+            packed = _pack_numeric_nodeid(nidtype.value, nodeid.NamespaceIndex, nodeid.Identifier)
+        elif nidtype == ua.NodeIdType.String:
+            packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.String.pack(
+                nodeid.Identifier
+            )
+        elif nidtype == ua.NodeIdType.ByteString:
+            packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.Bytes.pack(
+                _bytestring_identifier(nodeid.Identifier)
+            )
+        elif nidtype == ua.NodeIdType.Guid:
+            packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.Guid.pack(
+                nodeid.Identifier
+            )
+        else:
+            raise UaError(f"Unknown NodeIdType: {nodeid.NodeIdType} for NodeId: {nodeid}")
+        if not isinstance(nodeid, ua.ExpandedNodeId):
+            return packed
+        if not nodeid.NamespaceUri and not nodeid.ServerIndex:
+            return packed
+        if not accept_expanded:
+            raise UaError(f"A NodeId field cannot hold an ExpandedNodeId with a NamespaceUri or ServerIndex: {nodeid}")
+        data = bytearray(packed)
+        if nodeid.NamespaceUri:
+            data[0] = set_bit(data[0], 7)
+            data.extend(Primitives.String.pack(nodeid.NamespaceUri))
+        if nodeid.ServerIndex:
+            data[0] = set_bit(data[0], 6)
+            data.extend(Primitives.UInt32.pack(nodeid.ServerIndex))
+        return bytes(data)
+
+    return serialize
+
+
+nodeid_to_binary = _create_nodeid_serializer(accept_expanded=True)
+nodeid_field_to_binary = _create_nodeid_serializer(accept_expanded=False)
 
 
 _NODEID_TYPES = tuple(ua.NodeIdType(value) for value in range(6))
