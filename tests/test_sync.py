@@ -198,9 +198,11 @@ def test_sync_write_values(client: Client):
     myvar = client.nodes.objects.add_variable(3, "a", 1)
     myvar.set_writable()
     assert isinstance(myvar, SyncNode)
-    rets = client.write_values([myvar], [4])
-    assert rets == [ua.StatusCode(value=ua.StatusCodes.Good)]
+    client.write_values([myvar], [4])
     assert myvar.read_value() == 4
+    rets = client.try_write_values([myvar], [5])
+    assert rets == [ua.StatusCode(value=ua.StatusCodes.Good)]
+    assert myvar.read_value() == 5
 
 
 def test_sync_client_browse_nodes(client: Client, idx):
