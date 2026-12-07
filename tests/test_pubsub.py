@@ -615,3 +615,22 @@ async def test_add_writer_links_the_writer_to_its_dataset(server: Server) -> Non
     assert writer._node in linked
     await ps.remove_connection(String("Connection with a linked writer"))
     await ps.remove_published_dataset(String("Linked dataset"))
+
+
+async def test_dataset_writer_sends_only_the_fields_of_its_content_mask() -> None:
+    writer = DataSetWriter.new_uadp(String("Masked writer"), String("Masked"), UInt16(1), datavalue=True)
+    writer._cfg.DataSetFieldContentMask = ua.DataSetFieldContentMask.StatusCode
+    dataset = DataSetMeta.Create(String("Masked"))
+    dataset.add_scalar(String("Val"), VariantType.Int32)
+    pds = pubsub.PublishedDataSet.Create(String("Masked"), dataset)
+    now = DateTime.now(UTC)
+    pds.get_source().datasources["Masked"] = {
+        "Val": DataValue(Variant.from_python(Int32(1)), SourceTimestamp=now, ServerTimestamp=now)
+    }
+
+    msg = await writer.generate_uadp_dataset(pds)
+
+    assert isinstance(msg, UadpDataSetDataValue)
+    assert msg.Data[0].StatusCode is not None
+    assert msg.Data[0].SourceTimestamp is None
+    assert msg.Data[0].ServerTimestamp is None

@@ -168,11 +168,13 @@ class DataSetWriter(PubSubInformationModel):
             variants, status, dt = await pds.get_source().get_variant()
             ds = UadpDataSetVariant(header, variants)
         else:
-            status = DataSetFieldContentMask.StatusCode
-            source = DataSetFieldContentMask.SourceTimestamp
-            server = DataSetFieldContentMask.ServerTimestamp
-            data = await pds.get_source().get_value(status, server, source)
-            ds = UadpDataSetDataValue(header, data)
+            mask = self._cfg.DataSetFieldContentMask
+            values = await pds.get_source().get_value(
+                DataSetFieldContentMask.StatusCode in mask,
+                DataSetFieldContentMask.ServerTimestamp in mask,
+                DataSetFieldContentMask.SourceTimestamp in mask,
+            )
+            ds = UadpDataSetDataValue(header, values)
             dt = DateTime.now(UTC)
             status = StatusCode(UInt32(status_codes.StatusCodes.Good))
         if UadpDataSetMessageContentMask.Status in msg_cfg.DataSetMessageContentMask:
