@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from asyncua.server.internal_session import InternalSession
 
 from .events import Event, get_filter_from_event_type
-from .node import Node, _to_nodeid
+from .node import Node
 
 
 class SubscriptionItemData:
@@ -604,75 +604,56 @@ class Subscription:
         """
         return await self._subscribe_many(nodes, attr, None, queuesize, monitoring, sampling_interval)
 
-    async def _create_eventfilter(
-        self,
-        evtypes: Node | ua.NodeId | str | int | Iterable[Node | ua.NodeId | str | int],
-        where_clause_generation: bool = True,
-    ) -> ua.EventFilter:
-        raw_types: Iterable[Node | ua.NodeId | str | int]
-        if isinstance(evtypes, int | str | ua.NodeId | Node):
-            raw_types = [evtypes]
-        else:
-            raw_types = evtypes
-        nodes = [Node(self.server, _to_nodeid(t)) for t in raw_types]
-        return await get_filter_from_event_type(nodes, where_clause_generation)
-
     async def subscribe_events(
         self,
-        sourcenode: Node | ua.NodeId | str | int = ua.ObjectIds.Server,
-        evtypes: Node | ua.NodeId | str | int | Iterable[Node | ua.NodeId | str | int] = ua.ObjectIds.BaseEventType,
-        evfilter: ua.EventFilter | None = None,
+        source: ua.NodeId = ua.NodeIds.Server,
+        evtypes: Sequence[ua.NodeId] = (ua.NodeIds.BaseEventType,),
         queuesize: int = 0,
         where_clause_generation: bool = True,
     ) -> int:
         """
-        Subscribe to events from a node. Default node is Server node.
-        In most servers the server node is the only one you can subscribe to.
-        If evtypes is not provided, evtype defaults to BaseEventType.
-        If evtypes is a list or tuple of custom event types, the events will be filtered to the supplied types.
-        A handle (integer value) is returned which can be used to modify/cancel the subscription.
+        Subscribe to the events of the given types that a node emits; most servers emit events only on the
+        Server node. Return the handle to modify or cancel the monitored item.
 
-        :param sourcenode: int, str, ua.NodeId or Node
-        :param evtypes: ua.ObjectIds, str, ua.NodeId or Node
-        :param evfilter: ua.EventFilter which provides the SelectClauses and WhereClause
         :param queuesize: 0 for default queue size, 1 for minimum queue size, n for FIFO queue,
         MaxUInt32 for max queue size
-        :param where_clause_generation: No where_clause generation when no eventfilter is provided. Need for TwinCAT, Codesys
-        :return: Handle for changing/cancelling of the subscription
+        :param where_clause_generation: False to send no where clause; needed for TwinCAT and Codesys
         """
-        sourcenode = Node(self.server, _to_nodeid(sourcenode))
-        if evfilter is None:
-            if isinstance(evtypes, int | str | ua.NodeId | Node) and _to_nodeid(evtypes) == ua.NodeId(
-                ua.ObjectIds.BaseEventType
-            ):
-                # Remove where clause for base event type, for servers that have problems with long WhereClauses.
-                # Also because BaseEventType wants every event we can ommit it. Issue: #1205
-                where_clause_generation = False
-            evfilter = await self._create_eventfilter(evtypes, where_clause_generation)
-        return await self._subscribe(sourcenode, ua.AttributeIds.EventNotifier, evfilter, queuesize=queuesize)
+        if tuple(evtypes) == (ua.NodeIds.BaseEventType,):
+            where_clause_generation = False
+        nodes = [Node(self.server, evtype) for evtype in evtypes]
+        evfilter = await get_filter_from_event_type(nodes, where_clause_generation)
+        return await self.subscribe_events_with_filter(source, evfilter, queuesize)
+
+    async def subscribe_events_with_filter(
+        self, source: ua.NodeId, evfilter: ua.EventFilter, queuesize: int = 0
+    ) -> int:
+        """
+        Subscribe to the events a node emits, selected and filtered by `evfilter`.
+        Return the handle to modify or cancel the monitored item.
+        """
+        return await self._subscribe(Node(self.server, source), ua.AttributeIds.EventNotifier, evfilter, queuesize)
 
     async def subscribe_alarms_and_conditions(
         self,
-        sourcenode: Node | ua.NodeId | str | int = ua.ObjectIds.Server,
-        evtypes: Node | ua.NodeId | str | int | Iterable[Node | ua.NodeId | str | int] = ua.ObjectIds.ConditionType,
-        evfilter: ua.EventFilter | None = None,
+        source: ua.NodeId = ua.NodeIds.Server,
+        evtypes: Sequence[ua.NodeId] = (ua.NodeIds.ConditionType,),
         queuesize: int = 0,
     ) -> int:
         """
-        Subscribe to alarm and condition events from a node. Default node is Server node.
-        In many servers the server node is the only one you can subscribe to.
-        If evtypes is not provided, evtype defaults to ConditionType.
-        If evtypes is a list or tuple of custom event types, the events will be filtered to the supplied types.
-        A handle (integer value) is returned which can be used to modify/cancel the subscription.
-
-        :param sourcenode: int, str, ua.NodeId or Node
-        :param evtypes: ua.ObjectIds, str, ua.NodeId or Node
-        :param evfilter: ua.EventFilter which provides the SelectClauses and WhereClause
-        :param queuesize: 0 for default queue size, 1 for minimum queue size, n for FIFO queue,
-        MaxUInt32 for max queue size
-        :return: Handle for changing/cancelling of the subscription
+        Subscribe to the alarm and condition events of the given types that a node emits.
+        Return the handle to modify or cancel the monitored item.
         """
-        return await self.subscribe_events(sourcenode, evtypes, evfilter, queuesize)
+        return await self.subscribe_events(source, evtypes, queuesize)
+
+    async def subscribe_alarms_and_conditions_with_filter(
+        self, source: ua.NodeId, evfilter: ua.EventFilter, queuesize: int = 0
+    ) -> int:
+        """
+        Subscribe to the alarm and condition events a node emits, selected and filtered by `evfilter`.
+        Return the handle to modify or cancel the monitored item.
+        """
+        return await self.subscribe_events_with_filter(source, evfilter, queuesize)
 
     async def _subscribe(
         self,

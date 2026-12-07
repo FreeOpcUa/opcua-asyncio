@@ -307,7 +307,7 @@ def test_sync_sub_deadband_and_modes(client: Client) -> None:
 def test_sync_sub_alarms_and_conditions(client: Client) -> None:
     myhandler = MySubHandler()
     sub = client.create_subscription(1, myhandler)
-    handle = sub.subscribe_alarms_and_conditions(client.nodes.server)
+    handle = sub.subscribe_alarms_and_conditions(client.nodes.server.nodeid)
     assert isinstance(handle, int)
     sub.delete()
 

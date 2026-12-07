@@ -505,7 +505,7 @@ async def _uasubscribe() -> None:
             if args.eventtype == "datachange":
                 await sub.subscribe_data_change(node)
             else:
-                await sub.subscribe_events(node)
+                await sub.subscribe_events(node.nodeid)
             print("Type Ctr-C to exit")
             async for event in sub:
                 print(event)

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from asyncua import ua
+from asyncua.common.events import get_filter_from_event_type
 from asyncua.common.subscription import Subscription, SubscriptionHandler
 
 from ..common.utils import Buffer
@@ -321,7 +322,8 @@ class HistoryManager:
 
         await self.storage.new_historized_event(source.nodeid, event_types, period, count)
 
-        handler = await self._sub.subscribe_events(source, event_types)
+        evfilter = await get_filter_from_event_type(event_types)
+        handler = await self._sub.subscribe_events_with_filter(source.nodeid, evfilter)
         self._handlers[source] = handler
         self._event_sources[handler] = source.nodeid
 

@@ -739,11 +739,11 @@ async def test_subscribe_events(opc):
 async def test_subscribe_events_to_wrong_node(opc):
     sub = await opc.opc.create_subscription(100, MySubHandler())
     with pytest.raises(ua.UaStatusCodeError):
-        _ = await sub.subscribe_events(opc.opc.get_node("i=85"))
+        _ = await sub.subscribe_events(ua.NodeId.numeric(85))
     o = opc.opc.nodes.objects
     v = await o.add_variable(3, "VariableNoEventNofierAttribute", 4)
     with pytest.raises(ua.UaStatusCodeError):
-        _ = await sub.subscribe_events(v)
+        _ = await sub.subscribe_events(v.nodeid)
     await sub.delete()
     await opc.opc.delete_nodes([v])
 
@@ -900,7 +900,7 @@ async def test_events_MyObject(opc):
     evgen = await opc.server.get_event_generator(emitting_node=o)
     myhandler = MySubHandler()
     sub = await opc.opc.create_subscription(100, myhandler)
-    handle = await sub.subscribe_events(o)
+    handle = await sub.subscribe_events(o.nodeid)
     tid = datetime.now(UTC)
     msg = "this is my msg "
     await evgen.trigger(tid, msg)
@@ -944,7 +944,7 @@ async def test_events_CustomEvent(opc):
     evgen = await opc.server.get_event_generator(etype)
     myhandler = MySubHandler()
     sub = await opc.opc.create_subscription(100, myhandler)
-    handle = await sub.subscribe_events(evtypes=etype)
+    handle = await sub.subscribe_events(evtypes=[etype.nodeid])
     propertynum = 2
     propertystring = "This is my test"
     evgen.event.PropertyNum = propertynum
@@ -1004,7 +1004,7 @@ async def test_events_CustomEvent_CustomFilter(opc):
     # Create Subscription
     myhandler = MySubHandler()
     sub = await opc.opc.create_subscription(100, myhandler)
-    handle = await sub.subscribe_events(evtypes=etype, evfilter=efilter)
+    handle = await sub.subscribe_events_with_filter(ua.NodeIds.Server, efilter)
     # Create Custom Event
     evgen = await opc.server.get_event_generator(etype)
     propertystring = "This is my test"
@@ -1042,7 +1042,7 @@ async def test_events_CustomEvent_MyObject(opc):
     evgen = await opc.server.get_event_generator(etype, emitting_node=o)
     myhandler = MySubHandler()
     sub = await opc.opc.create_subscription(100, myhandler)
-    handle = await sub.subscribe_events(o, etype)
+    handle = await sub.subscribe_events(o.nodeid, [etype.nodeid])
     propertynum = 2
     propertystring = "This is my test"
     evgen.event.PropertyNum = propertynum
@@ -1084,7 +1084,7 @@ async def test_several_different_events(opc):
     evgen2 = await opc.server.get_event_generator(etype2, o)
     myhandler = MySubHandler2()
     sub = await opc.opc.create_subscription(100, myhandler)
-    handle = await sub.subscribe_events(o, etype1)
+    handle = await sub.subscribe_events(o.nodeid, [etype1.nodeid])
     propertynum1 = 1
     propertystring1 = "This is my test 1"
     evgen1.event.PropertyNum = propertynum1
@@ -1100,7 +1100,7 @@ async def test_several_different_events(opc):
     assert 3 == len(myhandler.results)
     ev = myhandler.results[-1]
     assert etype1.nodeid == ev.EventType
-    handle = await sub.subscribe_events(o, etype2)
+    handle = await sub.subscribe_events(o.nodeid, [etype2.nodeid])
     for i in range(4):
         await evgen1.trigger()
         await evgen2.trigger()
@@ -1142,7 +1142,7 @@ async def test_several_different_events_2(opc):
     evgen3 = await opc.server.get_event_generator(etype3, o)
     myhandler = MySubHandler2()
     sub = await opc.opc.create_subscription(100, myhandler)
-    handle = await sub.subscribe_events(o, [etype1, etype3])
+    handle = await sub.subscribe_events(o.nodeid, [etype1.nodeid, etype3.nodeid])
     propertynum1 = 1
     propertystring1 = "This is my test 1"
     evgen1.event.PropertyNum = propertynum1

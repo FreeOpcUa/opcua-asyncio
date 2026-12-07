@@ -32,7 +32,7 @@ async def main() -> None:
         alarm_condition_type = client.get_node("ns=0;i=2915")
 
         async with await client.create_subscription(0) as sub:
-            await sub.subscribe_alarms_and_conditions(client.nodes.server, alarm_condition_type)
+            await sub.subscribe_alarms_and_conditions(client.nodes.server.nodeid, [alarm_condition_type.nodeid])
 
             await condition_type.call_method_with_variants(
                 ua.NodeIds.ConditionType_ConditionRefresh, [ua.Variant.uint32(sub.subscription_id)]

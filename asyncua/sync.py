@@ -1257,15 +1257,14 @@ class Subscription:
     @syncmethod
     def subscribe_events(
         self,
-        sourcenode: SyncNode | ua.NodeId | str | int = ua.ObjectIds.Server,
-        evtypes: SyncNode
-        | ua.NodeId
-        | str
-        | int
-        | Iterable[SyncNode | ua.NodeId | str | int] = ua.ObjectIds.BaseEventType,
-        evfilter: ua.EventFilter | None = None,
+        source: ua.NodeId = ua.NodeIds.Server,
+        evtypes: Sequence[ua.NodeId] = (ua.NodeIds.BaseEventType,),
         queuesize: int = 0,
+        where_clause_generation: bool = True,
     ) -> int: ...
+
+    @syncmethod
+    def subscribe_events_with_filter(self, source: ua.NodeId, evfilter: ua.EventFilter, queuesize: int = 0) -> int: ...
 
     def _make_monitored_item_request(
         self,
@@ -1297,14 +1296,14 @@ class Subscription:
     @syncmethod
     def subscribe_alarms_and_conditions(
         self,
-        sourcenode: SyncNode | ua.NodeId | str | int = ua.ObjectIds.Server,
-        evtypes: SyncNode
-        | ua.NodeId
-        | str
-        | int
-        | Iterable[SyncNode | ua.NodeId | str | int] = ua.ObjectIds.ConditionType,
-        evfilter: ua.EventFilter | None = None,
+        source: ua.NodeId = ua.NodeIds.Server,
+        evtypes: Sequence[ua.NodeId] = (ua.NodeIds.ConditionType,),
         queuesize: int = 0,
+    ) -> int: ...
+
+    @syncmethod
+    def subscribe_alarms_and_conditions_with_filter(
+        self, source: ua.NodeId, evfilter: ua.EventFilter, queuesize: int = 0
     ) -> int: ...
 
     @syncmethod

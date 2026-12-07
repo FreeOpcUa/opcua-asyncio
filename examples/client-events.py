@@ -31,7 +31,7 @@ async def main():
 
         # Iterator-mode subscription (no handler).
         async with await client.create_subscription(100) as sub:
-            await sub.subscribe_events(obj, myevent)
+            await sub.subscribe_events(obj.nodeid, [myevent.nodeid])
 
             async def consume():
                 async for event in sub:
