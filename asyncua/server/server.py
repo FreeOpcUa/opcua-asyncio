@@ -21,7 +21,7 @@ from ..common.callback import CallbackType
 from ..common.connection import TransportLimits
 from ..common.event_objects import BaseEvent
 from ..common.manage_nodes import delete_nodes
-from ..common.node import Node
+from ..common.node import Node, _to_nodeid
 from ..common.shortcuts import Shortcuts
 from ..common.structures import load_enums, load_type_definitions
 from ..common.structures104 import load_data_type_definitions
@@ -599,7 +599,7 @@ class Server:
         """
         Get a specific node using NodeId object or a string representing a NodeId
         """
-        return Node(self.iserver.isession, nodeid)
+        return Node(self.iserver.isession, _to_nodeid(nodeid))
 
     async def create_subscription(
         self,

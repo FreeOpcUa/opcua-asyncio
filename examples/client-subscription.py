@@ -20,7 +20,9 @@ async def main() -> None:
     await client.connect(auto_reconnect=True, reconnect_max_delay=2.0)
     try:
         idx = await client.get_namespace_index(uri="http://examples.freeopcua.github.io")
-        var = await client.nodes.objects.get_child(f"{idx}:MyObject/{idx}:MyVariable")
+        var = await client.nodes.objects.get_descendant(
+            [ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+        )
         async with await client.create_subscription(500) as subscription:
             nodes = [
                 var,

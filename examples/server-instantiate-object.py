@@ -3,7 +3,7 @@ import sys
 sys.path.insert(0, "..")
 import asyncio
 
-from asyncua import Server, instantiate
+from asyncua import Server, instantiate, ua
 
 
 async def main():
@@ -31,8 +31,10 @@ async def main():
     # instantiate our new object type
     nodes = await instantiate(server.nodes.objects, dev, bname="2:Device0001")
     mydevice = nodes[0]  # the first node created is our main object
-    # mydevice = server.nodes.objects.add_object(2, "Device0001", objecttype=dev)  # specificying objecttype to add_object also instanciate a node type
-    mydevice_var = await mydevice.get_child(["0:controller", "0:state"])  # get proxy to our device state variable
+    # mydevice = server.nodes.objects.add_object(2, "Device0001", objecttype=dev.nodeid)  # specificying objecttype to add_object also instanciate a node type
+    mydevice_var = await mydevice.get_descendant(
+        [ua.QualifiedName("controller", 0), ua.QualifiedName("state", 0)]
+    )  # get proxy to our device state variable
 
     # starting!
     async with server:

@@ -17,9 +17,11 @@ from ..ua import (
     Int32,
     LocalizedText,
     NodeId,
+    NodeIds,
     ObjectIds,
     PubSubConnectionDataType,
     PubSubState,
+    QualifiedName,
     String,
     UInt16,
     UInt32,
@@ -293,8 +295,8 @@ class PubSubConnection(PubSubInformationModel):
             dname=LocalizedText(self._cfg.Name, ""),
         )
         con_var = objs[0]
-        await parent_pubsub.add_reference(con_var, NodeId(Int32(ObjectIds.HasPubSubConnection)))
-        await parent_pubsub.delete_reference(con_var, ObjectIds.HasComponent)
+        await parent_pubsub.add_reference(con_var.nodeid, NodeId(Int32(ObjectIds.HasPubSubConnection)))
+        await parent_pubsub.delete_reference(con_var.nodeid, NodeIds.HasComponent)
         await self._init_node(con_var, server)
         # @FIXME currently the datatype is wrong in the AddressSpace! Need to change schema generator
         await self.set_node_value("0:PublisherId", Variant.from_python(str(self._cfg.PublisherId)))
@@ -304,7 +306,7 @@ class PubSubConnection(PubSubInformationModel):
             Variant(Value=self._cfg.ConnectionProperties, VariantType=VariantType.ExtensionObject),
         )
         if self._node is not None:
-            addr = await self._node.get_child("0:Address")
+            addr = await self._node.get_child(QualifiedName("Address", 0))
             await addr.delete()
         object_type_id = NodeId(Int32(ObjectIds.NetworkAddressUrlType))
         await instantiate(
@@ -315,8 +317,8 @@ class PubSubConnection(PubSubInformationModel):
             dname=LocalizedText("Address"),
         )
         con_addr = self._network_settings.get_address()
-        await self.set_node_value(["0:Address", "0:NetworkInterface"], con_addr.NetworkInterface)
-        await self.set_node_value(["0:Address", "0:Url"], con_addr.Url)
+        await self.set_node_value("0:Address/0:NetworkInterface", con_addr.NetworkInterface)
+        await self.set_node_value("0:Address/0:Url", con_addr.Url)
         meth = await instantiate(
             con_var,
             server.get_node(NodeId(Int32(ObjectIds.PubSubConnectionType_AddReaderGroup))),

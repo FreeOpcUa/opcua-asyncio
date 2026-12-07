@@ -344,7 +344,7 @@ async def load_type_definitions(
         for ndesc in await node.get_children_descriptions():
             ndesc_node = server.get_node(ndesc.NodeId)
             ref_desc_list = await ndesc_node.get_references(
-                refs=ua.ObjectIds.HasDescription, direction=ua.BrowseDirection.Inverse
+                refs=ua.NodeIds.HasDescription, direction=ua.BrowseDirection.Inverse
             )
             if ref_desc_list:  # some server put extra things here
                 name = clean_name(ndesc.BrowseName.Name)
@@ -385,14 +385,14 @@ async def load_enums(server: Any, env: dict[str, Any] | None = None, force: bool
     """
     model = []
 
-    for desc in await server.nodes.enum_data_type.get_children_descriptions(refs=ua.ObjectIds.HasSubtype):
+    for desc in await server.nodes.enum_data_type.get_children_descriptions(refs=ua.NodeIds.HasSubtype):
         enum_name = desc.BrowseName.Name
         enum_node = server.get_node(desc.NodeId)
         if not force and hasattr(ua, enum_name):
             _logger.debug("Enum type %s is already in ua namespace, ignoring", enum_name)
             continue
         c = None
-        for child_desc in await enum_node.get_children_descriptions(refs=ua.ObjectIds.HasProperty):
+        for child_desc in await enum_node.get_children_descriptions(refs=ua.NodeIds.HasProperty):
             child_node = server.get_node(child_desc.NodeId)
             if child_desc.BrowseName.Name == "EnumStrings":
                 c = await _get_enum_strings(enum_name, child_node)

@@ -157,24 +157,23 @@ def string_to_variant(string: str, vtype: Any) -> ua.Variant:
     return ua.Variant(string_to_val(string, vtype), vtype)
 
 
-async def get_node_children(node: Node, nodes: list[Node] | None = None) -> list[Node]:
+async def get_node_children(node: Node) -> list[Node]:
     """
-    Get recursively all children of a node
+    Get the node followed by all its descendants, recursively
     """
-    if nodes is None:
-        nodes = [node]
+    nodes = [node]
     for child in await node.get_children():
-        nodes.append(child)
-        await get_node_children(child, nodes)
+        nodes.extend(await get_node_children(child))
     return nodes
 
 
-async def get_node_subtypes(node: Node, nodes: list[Node] | None = None) -> list[Node]:
-    if nodes is None:
-        nodes = [node]
-    for child in await node.get_children(refs=ua.ObjectIds.HasSubtype):
-        nodes.append(child)
-        await get_node_subtypes(child, nodes)
+async def get_node_subtypes(node: Node) -> list[Node]:
+    """
+    Get the node followed by all its subtypes, recursively
+    """
+    nodes = [node]
+    for child in await node.get_children(refs=ua.NodeIds.HasSubtype):
+        nodes.extend(await get_node_subtypes(child))
     return nodes
 
 
@@ -212,7 +211,7 @@ async def get_node_supertype(node: Node) -> Node | None:
     """
     return node supertype or None
     """
-    supertypes = await node.get_referenced_nodes(refs=ua.ObjectIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
+    supertypes = await node.get_referenced_nodes(refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
     if supertypes:
         return supertypes[0]
     return None

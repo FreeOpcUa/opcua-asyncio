@@ -446,7 +446,7 @@ class XmlExporter:
                 except KeyError:
                     dtype_node = self.server.get_node(dtype)
                     enc_node = (
-                        await dtype_node.get_referenced_nodes(ua.ObjectIds.HasEncoding, ua.BrowseDirection.Forward)
+                        await dtype_node.get_referenced_nodes(ua.NodeIds.HasEncoding, ua.BrowseDirection.Forward)
                     )[0]
                     type_name = ua.extension_objects_by_typeid[enc_node.nodeid].__name__
 
@@ -577,7 +577,7 @@ class XmlExporter:
                     cls = getattr(ua, type_name)
                     enc_node: Node = self.server.get_node(ua.typeid_by_extension_objects[cls])
                     dtype_node = (
-                        await enc_node.get_referenced_nodes(ua.ObjectIds.HasEncoding, ua.BrowseDirection.Inverse)
+                        await enc_node.get_referenced_nodes(ua.NodeIds.HasEncoding, ua.BrowseDirection.Inverse)
                     )[0]
                     dtype = dtype_node.nodeid
                 except (AttributeError, KeyError):

@@ -25,7 +25,7 @@ async def sqlite_server() -> AsyncIterator[Server]:
 
 async def _read_all(node: Node, evtype: Node) -> list[Event]:
     end = datetime.now(UTC) + timedelta(days=1)
-    return await node.read_event_history(datetime.now(UTC) - timedelta(days=1), end, 0, [evtype])
+    return await node.read_event_history(datetime.now(UTC) - timedelta(days=1), end, 0, [evtype.nodeid])
 
 
 async def test_event_type_with_variable_is_stored(sqlite_server: Server) -> None:
@@ -41,7 +41,7 @@ async def test_event_type_with_variable_is_stored(sqlite_server: Server) -> None
     )
     emitter = await srv.nodes.objects.add_object(idx, "Machine")
     await emitter.set_event_notifier([ua.EventNotifier.SubscribeToEvents, ua.EventNotifier.HistoryRead])
-    await emitter.add_reference(etype.nodeid, ua.ObjectIds.GeneratesEvent)
+    await emitter.add_reference(etype.nodeid, ua.NodeIds.GeneratesEvent)
     await srv.historize_node_event(emitter, period=None)
 
     gen = await srv.get_event_generator(etype, emitter)
@@ -62,7 +62,7 @@ async def test_alarm_states_are_stored(sqlite_server: Server) -> None:
     emitter = await srv.nodes.objects.add_object(idx, "Tank")
     await emitter.set_event_notifier([ua.EventNotifier.SubscribeToEvents, ua.EventNotifier.HistoryRead])
     alarm_type = srv.get_node(ua.ObjectIds.AlarmConditionType)
-    await emitter.add_reference(alarm_type.nodeid, ua.ObjectIds.GeneratesEvent)
+    await emitter.add_reference(alarm_type.nodeid, ua.NodeIds.GeneratesEvent)
     await srv.historize_node_event(emitter, period=None)
 
     gen = await srv.get_event_generator(alarm_type, emitter)
@@ -118,7 +118,9 @@ async def _trigger_zone_events(srv: Server, emitter: Node, upper: Node, lower: N
 
 async def _read_zone_events(emitter: Node, upper: Node, lower: Node) -> dict[str, Event]:
     end = datetime.now(UTC) + timedelta(days=1)
-    events = await emitter.read_event_history(datetime.now(UTC) - timedelta(days=1), end, 0, [upper, lower])
+    events = await emitter.read_event_history(
+        datetime.now(UTC) - timedelta(days=1), end, 0, [upper.nodeid, lower.nodeid]
+    )
     return {getattr(ev, "Message").Text: ev for ev in events}
 
 
@@ -127,8 +129,8 @@ async def test_event_types_with_property_names_differing_in_case(sqlite_server: 
     idx, upper, lower = await _zone_event_types(srv)
     emitter = await srv.nodes.objects.add_object(idx, "Plant")
     await emitter.set_event_notifier([ua.EventNotifier.SubscribeToEvents, ua.EventNotifier.HistoryRead])
-    await emitter.add_reference(upper.nodeid, ua.ObjectIds.GeneratesEvent)
-    await emitter.add_reference(lower.nodeid, ua.ObjectIds.GeneratesEvent)
+    await emitter.add_reference(upper.nodeid, ua.NodeIds.GeneratesEvent)
+    await emitter.add_reference(lower.nodeid, ua.NodeIds.GeneratesEvent)
     await srv.historize_node_event(emitter, period=None)
 
     await _trigger_zone_events(srv, emitter, upper, lower)
@@ -144,9 +146,9 @@ async def test_rehistorize_with_property_name_differing_in_case(sqlite_server: S
     idx, upper, lower = await _zone_event_types(srv)
     emitter = await srv.nodes.objects.add_object(idx, "Plant")
     await emitter.set_event_notifier([ua.EventNotifier.SubscribeToEvents, ua.EventNotifier.HistoryRead])
-    await emitter.add_reference(upper.nodeid, ua.ObjectIds.GeneratesEvent)
+    await emitter.add_reference(upper.nodeid, ua.NodeIds.GeneratesEvent)
     await srv.historize_node_event(emitter, period=None)
-    await emitter.add_reference(lower.nodeid, ua.ObjectIds.GeneratesEvent)
+    await emitter.add_reference(lower.nodeid, ua.NodeIds.GeneratesEvent)
     await srv.dehistorize_node_event(emitter)
     await srv.historize_node_event(emitter, period=None)
 

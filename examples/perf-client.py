@@ -15,7 +15,9 @@ async def main():
     async with Client(url=url) as client:
         uri = "http://examples.freeopcua.github.io"
         idx = await client.get_namespace_index(uri)
-        var = await client.nodes.root.get_child(["0:Objects", f"{idx}:MyObject", f"{idx}:MyVariable"])
+        var = await client.nodes.root.get_descendant(
+            [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+        )
 
         nb = 4000
         start = time.time()

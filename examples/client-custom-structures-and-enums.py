@@ -12,18 +12,18 @@ async def main():
         uri = "http://examples.freeopcua.github.io"
         idx = await client.register_namespace(uri)
         await client.load_data_type_definitions()
-        my_enum = await client.nodes.objects.get_child(f"{idx}:my_enum")
+        my_enum = await client.nodes.objects.get_child(ua.QualifiedName("my_enum", idx))
         val = await my_enum.get_value()
         print(
             "ENUM", val, type(val), val == ua.MyEnum.toto
         )  # enums are int32 in UA, we do not convert them back to IntEnum yet
-        my_struct = await client.nodes.objects.get_child(f"{idx}:my_struct")
+        my_struct = await client.nodes.objects.get_child(ua.QualifiedName("my_struct", idx))
         print("STRUCT", await my_struct.read_value())
-        my_struct_opt = await client.nodes.objects.get_child(f"{idx}:my_struct_optional")
+        my_struct_opt = await client.nodes.objects.get_child(ua.QualifiedName("my_struct_optional", idx))
         print("STRUCT WITH OPTIA VALUE", await my_struct_opt.read_value())
 
         # loading one specific custom struct
-        mystructnode = await client.nodes.base_structure_type.get_child(f"{idx}:MyStruct")
+        mystructnode = await client.nodes.base_structure_type.get_child(ua.QualifiedName("MyStruct", idx))
         my_type = await load_custom_struct(mystructnode)
 
 

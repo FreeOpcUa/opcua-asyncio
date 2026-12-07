@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from asyncua import Client
+from asyncua import Client, ua
 from asyncua.common.subscription import OpcEvent
 
 logging.basicConfig(level=logging.INFO)
@@ -16,10 +16,17 @@ async def main():
         _logger.info("Objects node is: %r", client.nodes.root)
 
         # Now getting a variable node using its browse path
-        obj = await client.nodes.root.get_child(["0:Objects", "2:MyObject"])
+        obj = await client.nodes.root.get_descendant([ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", 2)])
         _logger.info("MyObject is: %r", obj)
 
-        myevent = await client.nodes.root.get_child(["0:Types", "0:EventTypes", "0:BaseEventType", "2:MyFirstEvent"])
+        myevent = await client.nodes.root.get_descendant(
+            [
+                ua.QualifiedName("Types", 0),
+                ua.QualifiedName("EventTypes", 0),
+                ua.QualifiedName("BaseEventType", 0),
+                ua.QualifiedName("MyFirstEvent", 2),
+            ]
+        )
         _logger.info("MyFirstEventType is: %r", myevent)
 
         # Iterator-mode subscription (no handler).

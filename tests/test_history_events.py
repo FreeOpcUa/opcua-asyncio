@@ -180,6 +180,6 @@ async def test_history_ev_rehistorize_with_new_event_type(storage: str) -> None:
         await evgen.trigger(message="after")
         await asyncio.sleep(0.5)
         now = datetime.now(UTC)
-        res = await node.read_event_history(now - timedelta(days=1), now + timedelta(days=1), 0, [evtype])
+        res = await node.read_event_history(now - timedelta(days=1), now + timedelta(days=1), 0, [evtype.nodeid])
     fields = [ev.get_event_props_as_fields_dict() for ev in res]
     assert [(f["Message"].Value.Text, f["Code"].Value) for f in fields] == [("before", None), ("after", "E42")]

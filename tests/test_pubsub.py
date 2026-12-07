@@ -464,7 +464,7 @@ async def test_get_node_value_returns_the_value(server: Server) -> None:
     ps = pubsub.PubSub(server=server)
     await ps.init_information_model()
 
-    assert await ps.get_node_value(["0:Status", "0:State"]) == await ps.get_state()
+    assert await ps.get_node_value("0:Status/0:State") == await ps.get_state()
 
 
 async def test_init_information_model_inits_each_connection_once(server: Server) -> None:
@@ -490,7 +490,7 @@ async def test_remove_connection_forgets_the_connection_and_deletes_its_node(ser
     assert ps.get_connection(String("Removed connection")) is None
     with pytest.raises(UaStatusCodeError):
         await con._node.read_browse_name()
-    await server.nodes.server.get_child("0:PublishSubscribe")
+    await server.nodes.server.get_child(ua.QualifiedName("PublishSubscribe", 0))
 
 
 async def test_remove_published_dataset_forgets_the_dataset(server: Server) -> None:

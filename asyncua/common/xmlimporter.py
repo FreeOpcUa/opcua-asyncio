@@ -101,10 +101,10 @@ class XmlImporter:
         for model_node in server_namespaces_node:
             server_model_list.append(
                 {
-                    "ModelUri": await (await model_node.get_child("NamespaceUri")).read_value(),
-                    "Version": await (await model_node.get_child("NamespaceVersion")).read_value(),
+                    "ModelUri": await (await model_node.get_child(ua.QualifiedName("NamespaceUri"))).read_value(),
+                    "Version": await (await model_node.get_child(ua.QualifiedName("NamespaceVersion"))).read_value(),
                     "PublicationDate": (
-                        await (await model_node.get_child("NamespacePublicationDate")).read_value()
+                        await (await model_node.get_child(ua.QualifiedName("NamespacePublicationDate"))).read_value()
                     ).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 }
             )
@@ -148,13 +148,13 @@ class XmlImporter:
             if uri not in ns_objs:
                 idx = await self.session.register_namespace(uri)
                 obj = await self.session.nodes.namespaces.add_object(idx, uri, ua.NodeIds.NamespaceMetadataType, False)
-                ns_uri = await obj.get_child("NamespaceUri")
+                ns_uri = await obj.get_child(ua.QualifiedName("NamespaceUri"))
                 await ns_uri.write_value(uri, ua.VariantType.String)
-                ns_ver = await obj.get_child("NamespaceVersion")
+                ns_ver = await obj.get_child(ua.QualifiedName("NamespaceVersion"))
                 await ns_ver.write_value(version, ua.VariantType.String)
-                ns_date = await obj.get_child("NamespacePublicationDate")
+                ns_date = await obj.get_child(ua.QualifiedName("NamespacePublicationDate"))
                 await ns_date.write_value(pub_date)
-                ns_subset = await obj.get_child("IsNamespaceSubset")
+                ns_subset = await obj.get_child(ua.QualifiedName("IsNamespaceSubset"))
                 await ns_subset.write_value(True)
 
     async def import_xml(self, xmlpath=None, xmlstring=None):

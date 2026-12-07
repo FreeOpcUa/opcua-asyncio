@@ -317,7 +317,7 @@ class HistoryManager:
 
         # get list of all event types that the source node generates;
         # change this to only historize specific events
-        event_types = await source.get_referenced_nodes(ua.ObjectIds.GeneratesEvent)
+        event_types = await source.get_referenced_nodes(ua.NodeIds.GeneratesEvent)
 
         await self.storage.new_historized_event(source.nodeid, event_types, period, count)
 

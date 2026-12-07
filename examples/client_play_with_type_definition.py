@@ -6,7 +6,7 @@ import logging
 
 from IPython import embed
 
-from asyncua import Client
+from asyncua import Client, ua
 from asyncua.common.structures104 import load_enums
 
 
@@ -17,10 +17,10 @@ async def main():
     # client.session_timeout=5000
     # client.secure_channel_timeout=8000
     async with client:
-        dt = await client.nodes.base_structure_type.get_child("AddNodesItem")
+        dt = await client.nodes.base_structure_type.get_child(ua.QualifiedName("AddNodesItem"))
         df = await dt.read_data_type_definition()
         await client.load_data_type_definitions()
-        edt = await client.nodes.enum_data_type.get_child("ApplicationType")
+        edt = await client.nodes.enum_data_type.get_child(ua.QualifiedName("ApplicationType"))
         df = await edt.read_data_type_definition()
         await load_enums(client)
         embed()

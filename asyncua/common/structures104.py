@@ -473,7 +473,7 @@ def _topological_sort_dtypes(dtypes: list[DataTypeInfo]) -> list[DataTypeInfo]:
 async def get_children_descriptions_type_definitions(
     server: Server | Client, base_node: Node, overwrite_existing: bool = False
 ) -> tuple[list[ua.ReferenceDescription], list[Any]]:
-    descs = await base_node.get_children_descriptions(refs=ua.ObjectIds.HasSubtype)
+    descs = await base_node.get_children_descriptions(refs=ua.NodeIds.HasSubtype)
     nodes = []
     idxs = []
     for idx, desc in enumerate(descs):
@@ -501,7 +501,7 @@ async def _get_parent_types(node: Node) -> list[Node]:
     parents = []
     tmp_node = node
     for _ in range(10):
-        refs = await tmp_node.get_references(refs=ua.ObjectIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
+        refs = await tmp_node.get_references(refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
         if not refs or (refs[0].NodeId.NamespaceIndex == 0 and refs[0].NodeId.Identifier == 22):
             return parents
         tmp_node = Node(tmp_node.session, refs[0].NodeId)
@@ -549,7 +549,7 @@ async def load_custom_struct_xml_import(node_id: ua.NodeId, attrs: ua.DataTypeAt
 async def _recursive_parse_basedatatypes(
     server: Server | Client, base_node: Node, parent_datatype: str, new_alias: dict[str, Any]
 ) -> None:
-    descs = await base_node.get_children_descriptions(refs=ua.ObjectIds.HasSubtype)
+    descs = await base_node.get_children_descriptions(refs=ua.NodeIds.HasSubtype)
     # Register all children at this level first (parent must exist before child)
     for desc in descs:
         name = clean_name(desc.BrowseName.Name)

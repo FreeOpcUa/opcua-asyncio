@@ -170,7 +170,7 @@ async def _select_clause_from_childs(
                 )
                 var = child.new_node(child.session, ref.NodeId)
                 refs = await var.get_references(
-                    ua.ObjectIds.Aggregates,
+                    ua.NodeIds.Aggregates,
                     ua.BrowseDirection.Forward,
                     ua.NodeClass.Object | ua.NodeClass.Variable,
                     True,
@@ -182,7 +182,7 @@ async def _select_clause_from_childs(
         elif ref.NodeClass == ua.NodeClass.Object:
             obj = child.new_node(child.session, ref.NodeId)
             refs = await obj.get_references(
-                ua.ObjectIds.Aggregates,
+                ua.NodeIds.Aggregates,
                 ua.BrowseDirection.Forward,
                 ua.NodeClass.Object | ua.NodeClass.Variable,
                 True,
@@ -201,9 +201,7 @@ async def _event_type_nodes_up_to_base(evtype: "Node") -> list["Node"]:
         nodes.append(curr_node)
         if curr_node.nodeid == ua.NodeId(ua.ObjectIds.BaseEventType):
             break
-        parents = await curr_node.get_referenced_nodes(
-            refs=ua.ObjectIds.HasSubtype, direction=ua.BrowseDirection.Inverse
-        )
+        parents = await curr_node.get_referenced_nodes(refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
         if len(parents) != 1:
             return []
         curr_node = parents[0]
@@ -223,7 +221,7 @@ async def select_clauses_from_evtype(
         type_nodes = await _event_type_nodes_up_to_base(evtype)
         for type_node in type_nodes:
             refs = await type_node.get_references(
-                ua.ObjectIds.Aggregates,
+                ua.NodeIds.Aggregates,
                 ua.BrowseDirection.Forward,
                 ua.NodeClass.Object | ua.NodeClass.Variable,
                 True,
@@ -271,9 +269,7 @@ async def select_event_attributes_from_type_node(
         attributes.extend(await attributeSelector(curr_node))
         if curr_node.nodeid == ua.NodeId(ua.ObjectIds.BaseEventType):
             break
-        parents = await curr_node.get_referenced_nodes(
-            refs=ua.ObjectIds.HasSubtype, direction=ua.BrowseDirection.Inverse
-        )
+        parents = await curr_node.get_referenced_nodes(refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
         if len(parents) != 1:
             return None
         curr_node = parents[0]
@@ -290,7 +286,7 @@ async def get_event_variables_from_type_node(node: "Node") -> list[Any] | None:
 
 async def get_event_objects_from_type_node(node: "Node") -> list[Any] | None:
     return await select_event_attributes_from_type_node(
-        node, lambda n: n.get_children(refs=ua.ObjectIds.HasComponent, nodeclassmask=ua.NodeClass.Object)
+        node, lambda n: n.get_children(refs=ua.NodeIds.HasComponent, nodeclassmask=ua.NodeClass.Object)
     )
 
 
@@ -331,7 +327,7 @@ async def get_event_obj_from_type_node(node: "Node") -> Event:
                     for prop in await var.get_properties():
                         await self._add_new_property(prop, var)
                 parents = await curr_node.get_referenced_nodes(
-                    refs=ua.ObjectIds.HasSubtype, direction=ua.BrowseDirection.Inverse
+                    refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse
                 )
                 if len(parents) != 1:
                     raise UaError("Parent of event type could not be found")
@@ -346,7 +342,7 @@ async def get_event_obj_from_type_node(node: "Node") -> Event:
 
 async def _find_parent_eventtype(node: "Node") -> tuple[ua.NodeId, type[Event]]:
     """ """
-    parents = await node.get_referenced_nodes(refs=ua.ObjectIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
+    parents = await node.get_referenced_nodes(refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
     if len(parents) != 1:
         raise UaError("Parent of event type could not be found")
     if parents[0].nodeid.NamespaceIndex == 0:

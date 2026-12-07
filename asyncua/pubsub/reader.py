@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from ..common import instantiate_util
 from ..common.node import Node
 from ..common.utils import Buffer
+from ..ua.node_ids import NodeIds
 from ..ua.object_ids import ObjectIds
 from ..ua.ua_binary import unpack_uatype
 from ..ua.uaerrors import UaError
@@ -246,8 +247,8 @@ class DataSetReader(PubSubInformationModel):
         )
         reader_obj = nodes[0]
         await self._init_node(reader_obj, server)
-        await parent.add_reference(reader_obj, NodeId(Int32(ObjectIds.HasDataSetReader)))
-        await parent.delete_reference(reader_obj, ObjectIds.HasComponent)
+        await parent.add_reference(reader_obj.nodeid, NodeId(Int32(ObjectIds.HasDataSetReader)))
+        await parent.delete_reference(reader_obj.nodeid, NodeIds.HasComponent)
         # @FIXME currently the datatype is wrong in the AddressSpace! Need to change schema generator
         await self.set_node_value("0:PublisherId", Variant.from_python(str(self._cfg.PublisherId)))
         await self.set_node_value("0:WriterGroupId", self._cfg.WriterGroupId)
@@ -290,7 +291,7 @@ class DataSetReader(PubSubInformationModel):
                     instantiate_optional=False,
                 )
                 await self.set_node_value(
-                    ["0:SubscribedDataSet", "0:TargetVariables"],
+                    "0:SubscribedDataSet/0:TargetVariables",
                     self._subscribed._cfg.TargetVariables,
                 )
             elif isinstance(self._subscribed, SubscribedDataSetMirror):
@@ -413,8 +414,8 @@ class ReaderGroup(PubSubInformationModel):
         )
         reader_gp_obj = nodes[0]
         await self._init_node(reader_gp_obj, server)
-        await parent.add_reference(reader_gp_obj, NodeId(Int32(ObjectIds.HasReaderGroup)))
-        await parent.delete_reference(reader_gp_obj, ObjectIds.HasComponent)
+        await parent.add_reference(reader_gp_obj.nodeid, NodeId(Int32(ObjectIds.HasReaderGroup)))
+        await parent.delete_reference(reader_gp_obj.nodeid, NodeIds.HasComponent)
         await self.set_node_value("0:SecurityMode", self._cfg.SecurityMode)
         await self.set_node_value(
             "0:MaxNetworkMessageSize",

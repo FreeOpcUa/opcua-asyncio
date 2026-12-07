@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from threading import Condition, Thread
 from types import TracebackType
-from typing import Any, Literal, Self, TypeVar, overload
+from typing import Any, Self, TypeVar
 
 from cryptography import x509
 
@@ -820,7 +820,7 @@ class EventGenerator:
         return self.tloop.post(self.aio_obj.trigger(time, message))
 
 
-def new_node(sync_node: SyncNode, nodeid: ua.NodeId | str | int) -> SyncNode:
+def new_node(sync_node: SyncNode, nodeid: ua.NodeId) -> SyncNode:
     """
     given a sync node, create a new SyncNode with the given nodeid
     """
@@ -901,7 +901,7 @@ class SyncNode:
     @syncmethod
     def get_children(
         self,
-        refs: SyncNode | ua.NodeId | str | int = ua.ObjectIds.HierarchicalReferences,
+        refs: ua.NodeId = ua.NodeIds.HierarchicalReferences,
         nodeclassmask: ua.NodeClass = ua.NodeClass.Unspecified,
     ) -> list[SyncNode]: ...
 
@@ -911,7 +911,7 @@ class SyncNode:
     @syncmethod
     def get_children_descriptions(
         self,
-        refs: int = ua.ObjectIds.HierarchicalReferences,
+        refs: ua.NodeId = ua.NodeIds.HierarchicalReferences,
         nodeclassmask: ua.NodeClass = ua.NodeClass.Unspecified,
         includesubtypes: bool = True,
         result_mask: ua.BrowseResultMask = ua.BrowseResultMask.All,
@@ -920,33 +920,19 @@ class SyncNode:
     @syncmethod
     def get_user_access_level(self) -> set[ua.AccessLevel]: ...
 
-    @overload
-    def get_child(
-        self,
-        path: ua.QualifiedName | str | Iterable[ua.QualifiedName | str],
-        return_all: Literal[False] = False,
-    ) -> SyncNode: ...
-
-    @overload
-    def get_child(
-        self,
-        path: ua.QualifiedName | str | Iterable[ua.QualifiedName | str],
-        return_all: Literal[True] = True,
-    ) -> list[SyncNode]: ...
+    @syncmethod
+    def get_child(self, bname: ua.QualifiedName) -> SyncNode: ...
 
     @syncmethod
-    def get_child(
-        self,
-        path: ua.QualifiedName | str | Iterable[ua.QualifiedName | str],
-        return_all: bool = False,
-    ) -> SyncNode | list[SyncNode]: ...
+    def get_descendant(self, path: Sequence[ua.QualifiedName]) -> SyncNode: ...
+
+    @syncmethod
+    def translate_path(self, path: ua.RelativePath) -> list[SyncNode]: ...
 
     @syncmethod
     def get_children_by_path(
-        self,
-        paths: Iterable[ua.QualifiedName | str | Iterable[ua.QualifiedName | str]],
-        raise_on_partial_error: bool = True,
-    ) -> list[list[SyncNode | None]]: ...
+        self, paths: Iterable[Sequence[ua.QualifiedName]], raise_on_partial_error: bool = True
+    ) -> list[list[SyncNode] | None]: ...
 
     @syncmethod
     def read_raw_history(
@@ -970,11 +956,7 @@ class SyncNode:
         starttime: datetime | None = None,
         endtime: datetime | None = None,
         numvalues: int = 0,
-        evtypes: SyncNode
-        | ua.NodeId
-        | str
-        | int
-        | Iterable[SyncNode | ua.NodeId | str | int] = ua.ObjectIds.BaseEventType,
+        evtypes: Sequence[ua.NodeId] = (ua.NodeIds.BaseEventType,),
     ) -> list[Event]: ...
 
     @syncmethod
@@ -1117,7 +1099,7 @@ class SyncNode:
     @syncmethod
     def get_references(
         self,
-        refs: SyncNode | ua.NodeId | str | int = ua.ObjectIds.References,
+        refs: ua.NodeId = ua.NodeIds.References,
         direction: ua.BrowseDirection = ua.BrowseDirection.Both,
         nodeclassmask: ua.NodeClass = ua.NodeClass.Unspecified,
         includesubtypes: bool = True,
@@ -1127,8 +1109,8 @@ class SyncNode:
     @syncmethod
     def add_reference(
         self,
-        target: SyncNode | ua.NodeId | str | int,
-        reftype: SyncNode | ua.NodeId | str | int,
+        target: ua.NodeId,
+        reftype: ua.NodeId,
         forward: bool = True,
         bidirectional: bool = True,
     ) -> None: ...
@@ -1139,14 +1121,8 @@ class SyncNode:
     @syncmethod
     def get_variables(self) -> list[SyncNode]: ...
 
-    @overload
-    def get_path(self, max_length: int = 20, as_string: Literal[False] = False) -> list[SyncNode]: ...
-
-    @overload
-    def get_path(self, max_length: int = 20, as_string: Literal[True] = True) -> list[str]: ...
-
     @syncmethod
-    def get_path(self, max_length: int = 20, as_string: bool = False) -> list[SyncNode] | list[str]: ...
+    def get_path(self, max_length: int = 20) -> list[SyncNode]: ...
 
     @syncmethod
     def read_attributes(self, attrs: Iterable[ua.AttributeIds]) -> list[ua.DataValue]: ...
@@ -1164,8 +1140,8 @@ class SyncNode:
     @syncmethod
     def delete_reference(
         self,
-        target: SyncNode | ua.NodeId | str | int,
-        reftype: SyncNode | ua.NodeId | str | int,
+        target: ua.NodeId,
+        reftype: ua.NodeId,
         forward: bool = True,
         bidirectional: bool = True,
     ) -> None: ...
@@ -1185,7 +1161,7 @@ class SyncNode:
     @syncmethod
     def get_referenced_nodes(
         self,
-        refs: SyncNode | ua.NodeId | str | int = ua.ObjectIds.References,
+        refs: ua.NodeId = ua.NodeIds.References,
         direction: ua.BrowseDirection = ua.BrowseDirection.Both,
         nodeclassmask: ua.NodeClass = ua.NodeClass.Unspecified,
         includesubtypes: bool = True,

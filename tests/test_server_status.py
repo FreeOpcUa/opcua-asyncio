@@ -13,7 +13,7 @@ pytestmark = pytest.mark.asyncio
 @pytest.mark.parametrize("field", ["StartTime", "CurrentTime"])
 async def test_server_status_timestamps_match_components(opc: Any, field: str) -> None:
     status_node = opc.opc.get_node(ua.ObjectIds.Server_ServerStatus)
-    component = await status_node.get_child(f"0:{field}")
+    component = await status_node.get_child(ua.QualifiedName(field, 0))
     for _ in range(30):
         value = await status_node.read_data_value()
         assert value.StatusCode.is_good()

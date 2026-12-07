@@ -257,7 +257,7 @@ async def test_browse_nodes(server, client):
 
 
 async def test_translate_browsepaths(server, client: Client):
-    server_node = await client.nodes.objects.get_child("Server")
+    server_node = await client.nodes.objects.get_child(ua.QualifiedName("Server"))
 
     relative_paths = ["/0:ServiceLevel", "/0:ServerStatus/0:State"]
     results = await client.translate_browsepaths(server_node.nodeid, relative_paths)

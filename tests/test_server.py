@@ -195,7 +195,7 @@ async def test_method_called_with_wrong_argument_type_is_refused(server):
             ua.Argument.scalar(ua.NodeIds.Int64),
         ],
     )
-    await (await m.get_child("InputArguments")).write_value(
+    await (await m.get_child(ua.QualifiedName("InputArguments"))).write_value(
         [
             ua.Argument(Name="text", DataType=ua.NodeId(ua.ObjectIds.String)),
             ua.Argument(Name="anything", DataType=ua.NodeId(ua.ObjectIds.BaseDataType)),
@@ -278,11 +278,11 @@ async def test_references_for_added_nodes_method(server):
     objects = server.nodes.objects
     o = await objects.add_object(3, "MyObject")
     nodes = await objects.get_referenced_nodes(
-        refs=ua.ObjectIds.Organizes, direction=ua.BrowseDirection.Forward, includesubtypes=False
+        refs=ua.NodeIds.Organizes, direction=ua.BrowseDirection.Forward, includesubtypes=False
     )
     assert o in nodes
     nodes = await o.get_referenced_nodes(
-        refs=ua.ObjectIds.Organizes, direction=ua.BrowseDirection.Inverse, includesubtypes=False
+        refs=ua.NodeIds.Organizes, direction=ua.BrowseDirection.Inverse, includesubtypes=False
     )
     assert objects in nodes
     assert await o.get_parent() == objects
@@ -294,11 +294,11 @@ async def test_references_for_added_nodes_method(server):
 
     m = await o.add_method(3, "MyMethod", callback)
     nodes = await o.get_referenced_nodes(
-        refs=ua.ObjectIds.HasComponent, direction=ua.BrowseDirection.Forward, includesubtypes=False
+        refs=ua.NodeIds.HasComponent, direction=ua.BrowseDirection.Forward, includesubtypes=False
     )
     assert m in nodes
     nodes = await m.get_referenced_nodes(
-        refs=ua.ObjectIds.HasComponent, direction=ua.BrowseDirection.Inverse, includesubtypes=False
+        refs=ua.NodeIds.HasComponent, direction=ua.BrowseDirection.Inverse, includesubtypes=False
     )
     assert o in nodes
     assert await m.get_parent() == o
@@ -422,9 +422,7 @@ async def test_eventgenerator_source_collision(server):
     event = BaseEvent(sourcenode=o.nodeid)
     evgen = await server.get_event_generator(event, ua.ObjectIds.Server)
     await check_eventgenerator_base_event(evgen, server)
-    await check_event_generator_object(
-        evgen, o, emitting_node=asyncua.Node(server.iserver.isession, ua.ObjectIds.Server)
-    )
+    await check_event_generator_object(evgen, o, emitting_node=asyncua.Node(server.iserver.isession, ua.NodeIds.Server))
     await server.delete_nodes([o])
 
 
@@ -522,18 +520,24 @@ async def test_create_custom_object_type_object_id(server):
     )
     await check_custom_type(node_type, ua.ObjectIds.BaseObjectType, server)
     variables = await node_type.get_variables()
-    assert await node_type.get_child("2:VariableString") in variables
+    assert await node_type.get_child(ua.QualifiedName("VariableString", 2)) in variables
     assert (
         ua.VariantType.String
-        == (await (await node_type.get_child("2:VariableString")).read_data_value()).Value.VariantType
+        == (
+            await (await node_type.get_child(ua.QualifiedName("VariableString", 2))).read_data_value()
+        ).Value.VariantType
     )
-    assert await node_type.get_child("2:MyEnumVar") in variables
+    assert await node_type.get_child(ua.QualifiedName("MyEnumVar", 2)) in variables
     assert (
-        ua.VariantType.Int32 == (await (await node_type.get_child("2:MyEnumVar")).read_data_value()).Value.VariantType
+        ua.VariantType.Int32
+        == (await (await node_type.get_child(ua.QualifiedName("MyEnumVar", 2))).read_data_value()).Value.VariantType
     )
-    assert ua.NodeIds.ApplicationType == await (await node_type.get_child("2:MyEnumVar")).read_data_type()
+    assert (
+        ua.NodeIds.ApplicationType
+        == await (await node_type.get_child(ua.QualifiedName("MyEnumVar", 2))).read_data_type()
+    )
     methods = await node_type.get_methods()
-    assert await node_type.get_child("2:MyMethod") in methods
+    assert await node_type.get_child(ua.QualifiedName("MyMethod", 2)) in methods
 
 
 async def test_create_custom_variable_type_object_id(server):
@@ -759,7 +763,7 @@ async def check_eventgenerator_source_server(evgen, server: Server):
     assert evgen.event.SourceNode == ua.NodeIds.Server
     assert await server_node.read_event_notifier() == {ua.EventNotifier.SubscribeToEvents}
     refs = await server_node.get_referenced_nodes(
-        ua.ObjectIds.GeneratesEvent, ua.BrowseDirection.Forward, ua.NodeClass.ObjectType, False
+        ua.NodeIds.GeneratesEvent, ua.BrowseDirection.Forward, ua.NodeClass.ObjectType, False
     )
     assert len(refs) >= 1
 
@@ -771,12 +775,12 @@ async def check_event_generator_object(evgen, obj, emitting_node=None):
     if not emitting_node:
         assert await obj.read_event_notifier() == {ua.EventNotifier.SubscribeToEvents}
         refs = await obj.get_referenced_nodes(
-            ua.ObjectIds.GeneratesEvent, ua.BrowseDirection.Forward, ua.NodeClass.ObjectType, False
+            ua.NodeIds.GeneratesEvent, ua.BrowseDirection.Forward, ua.NodeClass.ObjectType, False
         )
     else:
         assert await emitting_node.read_event_notifier() == {ua.EventNotifier.SubscribeToEvents}
         refs = await emitting_node.get_referenced_nodes(
-            ua.ObjectIds.GeneratesEvent, ua.BrowseDirection.Forward, ua.NodeClass.ObjectType, False
+            ua.NodeIds.GeneratesEvent, ua.BrowseDirection.Forward, ua.NodeClass.ObjectType, False
         )
 
     assert evgen.event.EventType in [x.nodeid for x in refs]
@@ -816,7 +820,7 @@ async def check_custom_type(ntype, base_type, server: Server, node_class=None):
     base = asyncua.Node(server.iserver.isession, ua.NodeId(base_type))
     assert ntype in await base.get_children()
     nodes = await ntype.get_referenced_nodes(
-        refs=ua.ObjectIds.HasSubtype, direction=ua.BrowseDirection.Inverse, includesubtypes=True
+        refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse, includesubtypes=True
     )
     assert base == nodes[0]
     if node_class:
@@ -824,11 +828,13 @@ async def check_custom_type(ntype, base_type, server: Server, node_class=None):
     properties = await ntype.get_properties()
     assert properties is not None
     assert len(properties) == 2
-    assert await ntype.get_child("2:PropertyNum") in properties
-    assert (await (await ntype.get_child("2:PropertyNum")).read_data_value()).Value.VariantType == ua.VariantType.Int32
-    assert await ntype.get_child("2:PropertyString") in properties
+    assert await ntype.get_child(ua.QualifiedName("PropertyNum", 2)) in properties
     assert (
-        await (await ntype.get_child("2:PropertyString")).read_data_value()
+        await (await ntype.get_child(ua.QualifiedName("PropertyNum", 2))).read_data_value()
+    ).Value.VariantType == ua.VariantType.Int32
+    assert await ntype.get_child(ua.QualifiedName("PropertyString", 2)) in properties
+    assert (
+        await (await ntype.get_child(ua.QualifiedName("PropertyString", 2))).read_data_value()
     ).Value.VariantType == ua.VariantType.String
 
 
@@ -1170,18 +1176,18 @@ async def test_browse_with_subtypes_follows_reference_type_changes(server: Serve
     target = await server.nodes.objects.add_object(idx, "SubtypeCacheTarget")
     reftype = await server.get_node(ua.ObjectIds.NonHierarchicalReferences).add_reference_type(idx, "SubtypeCacheRef")
     has_child = server.get_node(ua.ObjectIds.HasChild)
-    await parent.add_reference(target, reftype)
+    await parent.add_reference(target.nodeid, reftype.nodeid)
 
     async def related() -> list[ua.NodeId]:
-        nodes = await parent.get_referenced_nodes(ua.ObjectIds.HasChild, ua.BrowseDirection.Forward)
+        nodes = await parent.get_referenced_nodes(ua.NodeIds.HasChild, ua.BrowseDirection.Forward)
         return [node.nodeid for node in nodes]
 
     assert await related() == []
-    await has_child.add_reference(reftype, ua.ObjectIds.HasSubtype)
+    await has_child.add_reference(reftype.nodeid, ua.NodeIds.HasSubtype)
     assert await related() == [target.nodeid]
-    await has_child.delete_reference(reftype, ua.ObjectIds.HasSubtype)
+    await has_child.delete_reference(reftype.nodeid, ua.NodeIds.HasSubtype)
     assert await related() == []
-    await has_child.add_reference(reftype, ua.ObjectIds.HasSubtype)
+    await has_child.add_reference(reftype.nodeid, ua.NodeIds.HasSubtype)
     assert await related() == [target.nodeid]
     await reftype.delete()
     assert await related() == []
@@ -1208,10 +1214,10 @@ async def test_duplicate_property_check_on_a_node_with_many_references(server: S
     await add_duplicate("Renamed")
     await parent.add_property(idx, "Prop8", 8)
 
-    await parent.add_reference(props[0], ua.ObjectIds.HasComponent)
-    await parent.add_reference(props[0], ua.ObjectIds.HasComponent)
+    await parent.add_reference(props[0].nodeid, ua.NodeIds.HasComponent)
+    await parent.add_reference(props[0].nodeid, ua.NodeIds.HasComponent)
     assert (
-        len(await parent.get_references(ua.ObjectIds.HasComponent, ua.BrowseDirection.Forward, includesubtypes=False))
+        len(await parent.get_references(ua.NodeIds.HasComponent, ua.BrowseDirection.Forward, includesubtypes=False))
         == 1
     )
     assert len(await parent.get_properties()) == 41
@@ -1238,8 +1244,8 @@ async def test_state_machine_install_reuses_an_existing_transition_time(server):
 
     await state_machine.install(optionals=True)
 
-    node = await server.nodes.objects.get_child("0:ProgramStateMachine")
-    last_transition = await node.get_child("0:LastTransition")
+    node = await server.nodes.objects.get_child(ua.QualifiedName("ProgramStateMachine", 0))
+    last_transition = await node.get_child(ua.QualifiedName("LastTransition", 0))
     names = [(await child.read_browse_name()).Name for child in await last_transition.get_children()]
     assert names.count("TransitionTime") == 1
     await server.delete_nodes([node], recursive=True)
@@ -1269,9 +1275,13 @@ async def test_statemachine_change_state(server: Server) -> None:
     transition = Transition("Transition-Id-1", "to Idle", 1)
     await statemachine.add_transition(transition)
     await statemachine.change_state(state, transition)
-    statemachine_node = await server.nodes.objects.get_child(f"{idx}:TestStateMachine")
-    current_state_id = await statemachine_node.get_child(["0:CurrentState", "0:Id"])
-    last_transition_id = await statemachine_node.get_child(["0:LastTransition", "0:Id"])
+    statemachine_node = await server.nodes.objects.get_child(ua.QualifiedName("TestStateMachine", idx))
+    current_state_id = await statemachine_node.get_descendant(
+        [ua.QualifiedName("CurrentState", 0), ua.QualifiedName("Id", 0)]
+    )
+    last_transition_id = await statemachine_node.get_descendant(
+        [ua.QualifiedName("LastTransition", 0), ua.QualifiedName("Id", 0)]
+    )
     assert await current_state_id.read_value() == state.node.nodeid
     assert await last_transition_id.read_value() == transition.node.nodeid
     await server.delete_nodes([statemachine_node], recursive=True)

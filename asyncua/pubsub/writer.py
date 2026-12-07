@@ -195,15 +195,15 @@ class DataSetWriter(PubSubInformationModel):
         dsw_obj = objs[0]
         self._node = dsw_obj
         await self._init_node(dsw_obj, server)
-        await parent.add_reference(dsw_obj, NodeId(Int32(ObjectIds.HasDataSetWriter)))
-        await parent.delete_reference(dsw_obj, ObjectIds.HasComponent)
+        await parent.add_reference(dsw_obj.nodeid, NodeId(Int32(ObjectIds.HasDataSetWriter)))
+        await parent.delete_reference(dsw_obj.nodeid, NodeIds.HasComponent)
         # Add Reference to Dataset
         if pubsub:
             ds = pubsub.get_published_dataset(self._cfg.DataSetName)
             if ds is not None:
                 if ds._node is None:
                     raise RuntimeError(f"DataSet node for '{self._cfg.DataSetName}' is not initialized")
-                await ds._node.add_reference(dsw_obj, NodeId(Int32(ObjectIds.DataSetToWriter)))
+                await ds._node.add_reference(dsw_obj.nodeid, NodeId(Int32(ObjectIds.DataSetToWriter)))
         await self.set_node_value("0:DataSetFieldContentMask", self._cfg.DataSetFieldContentMask)
 
         await self._node.add_variable_with_id(
@@ -235,15 +235,15 @@ class DataSetWriter(PubSubInformationModel):
                 dname=LocalizedText("MessageSettings"),
             )
             msg_settings = nodes[0]
-            n = await msg_settings.get_child("0:ConfiguredSize")
+            n = await msg_settings.get_child(QualifiedName("ConfiguredSize", 0))
             await n.write_data_value(DataValue(Variant(msg_cfg.ConfiguredSize, VariantType.UInt16)))
-            n = await msg_settings.get_child("0:DataSetMessageContentMask")
+            n = await msg_settings.get_child(QualifiedName("DataSetMessageContentMask", 0))
             await n.write_data_value(
                 DataValue(Variant(msg_cfg.DataSetMessageContentMask, VariantType.UInt32))
             )  # FIXME: subtype
-            n = await msg_settings.get_child("0:DataSetOffset")
+            n = await msg_settings.get_child(QualifiedName("DataSetOffset", 0))
             await n.write_data_value(DataValue(Variant(msg_cfg.DataSetOffset, VariantType.UInt16)))
-            n = await msg_settings.get_child("0:NetworkMessageNumber")
+            n = await msg_settings.get_child(QualifiedName("NetworkMessageNumber", 0))
             await n.write_data_value(DataValue(Variant(msg_cfg.NetworkMessageNumber, VariantType.UInt16)))
 
 
@@ -434,8 +434,8 @@ class WriterGroup(PubSubInformationModel):
         )
         writer_gp_obj = nodes[0]
         self._node = writer_gp_obj
-        await parent.add_reference(writer_gp_obj, NodeId(Int32(ObjectIds.HasWriterGroup)))
-        await parent.delete_reference(writer_gp_obj, ObjectIds.HasComponent)
+        await parent.add_reference(writer_gp_obj.nodeid, NodeId(Int32(ObjectIds.HasWriterGroup)))
+        await parent.delete_reference(writer_gp_obj.nodeid, NodeIds.HasComponent)
         await self._init_node(writer_gp_obj, server)
         await self.set_node_value("0:SecurityMode", self._cfg.SecurityMode)
         await self.set_node_value(
@@ -489,15 +489,15 @@ class WriterGroup(PubSubInformationModel):
         )
         msg_settings = nodes[0]
         msg_cfg = self.get_msg_cfg()
-        group_version = await msg_settings.get_child("0:GroupVersion")
+        group_version = await msg_settings.get_child(QualifiedName("GroupVersion", 0))
         await group_version.write_data_value(DataValue.from_python(msg_cfg.GroupVersion))
-        ordering = await msg_settings.get_child("0:DataSetOrdering")
+        ordering = await msg_settings.get_child(QualifiedName("DataSetOrdering", 0))
         await ordering.write_data_value(DataValue.from_python(msg_cfg.DataSetOrdering))
-        mask = await msg_settings.get_child("0:NetworkMessageContentMask")
+        mask = await msg_settings.get_child(QualifiedName("NetworkMessageContentMask", 0))
         await mask.write_data_value(DataValue.from_python(msg_cfg.NetworkMessageContentMask))
-        sampling_offset = await msg_settings.get_child("0:SamplingOffset")
+        sampling_offset = await msg_settings.get_child(QualifiedName("SamplingOffset", 0))
         await sampling_offset.write_data_value(DataValue.from_python(msg_cfg.SamplingOffset))
-        publishing_offset = await msg_settings.get_child("0:PublishingOffset")
+        publishing_offset = await msg_settings.get_child(QualifiedName("PublishingOffset", 0))
         await publishing_offset.write_data_value(
             DataValue(Variant(msg_cfg.PublishingOffset, VariantType.Double, is_array=True))
         )

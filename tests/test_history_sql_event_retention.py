@@ -24,7 +24,7 @@ async def sqlite_server() -> AsyncIterator[Server]:
 
 async def test_events_older_than_the_period_are_deleted(sqlite_server: Server) -> None:
     server_node = sqlite_server.get_node(ua.ObjectIds.Server)
-    await server_node.add_reference(ua.ObjectIds.BaseEventType, ua.ObjectIds.GeneratesEvent)
+    await server_node.add_reference(ua.NodeIds.BaseEventType, ua.NodeIds.GeneratesEvent)
     await sqlite_server.historize_node_event(server_node, period=timedelta(seconds=1))
     gen = await sqlite_server.get_event_generator()
 

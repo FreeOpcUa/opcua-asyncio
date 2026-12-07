@@ -48,19 +48,21 @@ def func(parent, value, string):
 async def test_xml_import(opc):
     nodes = await opc.opc.import_xml(CUSTOM_NODES_XML_PATH)
     o = opc.opc.nodes.objects
-    v = await o.get_child(["1:MyXMLFolder", "1:MyXMLObject", "1:MyXMLVariable"])
+    v = await o.get_descendant(
+        [ua.QualifiedName("MyXMLFolder", 1), ua.QualifiedName("MyXMLObject", 1), ua.QualifiedName("MyXMLVariable", 1)]
+    )
     val = await v.read_value()
     assert "StringValue" == val
     node_path = ["Types", "DataTypes", "BaseDataType", "Enumeration", "1:MyEnum", "0:EnumStrings"]
-    o = await opc.opc.nodes.root.get_child(node_path)
+    o = await opc.opc.nodes.root.get_descendant([ua.QualifiedName.from_string(name) for name in node_path])
     assert 3 == len(await o.read_value())
     # Check if method is imported
     node_path = ["Types", "ObjectTypes", "BaseObjectType", "1:MyObjectType", "1:MyMethod"]
-    o = await opc.opc.nodes.root.get_child(node_path)
+    o = await opc.opc.nodes.root.get_descendant([ua.QualifiedName.from_string(name) for name in node_path])
     assert 4 == len(await o.get_referenced_nodes())
     # Check if InputArgs are imported and can be read
     node_path = ["Types", "ObjectTypes", "BaseObjectType", "1:MyObjectType", "1:MyMethod", "InputArguments"]
-    o = await opc.opc.nodes.root.get_child(node_path)
+    o = await opc.opc.nodes.root.get_descendant([ua.QualifiedName.from_string(name) for name in node_path])
     input_arg = (await o.read_data_value()).Value.Value[0]
     assert "Context" == input_arg.Name
     await opc.opc.delete_nodes([v])
@@ -89,13 +91,13 @@ async def test_xml_import_additional_ns(opc):
     z = await opc.opc.import_xml(CUSTOM_NODES_NS_XML_PATH)
     ns = await opc.opc.get_namespace_index("http://examples.freeopcua.github.io/")
     o = opc.opc.nodes.objects
-    o2 = await o.get_child([f"{ns}:MyBaseObject"])
+    o2 = await o.get_child(ua.QualifiedName("MyBaseObject", ns))
     assert o2 is not None
-    v1 = await o.get_child([f"{ns}:MyBaseObject", f"{ns}:MyVar"])
+    v1 = await o.get_descendant([ua.QualifiedName("MyBaseObject", ns), ua.QualifiedName("MyVar", ns)])
     assert v1 is not None
-    r1 = (await o2.get_references(refs=ua.ObjectIds.HasComponent))[0]
+    r1 = (await o2.get_references(refs=ua.NodeIds.HasComponent))[0]
     assert ns == r1.NodeId.NamespaceIndex
-    r3 = (await v1.get_references(refs=ua.ObjectIds.HasComponent))[0]
+    r3 = (await v1.get_references(refs=ua.NodeIds.HasComponent))[0]
     assert ns == r3.NodeId.NamespaceIndex
     for nodeid in z:
         await opc.opc.delete_nodes([opc.opc.get_node(nodeid)])
@@ -111,13 +113,13 @@ async def test_xml_import_ns_dependencies(opc):
     ns3 = await opc.opc.get_namespace_index("http://examples.freeopcua.github.io/xmlfile_2/")
     ns4 = await opc.opc.get_namespace_index("http://examples.freeopcua.github.io/xmlfile_3/")
     o = opc.opc.nodes.objects
-    o2 = await o.get_child([f"{ns}:MyBaseObject"])
+    o2 = await o.get_child(ua.QualifiedName("MyBaseObject", ns))
     assert o2 is not None
-    o3 = await o2.get_child([f"{ns2}:MySecondLevel"])
+    o3 = await o2.get_child(ua.QualifiedName("MySecondLevel", ns2))
     assert o3 is not None
-    o4 = await o3.get_child([f"{ns3}:MyThirdLevel"])
+    o4 = await o3.get_child(ua.QualifiedName("MyThirdLevel", ns3))
     assert o4 is not None
-    o5 = await o4.get_child([f"{ns4}:MyForthLevel"])
+    o5 = await o4.get_child(ua.QualifiedName("MyForthLevel", ns4))
     assert o5 is not None
     for imported_nodes in [a, b, c, d]:
         for nodeid in imported_nodes:
@@ -146,7 +148,7 @@ async def test_xml_method(opc, tmpdir):
         [ua.Argument.scalar(ua.NodeIds.Float)],
     )
     # set an arg dimension to a list to test list export
-    inputs = await m.get_child("InputArguments")
+    inputs = await m.get_child(ua.QualifiedName("InputArguments"))
     val = await inputs.read_value()
     val[0].ArrayDimensions = [2, 2]
     desc = "My nce description"
@@ -1122,10 +1124,10 @@ async def test_xml_required_models_pass(opc):
     # check if missing namespace infos are added
     urn = "http://yourorganisation.org/testenum104/"
     idx = await opc.opc.register_namespace(urn)
-    o = await opc.opc.nodes.namespaces.get_child([f"{idx}:{urn}"])
-    assert await (await o.get_child("NamespaceUri")).read_value() == urn
-    assert await (await o.get_child("NamespaceVersion")).read_value() == "1.0.0"
-    dt = await (await o.get_child("NamespacePublicationDate")).read_value()
+    o = await opc.opc.nodes.namespaces.get_child(ua.QualifiedName(urn, idx))
+    assert await (await o.get_child(ua.QualifiedName("NamespaceUri"))).read_value() == urn
+    assert await (await o.get_child(ua.QualifiedName("NamespaceVersion"))).read_value() == "1.0.0"
+    dt = await (await o.get_child(ua.QualifiedName("NamespacePublicationDate"))).read_value()
     assert dt.year == 2020
     assert dt.month == 8
     assert dt.day == 11

@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
-from typing import Any, Literal, TypeVar, overload
+from typing import Any, TypeVar
 
 from asyncua import ua
 from asyncua.common.session_interface import AbstractSession
@@ -38,6 +38,9 @@ def _check_results(results: list[ua.StatusCode], reqlen: int = 1) -> None:
 
 
 def _to_nodeid(nodeid: Node | ua.NodeId | str | int) -> ua.NodeId:
+    """
+    Convert the inputs still accepted by Client.get_node, Server.get_node and subscriptions to a NodeId.
+    """
     if isinstance(nodeid, int):
         return ua.NodeId(nodeid)
     if isinstance(nodeid, Node):
@@ -47,6 +50,20 @@ def _to_nodeid(nodeid: Node | ua.NodeId | str | int) -> ua.NodeId:
     if isinstance(nodeid, str):
         return ua.NodeId.from_string(nodeid)
     raise ua.UaError(f"Could not resolve '{nodeid}' to a type id")
+
+
+def _hierarchical_path(path: Sequence[ua.QualifiedName]) -> ua.RelativePath:
+    return ua.RelativePath(
+        Elements=[
+            ua.RelativePathElement(
+                ReferenceTypeId=ua.NodeIds.HierarchicalReferences,
+                IsInverse=False,
+                IncludeSubtypes=True,
+                TargetName=name,
+            )
+            for name in path
+        ]
+    )
 
 
 def _wrap_signed(value: int, variant_type: ua.VariantType) -> int:
@@ -68,23 +85,10 @@ class Node:
     directly UA services methods to optimize your code
     """
 
-    def __init__(self, session: AbstractSession, nodeid: Node | ua.NodeId | str | int) -> None:
+    def __init__(self, session: AbstractSession, nodeid: ua.NodeId) -> None:
         self.session: AbstractSession = session
-        self.nodeid: ua.NodeId
+        self.nodeid: ua.NodeId = nodeid
         self.basenodeid: ua.NodeId | None = None
-        if isinstance(nodeid, Node):
-            self.nodeid = nodeid.nodeid
-        elif isinstance(nodeid, ua.NodeId):
-            self.nodeid = nodeid
-        elif isinstance(nodeid, str):
-            self.nodeid = ua.NodeId.from_string(nodeid)
-        elif isinstance(nodeid, int):
-            self.nodeid = ua.NodeId(nodeid, 0)
-        else:
-            raise ua.UaError(
-                f"argument to node must be a NodeId object or a string"
-                f" defining a nodeid found {nodeid} of type {type(nodeid)}"
-            )
 
     def __eq__(self, other: object) -> bool:
         if isinstance(other, Node) and self.nodeid == other.nodeid:
@@ -398,29 +402,12 @@ class Node:
 
     async def get_children(
         self,
-        refs: Node | ua.NodeId | str | int = ua.ObjectIds.HierarchicalReferences,
+        refs: ua.NodeId = ua.NodeIds.HierarchicalReferences,
         nodeclassmask: ua.NodeClass = ua.NodeClass.Unspecified,
     ) -> list[Node]:
         """
         Get all children of a node. By default hierarchical references and all node classes are returned.
-        Other reference types may be given:
-        References = 31
-        NonHierarchicalReferences = 32
-        HierarchicalReferences = 33
-        HasChild = 34
-        Organizes = 35
-        HasEventSource = 36
-        HasModellingRule = 37
-        HasEncoding = 38
-        HasDescription = 39
-        HasTypeDefinition = 40
-        GeneratesEvent = 41
-        Aggregates = 44
-        HasSubtype = 45
-        HasProperty = 46
-        HasComponent = 47
-        HasNotifier = 48
-        HasOrderedComponent = 49
+        Other reference types may be given, for example ua.NodeIds.HasComponent or ua.NodeIds.Organizes.
         """
         return await self.get_referenced_nodes(refs, ua.BrowseDirection.Forward, nodeclassmask)
 
@@ -430,25 +417,25 @@ class Node:
         properties are child nodes with a reference of type HasProperty and a NodeClass of Variable
         COROUTINE
         """
-        return await self.get_children(refs=ua.ObjectIds.HasProperty, nodeclassmask=ua.NodeClass.Variable)
+        return await self.get_children(refs=ua.NodeIds.HasProperty, nodeclassmask=ua.NodeClass.Variable)
 
     async def get_variables(self) -> list[Node]:
         """
         return variables of node.
         variables are child nodes with a reference of type HasComponent and a NodeClass of Variable
         """
-        return await self.get_children(refs=ua.ObjectIds.HasComponent, nodeclassmask=ua.NodeClass.Variable)
+        return await self.get_children(refs=ua.NodeIds.HasComponent, nodeclassmask=ua.NodeClass.Variable)
 
     async def get_methods(self) -> list[Node]:
         """
         return methods of node.
         methods are child nodes with a reference of type HasComponent and a NodeClass of Method
         """
-        return await self.get_children(refs=ua.ObjectIds.HasComponent, nodeclassmask=ua.NodeClass.Method)
+        return await self.get_children(refs=ua.NodeIds.HasComponent, nodeclassmask=ua.NodeClass.Method)
 
     async def get_children_descriptions(
         self,
-        refs: int = ua.ObjectIds.HierarchicalReferences,
+        refs: ua.NodeId = ua.NodeIds.HierarchicalReferences,
         nodeclassmask: ua.NodeClass = ua.NodeClass.Unspecified,
         includesubtypes: bool = True,
         result_mask: ua.BrowseResultMask = ua.BrowseResultMask.All,
@@ -456,14 +443,14 @@ class Node:
         return await self.get_references(refs, ua.BrowseDirection.Forward, nodeclassmask, includesubtypes, result_mask)
 
     async def get_encoding_refs(self) -> list[Node]:
-        return await self.get_referenced_nodes(ua.ObjectIds.HasEncoding, ua.BrowseDirection.Forward)
+        return await self.get_referenced_nodes(ua.NodeIds.HasEncoding, ua.BrowseDirection.Forward)
 
     async def get_description_refs(self) -> list[Node]:
-        return await self.get_referenced_nodes(ua.ObjectIds.HasDescription, ua.BrowseDirection.Forward)
+        return await self.get_referenced_nodes(ua.NodeIds.HasDescription, ua.BrowseDirection.Forward)
 
     async def get_references(
         self,
-        refs: Node | ua.NodeId | str | int = ua.ObjectIds.References,
+        refs: ua.NodeId = ua.NodeIds.References,
         direction: ua.BrowseDirection = ua.BrowseDirection.Both,
         nodeclassmask: ua.NodeClass = ua.NodeClass.Unspecified,
         includesubtypes: bool = True,
@@ -480,7 +467,7 @@ class Node:
         """
         desc = ua.BrowseDescription()
         desc.BrowseDirection = direction
-        desc.ReferenceTypeId = _to_nodeid(refs)
+        desc.ReferenceTypeId = refs
         desc.IncludeSubtypes = includesubtypes
         desc.NodeClassMask = nodeclassmask
         desc.ResultMask = result_mask
@@ -509,7 +496,7 @@ class Node:
 
     async def get_referenced_nodes(
         self,
-        refs: Node | ua.NodeId | str | int = ua.ObjectIds.References,
+        refs: ua.NodeId = ua.NodeIds.References,
         direction: ua.BrowseDirection = ua.BrowseDirection.Both,
         nodeclassmask: ua.NodeClass = ua.NodeClass.Unspecified,
         includesubtypes: bool = True,
@@ -530,20 +517,12 @@ class Node:
         """
         returns type definition of the node.
         """
-        references = await self.get_references(
-            refs=ua.ObjectIds.HasTypeDefinition, direction=ua.BrowseDirection.Forward
-        )
+        references = await self.get_references(refs=ua.NodeIds.HasTypeDefinition, direction=ua.BrowseDirection.Forward)
         if len(references) == 0:
             return None
         return references[0].NodeId
 
-    @overload
-    async def get_path(self, max_length: int = 20, as_string: Literal[False] = False) -> list[Node]: ...
-
-    @overload
-    async def get_path(self, max_length: int = 20, as_string: Literal[True] = True) -> list[str]: ...
-
-    async def get_path(self, max_length: int = 20, as_string: bool = False) -> list[Node] | list[str]:
+    async def get_path(self, max_length: int = 20) -> list[Node]:
         """
         Attempt to find path of node from root node and return it as a list of Nodes.
         There might several possible paths to a node, this function will return one
@@ -554,8 +533,6 @@ class Node:
         path = await self._get_path(max_length)
         nodes = [Node(self.session, ref.NodeId) for ref in path]
         nodes.append(self)
-        if as_string:
-            return [(await el.read_browse_name()).to_string() for el in nodes]
         return nodes
 
     async def _get_path(self, max_length: int = 20) -> list[ua.ReferenceDescription]:
@@ -571,7 +548,7 @@ class Node:
         node = self
         while True:
             refs = await node.get_references(
-                refs=ua.ObjectIds.HierarchicalReferences, direction=ua.BrowseDirection.Inverse
+                refs=ua.NodeIds.HierarchicalReferences, direction=ua.BrowseDirection.Inverse
             )
             if len(refs) > 0:
                 path.insert(0, refs[0])
@@ -588,104 +565,52 @@ class Node:
         This method uses reverse references, a node might be missing such a link,
         thus we will not find its parent.
         """
-        refs = await self.get_references(refs=ua.ObjectIds.HierarchicalReferences, direction=ua.BrowseDirection.Inverse)
+        refs = await self.get_references(refs=ua.NodeIds.HierarchicalReferences, direction=ua.BrowseDirection.Inverse)
         if len(refs) > 0:
             return Node(self.session, refs[0].NodeId)
         return None
 
-    @overload
-    async def get_child(
-        self,
-        path: ua.QualifiedName | str | Iterable[ua.QualifiedName | str],
-        return_all: Literal[False] = False,
-    ) -> Node: ...
-
-    @overload
-    async def get_child(
-        self,
-        path: ua.QualifiedName | str | Iterable[ua.QualifiedName | str],
-        return_all: Literal[True] = True,
-    ) -> list[Node]: ...
-
-    async def get_child(
-        self, path: ua.QualifiedName | str | Iterable[ua.QualifiedName | str], return_all: bool = False
-    ) -> Node | list[Node]:
+    async def get_child(self, bname: ua.QualifiedName) -> Node:
         """
-        get a child specified by its path from this node.
-        A path might be:
-        * a string representing a relative path as per UA spec
-        * a qualified name
-        * a list of string representing browsenames (legacy)
-        * a list of qualified names
+        get the child with the given browse name, following hierarchical references
         """
-        if isinstance(path, str):
-            rpath = ua.RelativePath.from_string(path)
-        else:
-            if isinstance(path, ua.QualifiedName):
-                path = [path]
-            rpath = self._make_relative_path(path)
-        bpath = ua.BrowsePath()
-        bpath.StartingNode = self.nodeid
-        bpath.RelativePath = rpath
-        results = await self.session.translate_browsepaths_to_nodeids([bpath])
+        return await self.get_descendant([bname])
+
+    async def get_descendant(self, path: Sequence[ua.QualifiedName]) -> Node:
+        """
+        get the node at the end of a path of browse names, following hierarchical references
+        """
+        nodes = await self.translate_path(_hierarchical_path(path))
+        return nodes[0]
+
+    async def translate_path(self, path: ua.RelativePath) -> list[Node]:
+        """
+        get all nodes reached from this node by a relative path
+        """
+        results = await self.session.translate_browsepaths_to_nodeids([self._browse_path(path)])
         result = results[0]
         result.StatusCode.check()
-        if return_all:
-            return [Node(self.session, target.TargetId) for target in result.Targets]
-        return Node(self.session, result.Targets[0].TargetId)
+        return [Node(self.session, target.TargetId) for target in result.Targets]
 
     async def get_children_by_path(
-        self,
-        paths: Iterable[ua.QualifiedName | str | Iterable[ua.QualifiedName | str]],
-        raise_on_partial_error: bool = True,
-    ) -> list[list[Node | None]]:
+        self, paths: Iterable[Sequence[ua.QualifiedName]], raise_on_partial_error: bool = True
+    ) -> list[list[Node] | None]:
         """
-        get children specified by their paths from this node.
-        A path might be:
-        * a string representing a relative path as per UA spec
-        * a qualified name
-        * a list of string representing browsenames (legacy)
-        * a list of qualified names
+        get, for each path of browse names, all nodes reached from this node by following
+        hierarchical references. A path that cannot be resolved gives None, unless
+        raise_on_partial_error is set
         """
-        bpaths: list[ua.BrowsePath] = []
-        for path in paths:
-            if isinstance(path, str):
-                rpath = ua.RelativePath.from_string(path)
-            else:
-                if isinstance(path, ua.QualifiedName | str):
-                    path = [path]
-                rpath = self._make_relative_path(path)
-            bpath = ua.BrowsePath()
-            bpath.StartingNode = self.nodeid
-            bpath.RelativePath = rpath
-            bpaths.append(bpath)
-
+        bpaths = [self._browse_path(_hierarchical_path(path)) for path in paths]
         results = await self.session.translate_browsepaths_to_nodeids(bpaths)
-        try:
-            if raise_on_partial_error:
-                for result in results:
-                    result.StatusCode.check()
-        except ua.UaStatusCodeError:
-            codes = [result.StatusCode.value for result in results]
-            raise ua.UaStatusCodeErrors(codes)
+        if raise_on_partial_error and not all(result.StatusCode.is_good() for result in results):
+            raise ua.UaStatusCodeErrors([result.StatusCode.value for result in results])
         return [
             [Node(self.session, target.TargetId) for target in result.Targets] if result.StatusCode.is_good() else None
             for result in results
         ]
 
-    def _make_relative_path(self, path: Iterable[ua.QualifiedName | str]) -> ua.RelativePath:
-        rpath = ua.RelativePath()
-        for item in path:
-            el = ua.RelativePathElement()
-            el.ReferenceTypeId = ua.TwoByteNodeId(ua.ObjectIds.HierarchicalReferences)
-            el.IsInverse = False
-            el.IncludeSubtypes = True
-            if isinstance(item, ua.QualifiedName):
-                el.TargetName = item
-            else:
-                el.TargetName = ua.QualifiedName.from_string(item)
-            rpath.Elements.append(el)
-        return rpath
+    def _browse_path(self, path: ua.RelativePath) -> ua.BrowsePath:
+        return ua.BrowsePath(StartingNode=self.nodeid, RelativePath=path)
 
     async def read_raw_history(
         self,
@@ -757,7 +682,7 @@ class Node:
         starttime: datetime | None = None,
         endtime: datetime | None = None,
         numvalues: int = 0,
-        evtypes: Node | ua.NodeId | str | int | Iterable[Node | ua.NodeId | str | int] = ua.ObjectIds.BaseEventType,
+        evtypes: Sequence[ua.NodeId] = (ua.NodeIds.BaseEventType,),
     ) -> list[Event]:
         """
         Read event history of a source node
@@ -775,8 +700,6 @@ class Node:
         else:
             details.EndTime = ua.get_win_epoch()
         details.NumValuesPerNode = numvalues
-        if isinstance(evtypes, Node | ua.NodeId | str | int):
-            evtypes = [evtypes]
         evtype_nodes = [Node(self.session, evtype) for evtype in evtypes]
         evfilter = await get_filter_from_event_type(evtype_nodes)
         details.Filter = evfilter
@@ -836,8 +759,8 @@ class Node:
 
     async def delete_reference(
         self,
-        target: Node | ua.NodeId | str | int,
-        reftype: Node | ua.NodeId | str | int,
+        target: ua.NodeId,
+        reftype: ua.NodeId,
         forward: bool = True,
         bidirectional: bool = True,
     ) -> None:
@@ -845,9 +768,8 @@ class Node:
         Delete given node's references from address space
         """
         known_refs = await self.get_references(reftype, includesubtypes=False)
-        targetid = _to_nodeid(target)
         for r in known_refs:
-            if r.NodeId == targetid and r.IsForward == forward:
+            if r.NodeId == target and r.IsForward == forward:
                 rdesc = r
                 break
         else:
@@ -857,8 +779,8 @@ class Node:
 
     async def add_reference(
         self,
-        target: Node | ua.NodeId | str | int,
-        reftype: Node | ua.NodeId | str | int,
+        target: ua.NodeId,
+        reftype: ua.NodeId,
         forward: bool = True,
         bidirectional: bool = True,
     ) -> None:
@@ -867,8 +789,8 @@ class Node:
         """
         aitem = ua.AddReferencesItem()
         aitem.SourceNodeId = self.nodeid
-        aitem.TargetNodeId = _to_nodeid(target)
-        aitem.ReferenceTypeId = _to_nodeid(reftype)
+        aitem.TargetNodeId = target
+        aitem.ReferenceTypeId = reftype
         aitem.IsForward = forward
         params = [aitem]
         if bidirectional:
@@ -889,12 +811,12 @@ class Node:
         if mandatory is None, the modelling rule is removed
         """
         # remove all existing modelling rule
-        rules = await self.get_references(ua.ObjectIds.HasModellingRule)
+        rules = await self.get_references(ua.NodeIds.HasModellingRule)
         await self.session.delete_references(list(map(self._fill_delete_reference_item, rules)))
         # add new modelling rule as requested
         if mandatory is not None:
-            rule = ua.ObjectIds.ModellingRule_Mandatory if mandatory else ua.ObjectIds.ModellingRule_Optional
-            await self.add_reference(rule, ua.ObjectIds.HasModellingRule, True, False)
+            rule = ua.NodeIds.ModellingRule_Mandatory if mandatory else ua.NodeIds.ModellingRule_Optional
+            await self.add_reference(rule, ua.NodeIds.HasModellingRule, True, False)
 
     async def add_folder(self, ns: int, name: str) -> Node:
         return await manage_nodes.create_folder(self, ns, name)

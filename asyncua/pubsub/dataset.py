@@ -509,7 +509,7 @@ class PublishedDataItems(PubSubInformationModel):
         # @TODO ExtensionFields
         # @TODO fill method
         await self.set_node_value(
-            ["0:PublishedData"],
+            "0:PublishedData",
             Variant(
                 self._published_data.PublishedData,
                 VariantType=VariantType.ExtensionObject,

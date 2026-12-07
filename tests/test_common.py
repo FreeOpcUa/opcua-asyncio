@@ -108,7 +108,7 @@ async def add_server_methods(srv):
     await (await custom_otype.add_method(2, "ServerMethodMandatory", func4)).set_modelling_rule(True)
     await (await custom_otype.add_method(2, "ServerMethodOptional", func4)).set_modelling_rule(False)
     await (await custom_otype.add_method(2, "ServerMethodNone", func4)).set_modelling_rule(None)
-    await o.add_object(2, "ObjectWithMethods", custom_otype)
+    await o.add_object(2, "ObjectWithMethods", custom_otype.nodeid)
 
     @uamethod
     def func5(parent):
@@ -169,7 +169,7 @@ async def test_delete_nodes(opc):
     with pytest.raises(ua.UaStatusCodeError):
         await var.write_value(7.8)
     with pytest.raises(ua.UaStatusCodeError):
-        await obj.get_child(["2:FolderToDelete", "2:VarToDelete"])
+        await obj.get_descendant([ua.QualifiedName("FolderToDelete", 2), ua.QualifiedName("VarToDelete", 2)])
     childs = await fold.get_children()
     assert var not in childs
     await opc.opc.delete_nodes([fold])
@@ -217,19 +217,19 @@ async def test_delete_nodes_with_inverse_references(opc):
     # add two references to var, this includes adding the inverse references to var2
     await var.add_reference(
         var2.nodeid,
-        reftype=ua.ObjectIds.HasDescription,
+        reftype=ua.NodeIds.HasDescription,
         forward=True,
         bidirectional=True,
     )
-    await var.add_reference(var2.nodeid, reftype=ua.ObjectIds.HasEffect, forward=True, bidirectional=True)
+    await var.add_reference(var2.nodeid, reftype=ua.NodeIds.HasEffect, forward=True, bidirectional=True)
     await opc.opc.delete_nodes([var])
     childs = await fold.get_children()
     assert var not in childs
     has_desc_refs = await var2.get_referenced_nodes(
-        refs=ua.ObjectIds.HasDescription, direction=ua.BrowseDirection.Inverse
+        refs=ua.NodeIds.HasDescription, direction=ua.BrowseDirection.Inverse
     )
     assert len(has_desc_refs) == 0
-    has_effect_refs = await var2.get_referenced_nodes(refs=ua.ObjectIds.HasEffect, direction=ua.BrowseDirection.Inverse)
+    has_effect_refs = await var2.get_referenced_nodes(refs=ua.NodeIds.HasEffect, direction=ua.BrowseDirection.Inverse)
     assert len(has_effect_refs) == 0
     await opc.opc.delete_nodes([fold])
 
@@ -242,7 +242,7 @@ async def test_delete_nodes_recursive(opc):
     with pytest.raises(ua.UaStatusCodeError):
         await var.write_value(7.8)
     with pytest.raises(ua.UaStatusCodeError):
-        await obj.get_child(["2:FolderToDelete", "2:VarToDelete"])
+        await obj.get_descendant([ua.QualifiedName("FolderToDelete", 2), ua.QualifiedName("VarToDelete", 2)])
 
 
 async def test_delete_nodes_recursive2(opc):
@@ -275,47 +275,47 @@ async def test_delete_references(opc):
     fold = await obj.add_folder(2, "FolderToRef")
     var = await fold.add_variable(2, "VarToRef", 42)
 
-    await fold.add_reference(var, newtype)
+    await fold.add_reference(var.nodeid, newtype.nodeid)
 
-    assert [fold] == await var.get_referenced_nodes(newtype)
-    assert [var] == await fold.get_referenced_nodes(newtype)
+    assert [fold] == await var.get_referenced_nodes(newtype.nodeid)
+    assert [var] == await fold.get_referenced_nodes(newtype.nodeid)
 
-    await fold.delete_reference(var, newtype)
+    await fold.delete_reference(var.nodeid, newtype.nodeid)
 
-    assert [] == await var.get_referenced_nodes(newtype)
-    assert [] == await fold.get_referenced_nodes(newtype)
+    assert [] == await var.get_referenced_nodes(newtype.nodeid)
+    assert [] == await fold.get_referenced_nodes(newtype.nodeid)
 
-    await fold.add_reference(var, newtype, bidirectional=False)
+    await fold.add_reference(var.nodeid, newtype.nodeid, bidirectional=False)
 
-    assert [] == await var.get_referenced_nodes(newtype)
-    assert [var] == await fold.get_referenced_nodes(newtype)
+    assert [] == await var.get_referenced_nodes(newtype.nodeid)
+    assert [var] == await fold.get_referenced_nodes(newtype.nodeid)
 
-    await fold.delete_reference(var, newtype)
+    await fold.delete_reference(var.nodeid, newtype.nodeid)
 
-    assert [] == await var.get_referenced_nodes(newtype)
-    assert [] == await fold.get_referenced_nodes(newtype)
+    assert [] == await var.get_referenced_nodes(newtype.nodeid)
+    assert [] == await fold.get_referenced_nodes(newtype.nodeid)
 
-    await var.add_reference(fold, newtype, forward=False, bidirectional=False)
+    await var.add_reference(fold.nodeid, newtype.nodeid, forward=False, bidirectional=False)
 
-    assert [fold] == await var.get_referenced_nodes(newtype)
-    assert [] == await fold.get_referenced_nodes(newtype)
-
-    with pytest.raises(ua.UaStatusCodeError):
-        await fold.delete_reference(var, newtype)
-
-    assert [fold] == await var.get_referenced_nodes(newtype)
-    assert [] == await fold.get_referenced_nodes(newtype)
+    assert [fold] == await var.get_referenced_nodes(newtype.nodeid)
+    assert [] == await fold.get_referenced_nodes(newtype.nodeid)
 
     with pytest.raises(ua.UaStatusCodeError):
-        await var.delete_reference(fold, newtype)
+        await fold.delete_reference(var.nodeid, newtype.nodeid)
 
-    assert [fold] == await var.get_referenced_nodes(newtype)
-    assert [] == await fold.get_referenced_nodes(newtype)
+    assert [fold] == await var.get_referenced_nodes(newtype.nodeid)
+    assert [] == await fold.get_referenced_nodes(newtype.nodeid)
 
-    await var.delete_reference(fold, newtype, forward=False)
+    with pytest.raises(ua.UaStatusCodeError):
+        await var.delete_reference(fold.nodeid, newtype.nodeid)
 
-    assert [] == await var.get_referenced_nodes(newtype)
-    assert [] == await fold.get_referenced_nodes(newtype)
+    assert [fold] == await var.get_referenced_nodes(newtype.nodeid)
+    assert [] == await fold.get_referenced_nodes(newtype.nodeid)
+
+    await var.delete_reference(fold.nodeid, newtype.nodeid, forward=False)
+
+    assert [] == await var.get_referenced_nodes(newtype.nodeid)
+    assert [] == await fold.get_referenced_nodes(newtype.nodeid)
 
     # clean-up
     await opc.opc.delete_nodes([fold, newtype], recursive=True)
@@ -328,11 +328,11 @@ async def test_readded_reference_preserves_target_type_definition(opc):
     var = await parent.add_variable(2, "ReferenceVariable", 42)
 
     for target, reference_type, expected_type in (
-        (obj, ua.ObjectIds.Organizes, obj_type.nodeid),
-        (var, ua.ObjectIds.HasComponent, ua.NodeIds.BaseDataVariableType),
+        (obj, ua.NodeIds.Organizes, obj_type.nodeid),
+        (var, ua.NodeIds.HasComponent, ua.NodeIds.BaseDataVariableType),
     ):
-        await parent.delete_reference(target, reference_type)
-        await parent.add_reference(target, reference_type)
+        await parent.delete_reference(target.nodeid, reference_type)
+        await parent.add_reference(target.nodeid, reference_type)
         refs = await parent.get_references(
             refs=reference_type,
             direction=ua.BrowseDirection.Forward,
@@ -364,11 +364,11 @@ async def test_reference_with_nodeid_reftype(opc):
     var = await fold.add_variable(2, "VarNodeIdRef", 42)
 
     # Use ua.NodeId as reftype (this is what issue #1896 requests)
-    await fold.add_reference(var, reftype_nodeid)
+    await fold.add_reference(var.nodeid, reftype_nodeid)
     assert [var] == await fold.get_referenced_nodes(reftype_nodeid)
     assert [fold] == await var.get_referenced_nodes(reftype_nodeid)
 
-    await fold.delete_reference(var, reftype_nodeid)
+    await fold.delete_reference(var.nodeid, reftype_nodeid)
     assert [] == await fold.get_referenced_nodes(reftype_nodeid)
 
     # clean-up
@@ -438,7 +438,7 @@ async def test_browse(opc):
     assert var in alle
     assert folder in alle
     assert obj not in alle
-    props = await obj.get_children(refs=ua.ObjectIds.HasProperty)
+    props = await obj.get_children(refs=ua.NodeIds.HasProperty)
     assert prop in props
     assert prop2 in props
     assert var not in props
@@ -464,42 +464,42 @@ async def test_browse_references(opc):
     folder = await objects.add_folder(4, "folder")
 
     childs = await objects.get_referenced_nodes(
-        refs=ua.ObjectIds.Organizes,
+        refs=ua.NodeIds.Organizes,
         direction=ua.BrowseDirection.Forward,
         includesubtypes=False,
     )
     assert folder in childs
 
     childs = await objects.get_referenced_nodes(
-        refs=ua.ObjectIds.Organizes,
+        refs=ua.NodeIds.Organizes,
         direction=ua.BrowseDirection.Both,
         includesubtypes=False,
     )
     assert folder in childs
 
     childs = await objects.get_referenced_nodes(
-        refs=ua.ObjectIds.Organizes,
+        refs=ua.NodeIds.Organizes,
         direction=ua.BrowseDirection.Inverse,
         includesubtypes=False,
     )
     assert folder not in childs
 
     parents = await folder.get_referenced_nodes(
-        refs=ua.ObjectIds.Organizes,
+        refs=ua.NodeIds.Organizes,
         direction=ua.BrowseDirection.Inverse,
         includesubtypes=False,
     )
     assert objects in parents
 
     parents = await folder.get_referenced_nodes(
-        refs=ua.ObjectIds.HierarchicalReferences,
+        refs=ua.NodeIds.HierarchicalReferences,
         direction=ua.BrowseDirection.Inverse,
         includesubtypes=True,
     )
     assert objects in parents
 
     parents = await folder.get_referenced_nodes(
-        refs=ua.ObjectIds.HierarchicalReferences,
+        refs=ua.NodeIds.HierarchicalReferences,
         direction=ua.BrowseDirection.Inverse,
         includesubtypes=False,
     )
@@ -511,7 +511,7 @@ async def test_browse_references(opc):
 async def test_browsename_with_spaces(opc):
     o = opc.opc.nodes.objects
     v = await o.add_variable(3, "BNVariable with spaces and %+?", 1.3)
-    v2 = await o.get_child("/3:BNVariable with spaces and %+?")
+    v2 = await o.get_child(ua.QualifiedName("BNVariable with spaces and %+?", 3))
     assert v == v2
     await opc.opc.delete_nodes([v])
 
@@ -519,7 +519,9 @@ async def test_browsename_with_spaces(opc):
 async def test_non_existing_path(opc):
     root = opc.opc.nodes.root
     with pytest.raises(ua.UaStatusCodeError):
-        await root.get_child("0:Objects/0:Server/0:nonexistingnode")
+        await root.get_descendant(
+            [ua.QualifiedName("Objects", 0), ua.QualifiedName("Server", 0), ua.QualifiedName("nonexistingnode", 0)]
+        )
 
 
 async def test_bad_attribute(opc):
@@ -530,7 +532,9 @@ async def test_bad_attribute(opc):
 
 async def test_get_node_by_nodeid(opc):
     root = opc.opc.nodes.root
-    server_time_node = await root.get_child("/Objects/Server/ServerStatus.CurrentTime")
+    [server_time_node] = await root.translate_path(
+        ua.RelativePath.from_string("/Objects/Server/ServerStatus.CurrentTime")
+    )
     correct = opc.opc.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
     assert server_time_node == correct
 
@@ -538,7 +542,14 @@ async def test_get_node_by_nodeid(opc):
 async def test_get_children_by_path(opc):
     root = opc.opc.nodes.root
     [server_time_nodes] = await root.get_children_by_path(
-        [["0:Objects", "0:Server", "0:ServerStatus", "0:CurrentTime"]]
+        [
+            [
+                ua.QualifiedName("Objects"),
+                ua.QualifiedName("Server"),
+                ua.QualifiedName("ServerStatus"),
+                ua.QualifiedName("CurrentTime"),
+            ]
+        ]
     )
     correct = opc.opc.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
     assert len(server_time_nodes) == 1
@@ -546,8 +557,13 @@ async def test_get_children_by_path(opc):
     with pytest.raises(ua.UaStatusCodeError) as e:
         await root.get_children_by_path(
             [
-                ["0:Objects", "0:Server", "0:ServerStatus", "0:CurrentTime"],
-                ["0:Objects", "0:Unknown"],
+                [
+                    ua.QualifiedName("Objects"),
+                    ua.QualifiedName("Server"),
+                    ua.QualifiedName("ServerStatus"),
+                    ua.QualifiedName("CurrentTime"),
+                ],
+                [ua.QualifiedName("Objects"), ua.QualifiedName("Unknown")],
             ]
         )
     assert e.type == ua.UaStatusCodeErrors
@@ -555,8 +571,13 @@ async def test_get_children_by_path(opc):
     assert e.value.code == ua.StatusCodes.BadNoMatch
     [server_time_nodes, unknown] = await root.get_children_by_path(
         [
-            ["0:Objects", "0:Server", "0:ServerStatus", "0:CurrentTime"],
-            ["0:Objects", "0:Unknown"],
+            [
+                ua.QualifiedName("Objects"),
+                ua.QualifiedName("Server"),
+                ua.QualifiedName("ServerStatus"),
+                ua.QualifiedName("CurrentTime"),
+            ],
+            [ua.QualifiedName("Objects"), ua.QualifiedName("Unknown")],
         ],
         raise_on_partial_error=False,
     )
@@ -779,10 +800,39 @@ async def test_add_method_declares_arguments(opc):
     await opc.opc.delete_nodes([method])
 
 
+async def test_get_descendant_and_translate_path(opc):
+    objects = opc.opc.nodes.objects
+    folder = await objects.add_folder(3, "DescendantFolder")
+    var = await folder.add_variable(3, "DescendantVariable", 1)
+    found = await opc.opc.nodes.root.get_descendant(
+        [
+            ua.QualifiedName("Objects"),
+            ua.QualifiedName("DescendantFolder", 3),
+            ua.QualifiedName("DescendantVariable", 3),
+        ]
+    )
+    assert var == found
+    assert [var] == await objects.translate_path(
+        ua.RelativePath.from_string("/3:DescendantFolder/3:DescendantVariable")
+    )
+    with pytest.raises(ua.UaStatusCodeError):
+        await objects.get_descendant([ua.QualifiedName("DescendantFolder", 3), ua.QualifiedName("Missing", 3)])
+    await opc.opc.delete_nodes([var, folder])
+
+
+async def test_get_node_children_returns_new_list(opc):
+    folder = await opc.opc.nodes.objects.add_folder(3, "ChildrenListFolder")
+    sub = await folder.add_folder(3, "ChildrenListSub")
+    var = await sub.add_variable(3, "ChildrenListVar", 1)
+    assert [folder, sub, var] == await ua_utils.get_node_children(folder)
+    assert [folder, sub, var] == await ua_utils.get_node_children(folder)
+    await opc.opc.delete_nodes([var, sub, folder])
+
+
 async def test_add_find_node_(opc):
     objects = opc.opc.nodes.objects
     o = await objects.add_object_with_id(ua.NodeId.from_string("ns=2;i=101;"), ua.QualifiedName("AddFindObject", 2))
-    o2 = await objects.get_child("2:AddFindObject")
+    o2 = await objects.get_child(ua.QualifiedName("AddFindObject", 2))
     assert o == o2
     await opc.opc.delete_nodes([o, o2])
 
@@ -798,11 +848,13 @@ async def test_same_browse_name(opc):
     v2 = await o2.add_variable_with_id(
         ua.NodeId.from_string("ns=2;i=205;"), ua.QualifiedName("MyBNameTarget", 2), ua.Variant.from_python(2.0)
     )
-    nodes = await objects.get_child("/2:MyBNameFolder/2:MyBName/2:MyBNameTarget", return_all=True)
+    nodes = await objects.translate_path(ua.RelativePath.from_string("/2:MyBNameFolder/2:MyBName/2:MyBNameTarget"))
     assert len(nodes) == 2
     assert nodes[0] == v
     assert nodes[1] == v2
-    [nodes] = await objects.get_children_by_path(["/2:MyBNameFolder/2:MyBName/2:MyBNameTarget"])
+    [nodes] = await objects.get_children_by_path(
+        [[ua.QualifiedName("MyBNameFolder", 2), ua.QualifiedName("MyBName", 2), ua.QualifiedName("MyBNameTarget", 2)]]
+    )
     assert len(nodes) == 2
     assert nodes[0] == v
     assert nodes[1] == v2
@@ -813,7 +865,7 @@ async def test_node_path(opc):
     objects = opc.opc.nodes.objects
     o = await objects.add_object_with_id(ua.NodeId.from_string("ns=2;i=105;"), ua.QualifiedName("NodePathObject", 2))
     root = opc.opc.nodes.root
-    o2 = await root.get_child(["0:Objects", "2:NodePathObject"])
+    o2 = await root.get_descendant([ua.QualifiedName("Objects", 0), ua.QualifiedName("NodePathObject", 2)])
     assert o == o2
     await opc.opc.delete_nodes([o, o2])
 
@@ -885,7 +937,7 @@ async def test_bad_node(opc):
     with pytest.raises(ua.UaStatusCodeError):
         await bad.add_object(0, "myobj")
     with pytest.raises(ua.UaStatusCodeError):
-        await bad.get_child("0:myobj")
+        await bad.get_child(ua.QualifiedName("myobj", 0))
     await opc.opc.delete_nodes([bad])
 
 
@@ -1076,16 +1128,16 @@ async def test_method_with_variants(opc):
 async def test_add_nodes(opc):
     objects = opc.opc.nodes.objects
     f = await objects.add_folder(3, "MyFolder")
-    child = await objects.get_child("3:MyFolder")
+    child = await objects.get_child(ua.QualifiedName("MyFolder", 3))
     assert child == f
     o = await f.add_object(3, "MyObject")
-    child = await f.get_child("3:MyObject")
+    child = await f.get_child(ua.QualifiedName("MyObject", 3))
     assert child == o
     v = await f.add_variable(3, "MyVariable", 6)
-    child = await f.get_child("3:MyVariable")
+    child = await f.get_child(ua.QualifiedName("MyVariable", 3))
     assert child == v
     p = await f.add_property(3, "MyProperty", 10)
-    child = await f.get_child("3:MyProperty")
+    child = await f.get_child(ua.QualifiedName("MyProperty", 3))
     assert child == p
     childs = await f.get_children()
     assert o in childs
@@ -1101,23 +1153,25 @@ async def test_modelling_rules(opc):
     p = await obj.add_property(2, "myvar2", 1.1)
     await p.set_modelling_rule(False)
 
-    refs = await obj.get_referenced_nodes(refs=ua.ObjectIds.HasModellingRule)
+    refs = await obj.get_referenced_nodes(refs=ua.NodeIds.HasModellingRule)
     assert 0 == len(refs)
 
-    refs = await v.get_referenced_nodes(refs=ua.ObjectIds.HasModellingRule)
+    refs = await v.get_referenced_nodes(refs=ua.NodeIds.HasModellingRule)
     assert opc.opc.get_node(ua.ObjectIds.ModellingRule_Mandatory) == refs[0]
 
-    refs = await p.get_referenced_nodes(refs=ua.ObjectIds.HasModellingRule)
+    refs = await p.get_referenced_nodes(refs=ua.NodeIds.HasModellingRule)
     assert opc.opc.get_node(ua.ObjectIds.ModellingRule_Optional) == refs[0]
 
     await p.set_modelling_rule(None)
-    refs = await p.get_referenced_nodes(refs=ua.ObjectIds.HasModellingRule)
+    refs = await p.get_referenced_nodes(refs=ua.NodeIds.HasModellingRule)
     assert 0 == len(refs)
     await opc.opc.delete_nodes([v, p])
 
 
 async def test_incl_subtypes(opc):
-    base_type = await opc.opc.nodes.root.get_child(["0:Types", "0:ObjectTypes", "0:BaseObjectType"])
+    base_type = await opc.opc.nodes.root.get_descendant(
+        [ua.QualifiedName("Types", 0), ua.QualifiedName("ObjectTypes", 0), ua.QualifiedName("BaseObjectType", 0)]
+    )
     descs = await base_type.get_children_descriptions(includesubtypes=True)
     assert len(descs) > 10
     descs = await base_type.get_children_descriptions(includesubtypes=False)
@@ -1158,7 +1212,7 @@ async def test_add_node_with_type(opc):
     o = await f.add_object(3, "MyObject3", custom_otype.nodeid)
     assert custom_otype.nodeid == await o.read_type_definition()
 
-    references = await o.get_references(refs=ua.ObjectIds.HasTypeDefinition, direction=ua.BrowseDirection.Forward)
+    references = await o.get_references(refs=ua.NodeIds.HasTypeDefinition, direction=ua.BrowseDirection.Forward)
     assert 1 == len(references)
     assert custom_otype.nodeid == references[0].NodeId
     await opc.opc.delete_nodes([f, o])
@@ -1168,82 +1222,74 @@ async def test_references_for_added_nodes(opc):
     objects = opc.opc.nodes.objects
     o = await objects.add_object(3, "MyObject4")
     nodes = await objects.get_referenced_nodes(
-        refs=ua.ObjectIds.Organizes,
+        refs=ua.NodeIds.Organizes,
         direction=ua.BrowseDirection.Forward,
         includesubtypes=False,
     )
     assert o in nodes
     nodes = await o.get_referenced_nodes(
-        refs=ua.ObjectIds.Organizes,
+        refs=ua.NodeIds.Organizes,
         direction=ua.BrowseDirection.Inverse,
         includesubtypes=False,
     )
     assert objects in nodes
     assert objects == await o.get_parent()
     assert ua.NodeIds.BaseObjectType == await o.read_type_definition()
-    assert [] == await o.get_references(ua.ObjectIds.HasModellingRule)
+    assert [] == await o.get_references(ua.NodeIds.HasModellingRule)
 
     o2 = await o.add_object(3, "MySecondObject")
     nodes = await o.get_referenced_nodes(
-        refs=ua.ObjectIds.HasComponent,
+        refs=ua.NodeIds.HasComponent,
         direction=ua.BrowseDirection.Forward,
         includesubtypes=False,
     )
     assert o2 in nodes
     nodes = await o2.get_referenced_nodes(
-        refs=ua.ObjectIds.HasComponent,
+        refs=ua.NodeIds.HasComponent,
         direction=ua.BrowseDirection.Inverse,
         includesubtypes=False,
     )
     assert o in nodes
     assert o == await o2.get_parent()
     assert ua.NodeIds.BaseObjectType == await o2.read_type_definition()
-    assert [] == await o2.get_references(ua.ObjectIds.HasModellingRule)
+    assert [] == await o2.get_references(ua.NodeIds.HasModellingRule)
 
     v = await o.add_variable(3, "MyVariable", 6)
     nodes = await o.get_referenced_nodes(
-        refs=ua.ObjectIds.HasComponent,
+        refs=ua.NodeIds.HasComponent,
         direction=ua.BrowseDirection.Forward,
         includesubtypes=False,
     )
     assert v in nodes
     nodes = await v.get_referenced_nodes(
-        refs=ua.ObjectIds.HasComponent,
+        refs=ua.NodeIds.HasComponent,
         direction=ua.BrowseDirection.Inverse,
         includesubtypes=False,
     )
     assert o in nodes
     assert o == await v.get_parent()
     assert ua.NodeIds.BaseDataVariableType == await v.read_type_definition()
-    assert [] == await v.get_references(ua.ObjectIds.HasModellingRule)
+    assert [] == await v.get_references(ua.NodeIds.HasModellingRule)
 
     p = await o.add_property(3, "MyProperty", 2)
     nodes = await o.get_referenced_nodes(
-        refs=ua.ObjectIds.HasProperty,
+        refs=ua.NodeIds.HasProperty,
         direction=ua.BrowseDirection.Forward,
         includesubtypes=False,
     )
     assert p in nodes
     nodes = await p.get_referenced_nodes(
-        refs=ua.ObjectIds.HasProperty,
+        refs=ua.NodeIds.HasProperty,
         direction=ua.BrowseDirection.Inverse,
         includesubtypes=False,
     )
     assert o in nodes
     assert o == await p.get_parent()
     assert ua.NodeIds.PropertyType == await p.read_type_definition()
-    assert [] == await p.get_references(ua.ObjectIds.HasModellingRule)
+    assert [] == await p.get_references(ua.NodeIds.HasModellingRule)
 
-    m = await objects.get_child("2:ServerMethod")
-    assert [] == await m.get_references(ua.ObjectIds.HasModellingRule)
-
-
-async def test_path_string(opc):
-    o = await (await opc.opc.nodes.objects.add_folder(1, "titif")).add_object(3, "opath")
-    path = await o.get_path(as_string=True)
-    assert ["0:Root", "0:Objects", "1:titif", "3:opath"] == path
-    path = await o.get_path(2, as_string=True)
-    assert ["1:titif", "3:opath"] == path
+    m = await objects.get_child(ua.QualifiedName("ServerMethod", 2))
+    assert [] == await m.get_references(ua.NodeIds.HasModellingRule)
 
 
 async def test_path(opc):
@@ -1286,8 +1332,8 @@ async def test_copy_node(opc):
     mydevice = nodes[0]
     assert ua.NodeClass.ObjectType == await mydevice.read_node_class()
     assert 4 == len(await mydevice.get_children())
-    _ = await mydevice.get_child(["0:controller"])
-    prop = await mydevice.get_child(["0:controller", "0:state"])
+    _ = await mydevice.get_child(ua.QualifiedName("controller", 0))
+    prop = await mydevice.get_descendant([ua.QualifiedName("controller", 0), ua.QualifiedName("state", 0)])
     assert ua.NodeIds.PropertyType == await prop.read_type_definition()
     assert "Running" == await prop.read_value()
     assert prop.nodeid != prop_t.nodeid
@@ -1323,13 +1369,13 @@ async def test_instantiate_1(opc):
 
     assert ua.NodeClass.Object == await mydevice.read_node_class()
     assert dev_t.nodeid == await mydevice.read_type_definition()
-    _ = await mydevice.get_child(["0:controller"])
-    prop = await mydevice.get_child(["0:controller", "0:state"])
-    _ = await mydevice.get_child(["0:vendor"])
+    _ = await mydevice.get_child(ua.QualifiedName("controller", 0))
+    prop = await mydevice.get_descendant([ua.QualifiedName("controller", 0), ua.QualifiedName("state", 0)])
+    _ = await mydevice.get_child(ua.QualifiedName("vendor", 0))
     with pytest.raises(ua.uaerrors.BadNoMatch):
-        await mydevice.get_child(["0:model"])
+        await mydevice.get_child(ua.QualifiedName("model", 0))
     with pytest.raises(ua.uaerrors.BadNoMatch):
-        await mydevice.get_child(["0:MyDeviceDerived"])
+        await mydevice.get_child(ua.QualifiedName("MyDeviceDerived", 0))
 
     assert ua.NodeIds.PropertyType == await prop.read_type_definition()
     assert "Running" == await prop.read_value()
@@ -1338,10 +1384,10 @@ async def test_instantiate_1(opc):
     # instanciate device subtype
     nodes = await instantiate(opc.opc.nodes.objects, devd_t, bname="2:Device0002")
     mydevicederived = nodes[0]
-    _ = await mydevicederived.get_child(["0:sensorx_id"])
-    _ = await mydevicederived.get_child(["0:childparam"])
-    _ = await mydevicederived.get_child(["0:sensor"])
-    _ = await mydevicederived.get_child(["0:sensor_id"])
+    _ = await mydevicederived.get_child(ua.QualifiedName("sensorx_id", 0))
+    _ = await mydevicederived.get_child(ua.QualifiedName("childparam", 0))
+    _ = await mydevicederived.get_child(ua.QualifiedName("sensor", 0))
+    _ = await mydevicederived.get_child(ua.QualifiedName("sensor_id", 0))
     await opc.opc.delete_nodes([devd_t, dev_t])
 
 
@@ -1368,9 +1414,9 @@ async def test_instantiate_string_nodeid(opc):
 
     assert ua.NodeClass.Object == await mydevice.read_node_class()
     assert dev_t.nodeid == await mydevice.read_type_definition()
-    obj = await mydevice.get_child(["0:controller"])
+    obj = await mydevice.get_child(ua.QualifiedName("controller", 0))
     obj_nodeid_ident = obj.nodeid.Identifier
-    prop = await mydevice.get_child(["0:controller", "0:state"])
+    prop = await mydevice.get_descendant([ua.QualifiedName("controller", 0), ua.QualifiedName("state", 0)])
     assert "InstDevice.controller" == obj_nodeid_ident
     assert ua.NodeIds.PropertyType == await prop.read_type_definition()
     assert "Running" == await prop.read_value()
@@ -1411,7 +1457,14 @@ async def test_variable_with_datatype(opc):
 
 async def test_enum(opc):
     # create enum type
-    enums = await opc.opc.nodes.root.get_child(["0:Types", "0:DataTypes", "0:BaseDataType", "0:Enumeration"])
+    enums = await opc.opc.nodes.root.get_descendant(
+        [
+            ua.QualifiedName("Types", 0),
+            ua.QualifiedName("DataTypes", 0),
+            ua.QualifiedName("BaseDataType", 0),
+            ua.QualifiedName("Enumeration", 0),
+        ]
+    )
     myenum_type = await enums.add_data_type(0, "MyEnum")
     es = await myenum_type.add_variable(
         0,
@@ -1494,7 +1547,7 @@ async def test_guid_node_id():
     """
     Test that a Node can be instantiated with a GUID string and that the NodeId ca be converted to binary.
     """
-    node = Node(None, "ns=4;g=35d5f86f-2777-4550-9d48-b098f5ee285c")
+    node = Node(None, ua.NodeId.from_string("ns=4;g=35d5f86f-2777-4550-9d48-b098f5ee285c"))
     binary_node_id = ua.ua_binary.nodeid_to_binary(node.nodeid)
     assert isinstance(binary_node_id, bytes)
 
@@ -2259,9 +2312,9 @@ async def test_object_meth_args(opc):
         [ua.Argument.scalar(ua.NodeIds.Int64)],
     )
     await meth.set_modelling_rule(True)
-    obj = await opc.opc.nodes.objects.add_object(2, "ObjectWithMethodsArgs", custom_otype)
-    await obj.get_child(["2:ObjectWithMethodTestArgsTest", "InputArguments"])
-    await obj.get_child(["2:ObjectWithMethodTestArgsTest", "OutputArguments"])
+    obj = await opc.opc.nodes.objects.add_object(2, "ObjectWithMethodsArgs", custom_otype.nodeid)
+    await obj.get_descendant([ua.QualifiedName("ObjectWithMethodTestArgsTest", 2), ua.QualifiedName("InputArguments")])
+    await obj.get_descendant([ua.QualifiedName("ObjectWithMethodTestArgsTest", 2), ua.QualifiedName("OutputArguments")])
 
 
 async def test_alias(opc):

@@ -3,6 +3,7 @@ import sys
 sys.path.insert(0, "../..")
 
 
+from asyncua import ua
 from asyncua.sync import Client
 
 if __name__ == "__main__":
@@ -23,8 +24,10 @@ if __name__ == "__main__":
         # var.write_value(3.9) # set node value using implicit data type
 
         # Now getting a variable node using its browse path
-        myvar = client.nodes.root.get_child(["0:Objects", "2:MyObject", "2:MyVariable"])
-        obj = client.nodes.root.get_child(["0:Objects", "2:MyObject"])
+        myvar = client.nodes.root.get_descendant(
+            [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", 2), ua.QualifiedName("MyVariable", 2)]
+        )
+        obj = client.nodes.root.get_descendant([ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", 2)])
         print("myvar is: ", myvar)
         print("myobj is: ", obj)
 

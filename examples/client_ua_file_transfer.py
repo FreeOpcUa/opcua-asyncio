@@ -19,7 +19,7 @@ file transfer capabilities.
 import asyncio
 import logging
 
-from asyncua import Client
+from asyncua import Client, ua
 from asyncua.client.ua_file_transfer import UaDirectory, UaFile
 from asyncua.ua import OpenFileMode, uaerrors
 
@@ -36,9 +36,9 @@ async def task():
         uri = "http://examples.freeopcua.github.io"
         idx = await client.get_namespace_index(uri)
 
-        remote_file_system = await client.nodes.objects.get_child([f"{idx}:FileSystem"])
+        remote_file_system = await client.nodes.objects.get_child(ua.QualifiedName("FileSystem", idx))
         remote_file_name = "test.txt"
-        remote_file_node = await remote_file_system.get_child([f"{idx}:{remote_file_name}"])
+        remote_file_node = await remote_file_system.get_child(ua.QualifiedName(remote_file_name, idx))
 
         # Read file from server
         remote_file_content = None
@@ -58,7 +58,7 @@ async def task():
         # Write to file on server
         file_content = ("I am a random file\n" * 3).encode("utf-8")
         # In order to write to a file, it must already exist on the target system. (OPC UA typical)
-        remote_file_node = await remote_file_system.get_child(f"{uri}:{new_file_name}")
+        remote_file_node = await remote_file_system.get_child(ua.QualifiedName(new_file_name, idx))
         # In order to write to a file, you need the OpenFileModes "Write"
         # and one of the following "Append" or "EraseExisting". (OPC UA typical too)
         async with UaFile(remote_file_node, OpenFileMode.Write + OpenFileMode.EraseExisting) as remote_file:
@@ -66,7 +66,7 @@ async def task():
 
         # Append to file on server
         file_content = ("I am appended text\n" * 3).encode("utf-8")
-        remote_file_node = await remote_file_system.get_child(f"{uri}:{new_file_name}")
+        remote_file_node = await remote_file_system.get_child(ua.QualifiedName(new_file_name, idx))
         async with UaFile(remote_file_node, OpenFileMode.Write + OpenFileMode.Append) as remote_file:
             await remote_file.write(file_content)
 

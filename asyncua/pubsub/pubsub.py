@@ -17,7 +17,7 @@ from ..ua.object_ids import ObjectIds
 from ..ua.ua_binary import extensionobject_from_binary, to_binary
 from ..ua.uaerrors import BadInvalidArgument, UaError
 from ..ua.uaprotocol_auto import PubSubState, UABinaryFileDataType
-from ..ua.uatypes import NodeId, Variant
+from ..ua.uatypes import NodeId, QualifiedName, Variant
 from .connection import PubSubConnection
 from .dataset import PublishedDataSet
 from .information_model import PubSubInformationModel
@@ -70,7 +70,7 @@ class PubSub(PubSubInformationModel):
         node = self._node
         if node is None:
             raise RuntimeError("Node is not initialized")
-        published_data_sets_node = await node.get_child("0:PublishedDataSets")
+        published_data_sets_node = await node.get_child(QualifiedName("PublishedDataSets", 0))
         for pds in self._pds:
             await pds._init_information_model(published_data_sets_node, self._server)
         for con in self._con:

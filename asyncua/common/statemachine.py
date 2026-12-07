@@ -133,7 +133,7 @@ class StateMachine:
             self._idx, self._name, objecttype=self._state_machine_type, instantiate_optional=optionals
         )
         if self._optionals:
-            self._last_transition_node = await self._state_machine_node.get_child(["LastTransition"])
+            self._last_transition_node = await self._state_machine_node.get_child(ua.QualifiedName("LastTransition"))
             children = await self._last_transition_node.get_children()
             childnames = []
             for each in children:
@@ -146,43 +146,49 @@ class StateMachine:
                     ua.VariantType.DateTime,
                 )
             else:
-                self._last_transition_transitiontime_node = await self._last_transition_node.get_child("TransitionTime")
+                self._last_transition_transitiontime_node = await self._last_transition_node.get_child(
+                    ua.QualifiedName("TransitionTime")
+                )
         await self.init(self._state_machine_node)
 
     async def init(self, statemachine: Node) -> None:
         """
         initialize and get subnodes
         """
-        self._current_state_node = await statemachine.get_child(["CurrentState"])
+        self._current_state_node = await statemachine.get_child(ua.QualifiedName("CurrentState"))
         current_state_props = await self._current_state_node.get_properties()
         for prop in current_state_props:
             dn = await prop.read_display_name()
             if dn.Text == "Id":
-                self._current_state_id_node = await self._current_state_node.get_child(["Id"])
+                self._current_state_id_node = await self._current_state_node.get_child(ua.QualifiedName("Id"))
             elif dn.Text == "Name":
-                self._current_state_name_node = await self._current_state_node.get_child(["Name"])
+                self._current_state_name_node = await self._current_state_node.get_child(ua.QualifiedName("Name"))
             elif dn.Text == "Number":
-                self._current_state_number_node = await self._current_state_node.get_child(["Number"])
+                self._current_state_number_node = await self._current_state_node.get_child(ua.QualifiedName("Number"))
             elif dn.Text == "EffectiveDisplayName":
                 self._current_state_effective_display_name_node = await self._current_state_node.get_child(
-                    ["EffectiveDisplayName"]
+                    ua.QualifiedName("EffectiveDisplayName")
                 )
             else:
                 _logger.warning("%s CurrentState Unknown property: %s", await statemachine.read_browse_name(), dn.Text)
         if self._optionals:
-            self._last_transition_node = await statemachine.get_child(["LastTransition"])
+            self._last_transition_node = await statemachine.get_child(ua.QualifiedName("LastTransition"))
             last_transition_props = await self._last_transition_node.get_properties()
             for prop in last_transition_props:
                 dn = await prop.read_display_name()
                 if dn.Text == "Id":
-                    self._last_transition_id_node = await self._last_transition_node.get_child(["Id"])
+                    self._last_transition_id_node = await self._last_transition_node.get_child(ua.QualifiedName("Id"))
                 elif dn.Text == "Name":
-                    self._last_transition_name_node = await self._last_transition_node.get_child(["Name"])
+                    self._last_transition_name_node = await self._last_transition_node.get_child(
+                        ua.QualifiedName("Name")
+                    )
                 elif dn.Text == "Number":
-                    self._last_transition_number_node = await self._last_transition_node.get_child(["Number"])
+                    self._last_transition_number_node = await self._last_transition_node.get_child(
+                        ua.QualifiedName("Number")
+                    )
                 elif dn.Text == "TransitionTime":
                     self._last_transition_transitiontime_node = await self._last_transition_node.get_child(
-                        ["TransitionTime"]
+                        ua.QualifiedName("TransitionTime")
                     )
                 else:
                     _logger.warning(
@@ -298,7 +304,7 @@ class StateMachine:
         state.node = await self._state_machine_node.add_object(
             self._idx, state.name, objecttype=state_type, instantiate_optional=optionals
         )
-        state_number = await state.node.get_child(["StateNumber"])
+        state_number = await state.node.get_child(ua.QualifiedName("StateNumber"))
         await state_number.write_value(state.number, ua.VariantType.UInt32)
         if not state.id:
             state.id = state.node.nodeid
@@ -319,7 +325,7 @@ class StateMachine:
         transition.node = await self._state_machine_node.add_object(
             self._idx, transition.name, objecttype=transition_type, instantiate_optional=optionals
         )
-        transition_number = await transition.node.get_child(["TransitionNumber"])
+        transition_number = await transition.node.get_child(ua.QualifiedName("TransitionNumber"))
         await transition_number.write_value(transition.number, ua.VariantType.UInt32)
         if not transition.id:
             transition.id = transition.node.nodeid
@@ -348,7 +354,7 @@ class FiniteStateMachine(StateMachine):
 
     async def set_available_states(self, states: list[ua.NodeId]) -> None:
         if not self._available_states_node:
-            self._available_states_node = await self._state_machine_node.get_child(["AvailableStates"])
+            self._available_states_node = await self._state_machine_node.get_child(ua.QualifiedName("AvailableStates"))
         if isinstance(states, list) and all(isinstance(state, ua.NodeId) for state in states):
             await self._available_states_node.write_value(states, varianttype=ua.VariantType.NodeId)
         else:
@@ -357,7 +363,9 @@ class FiniteStateMachine(StateMachine):
     async def set_available_transitions(self, transitions: list[ua.NodeId]) -> None:
         if self._optionals:
             if not self._available_transitions_node:
-                self._available_transitions_node = await self._state_machine_node.get_child(["AvailableTransitions"])
+                self._available_transitions_node = await self._state_machine_node.get_child(
+                    ua.QualifiedName("AvailableTransitions")
+                )
             if isinstance(transitions, list) and all(isinstance(transition, ua.NodeId) for transition in transitions):
                 await self._available_transitions_node.write_value(transitions, varianttype=ua.VariantType.NodeId)
             else:

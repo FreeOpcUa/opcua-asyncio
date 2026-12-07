@@ -193,7 +193,7 @@ async def test_data_type_dict_add_dictionary(srv):
     assert (await dict_node.get_parent()).nodeid == ua.NodeId(ua.ObjectIds.OPCBinarySchema_TypeSystem, 0)
     assert (
         ua.NodeId(ua.ObjectIds.HasComponent, 0)
-        == (await dict_node.get_references(refs=ua.ObjectIds.HasComponent))[0].ReferenceTypeId
+        == (await dict_node.get_references(refs=ua.NodeIds.HasComponent))[0].ReferenceTypeId
     )
     assert await dict_node.read_type_definition() == ua.NodeId(ua.ObjectIds.DataTypeDictionaryType, 0)
     assert await dict_node.read_display_name() == ua.LocalizedText(dict_name)
@@ -212,19 +212,19 @@ async def test_data_type_dict_create_data_type(srv):
     assert (await type_node.get_parent()).nodeid == ua.NodeId(ua.ObjectIds.Structure, 0)
     assert (
         ua.NodeId(ua.ObjectIds.HasSubtype, 0)
-        == (await type_node.get_references(refs=ua.ObjectIds.HasSubtype))[0].ReferenceTypeId
+        == (await type_node.get_references(refs=ua.NodeIds.HasSubtype))[0].ReferenceTypeId
     )
     assert await type_node.read_display_name() == ua.LocalizedText(type_name)
 
     # Test description node
     n = srv.srv.get_node(srv.dict_builder.dict_id)
-    desc_node = await n.get_child(f"{srv.dict_builder._idx}:{type_name}")
+    desc_node = await n.get_child(ua.QualifiedName(type_name, srv.dict_builder._idx))
     assert await desc_node.read_browse_name() == ua.QualifiedName(type_name, srv.idx)
     assert await desc_node.read_node_class() == ua.NodeClass.Variable
     assert (await desc_node.get_parent()).nodeid == srv.dict_builder.dict_id
     assert (
         ua.NodeId(ua.ObjectIds.HasComponent, 0)
-        == (await desc_node.get_references(refs=ua.ObjectIds.HasComponent))[0].ReferenceTypeId
+        == (await desc_node.get_references(refs=ua.NodeIds.HasComponent))[0].ReferenceTypeId
     )
     assert await desc_node.read_type_definition() == ua.NodeId(ua.ObjectIds.DataTypeDescriptionType, 0)
 
@@ -234,13 +234,13 @@ async def test_data_type_dict_create_data_type(srv):
     assert await desc_node.read_value_rank() == -1
 
     # Test object node
-    obj_node = (await type_node.get_children(refs=ua.ObjectIds.HasEncoding))[0]
+    obj_node = (await type_node.get_children(refs=ua.NodeIds.HasEncoding))[0]
     assert await obj_node.read_browse_name() == ua.QualifiedName("Default Binary", 0)
     assert await obj_node.read_node_class() == ua.NodeClass.Object
-    assert (await obj_node.get_references(refs=ua.ObjectIds.HasEncoding))[0].NodeId == type_node.nodeid
+    assert (await obj_node.get_references(refs=ua.NodeIds.HasEncoding))[0].NodeId == type_node.nodeid
     assert (
         ua.NodeId(ua.ObjectIds.HasEncoding, 0)
-        == (await obj_node.get_references(refs=ua.ObjectIds.HasEncoding))[0].ReferenceTypeId
+        == (await obj_node.get_references(refs=ua.NodeIds.HasEncoding))[0].ReferenceTypeId
     )
     assert await obj_node.read_type_definition() == ua.NodeId(ua.ObjectIds.DataTypeEncodingType, 0)
     assert await obj_node.read_display_name() == ua.LocalizedText("Default Binary")
@@ -248,16 +248,16 @@ async def test_data_type_dict_create_data_type(srv):
 
     # Test links, three were tested above
     struct_node = srv.srv.get_node(ua.NodeId(ua.ObjectIds.Structure, 0))
-    struct_children = await struct_node.get_children(refs=ua.ObjectIds.HasSubtype)
+    struct_children = await struct_node.get_children(refs=ua.NodeIds.HasSubtype)
     assert type_node in struct_children
     dict_node = srv.srv.get_node(srv.dict_builder.dict_id)
-    dict_children = await dict_node.get_children(refs=ua.ObjectIds.HasComponent)
+    dict_children = await dict_node.get_children(refs=ua.NodeIds.HasComponent)
     assert desc_node in dict_children
-    assert obj_node in await type_node.get_children(ua.ObjectIds.HasEncoding)
-    assert desc_node in await obj_node.get_children(refs=ua.ObjectIds.HasDescription)
+    assert obj_node in await type_node.get_children(ua.NodeIds.HasEncoding)
+    assert desc_node in await obj_node.get_children(refs=ua.NodeIds.HasDescription)
     assert (
         obj_node.nodeid
-        == (await desc_node.get_references(refs=ua.ObjectIds.HasDescription, direction=ua.BrowseDirection.Inverse))[
+        == (await desc_node.get_references(refs=ua.NodeIds.HasDescription, direction=ua.BrowseDirection.Inverse))[
             0
         ].NodeId
     )

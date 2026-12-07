@@ -104,7 +104,7 @@ async def get_node(client: Client, args: argparse.Namespace) -> Node:
         if node.nodeid == ua.NodeId(84, 0) and path[0] == "0:Root":
             # let user specify root if not node given
             path = path[1:]
-        node = await node.get_child(path)
+        node = await node.get_descendant([ua.QualifiedName.from_string(element) for element in path])
     return node
 
 

@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from asyncua.server.internal_session import InternalSession
 
 from .events import Event, get_filter_from_event_type
-from .node import Node
+from .node import Node, _to_nodeid
 
 
 class SubscriptionItemData:
@@ -634,7 +634,7 @@ class Subscription:
             raw_types = [evtypes]
         else:
             raw_types = evtypes
-        nodes = [Node(self.server, t) for t in raw_types]
+        nodes = [Node(self.server, _to_nodeid(t)) for t in raw_types]
         return await get_filter_from_event_type(nodes, where_clause_generation)
 
     async def subscribe_events(
@@ -660,9 +660,9 @@ class Subscription:
         :param where_clause_generation: No where_clause generation when no eventfilter is provided. Need for TwinCAT, Codesys
         :return: Handle for changing/cancelling of the subscription
         """
-        sourcenode = Node(self.server, sourcenode)
+        sourcenode = Node(self.server, _to_nodeid(sourcenode))
         if evfilter is None:
-            if isinstance(evtypes, int | str | ua.NodeId | Node) and Node(self.server, evtypes).nodeid == ua.NodeId(
+            if isinstance(evtypes, int | str | ua.NodeId | Node) and _to_nodeid(evtypes) == ua.NodeId(
                 ua.ObjectIds.BaseEventType
             ):
                 # Remove where clause for base event type, for servers that have problems with long WhereClauses.

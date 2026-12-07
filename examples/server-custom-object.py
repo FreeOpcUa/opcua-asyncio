@@ -49,7 +49,9 @@ async def main():
     # 1) Use node ID
     # 3) Or As child from BaseObjectType
     myobject1_type_nodeid = ua.NodeId.from_string(f"ns={idx};i=2")
-    myobject2_type_nodeid = (await server.nodes.base_object_type.get_child([f"{idx}:MyCustomObjectType"])).nodeid
+    myobject2_type_nodeid = (
+        await server.nodes.base_object_type.get_child(ua.QualifiedName("MyCustomObjectType", idx))
+    ).nodeid
 
     # populating our address space
     myobj = await server.nodes.objects.add_object(idx, "MyCustomObjectB", myobject2_type_nodeid)

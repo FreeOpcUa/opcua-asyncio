@@ -79,8 +79,8 @@ if __name__ == "__main__":
         ctrl.add_property(idx, "state", "Idle").set_modelling_rule(True)
 
         myfolder = server.nodes.objects.add_folder(idx, "myEmptyFolder")
-        mydevice = server.nodes.objects.add_object(idx, "Device0001", dev)
-        mydevice_var = mydevice.get_child([f"{idx}:controller", f"{idx}:state"])
+        mydevice = server.nodes.objects.add_object(idx, "Device0001", dev.nodeid)
+        mydevice_var = mydevice.get_descendant([ua.QualifiedName("controller", idx), ua.QualifiedName("state", idx)])
         myobj = server.nodes.objects.add_object(idx, "MyObject")
         myvar = myobj.add_variable(idx, "MyVariable", 6.7)
         mysin = myobj.add_variable(idx, "MySin", 0, ua.VariantType.Float)

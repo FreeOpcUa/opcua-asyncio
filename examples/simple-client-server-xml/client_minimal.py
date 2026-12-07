@@ -23,7 +23,7 @@ async def main():
         objects = client.nodes.objects
         print("Objects node is: ", objects)
 
-        hellower = await objects.get_child("0:Hellower")
+        hellower = await objects.get_child(ua.QualifiedName("Hellower", 0))
         print("Hellower is: ", hellower)
 
         method = await hellower.get_child(ua.QualifiedName("SayHello", 0))

@@ -121,7 +121,7 @@ async def _instantiate_node(
                 # skip items that already exists, prefer the 'lowest' one in object hierarchy
                 if not await is_child_present(node, c_rdesc.BrowseName):
                     c_node_type = make_node(session, c_rdesc.NodeId)
-                    refs = await c_node_type.get_referenced_nodes(refs=ua.ObjectIds.HasModellingRule)
+                    refs = await c_node_type.get_referenced_nodes(refs=ua.NodeIds.HasModellingRule)
                     if not refs:
                         # spec says to ignore nodes without modelling rules
                         _logger.info(
