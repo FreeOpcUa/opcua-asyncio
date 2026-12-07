@@ -896,21 +896,18 @@ async def _uacall() -> None:
     try:
         node = await get_node(client, args)
         if args.value is None:
-            val = ()  # empty tuple
+            val = []
         else:
-            val = args.value.split(",")
-            val = [_val_to_variant(v, args) for v in val]
-
-        method_id = None
+            val = [_val_to_variant(v, args) for v in args.value.split(",")]
 
         if args.method is not None:
-            method_id = args.method
+            method = await node.get_child(ua.QualifiedName.from_string(args.method))
         else:
             methods = await node.get_methods()
             if len(methods) == 0:
                 raise ValueError("No methods in selected node and no method given")
-            method_id = methods[0]
-        result = await node.call_method(method_id, *val)
+            method = methods[0]
+        result = await node.call_method_with_variants(method.nodeid, val)
         print(f"resulting result_variants={result}")
     except Exception as e:
         print(e)

@@ -25,35 +25,37 @@ class UaFile:
         exc_type: type[BaseException] | None,
         exc_value: BaseException | None,
         traceback: TracebackType | None,
-    ) -> Any:
-        return await self.close()
+    ) -> None:
+        await self.close()
 
-    async def open(self, open_mode: int) -> Any:
+    async def open(self, open_mode: int) -> int:
         """open file method"""
         open_node = await self._file_node.get_child("Open")
         arg = ua.Variant(open_mode, ua.VariantType.Byte)
-        return await self._file_node.call_method(open_node, arg)
+        [handle] = await self._file_node.call_method_with_variants(open_node.nodeid, [arg])
+        return handle.Value
 
-    async def close(self) -> Any:
+    async def close(self) -> None:
         """close file method"""
         read_node = await self._file_node.get_child("Close")
         arg1 = ua.Variant(self._handle, ua.VariantType.UInt32)
-        return await self._file_node.call_method(read_node, arg1)
+        await self._file_node.call_method_with_variants(read_node.nodeid, [arg1])
 
-    async def read(self) -> Any:
+    async def read(self) -> bytes:
         """reads file contents"""
         size = await self.get_size()
         read_node = await self._file_node.get_child("Read")
         arg1 = ua.Variant(self._handle, ua.VariantType.UInt32)
         arg2 = ua.Variant(size, ua.VariantType.Int32)
-        return await self._file_node.call_method(read_node, arg1, arg2)
+        [data] = await self._file_node.call_method_with_variants(read_node.nodeid, [arg1, arg2])
+        return data.Value
 
-    async def write(self, data: bytes) -> Any:
+    async def write(self, data: bytes) -> None:
         """writes file contents"""
         write_node = await self._file_node.get_child("Write")
         arg1 = ua.Variant(self._handle, ua.VariantType.UInt32)
         arg2 = ua.Variant(data, ua.VariantType.ByteString)
-        return await self._file_node.call_method(write_node, arg1, arg2)
+        await self._file_node.call_method_with_variants(write_node.nodeid, [arg1, arg2])
 
     async def get_size(self) -> Any:
         """gets size of file"""

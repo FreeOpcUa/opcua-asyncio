@@ -303,10 +303,11 @@ def test_sync_sub_alarms_and_conditions(client: Client) -> None:
 
 
 def test_sync_meth(client, idx):
-    res = client.nodes.objects.call_method(f"{idx}:Divide", 4, 2)
-    assert res == 2
+    divide = client.nodes.objects.get_child(ua.QualifiedName("Divide", idx))
+    res = client.nodes.objects.call_method(divide.nodeid, 4, 2)
+    assert res == [2]
     with pytest.raises(ua.UaError):
-        res = client.nodes.objects.call_method(f"{idx}:Divide", 4, 0)
+        client.nodes.objects.call_method(divide.nodeid, 4, 0)
 
 
 def test_sync_client_no_tl(client_no_tloop, idx):
@@ -314,8 +315,8 @@ def test_sync_client_no_tl(client_no_tloop, idx):
 
 
 def test_sync_call_meth(client, idx):
-    methodid = client.nodes.objects.get_child(f"{idx}:Divide")
-    res = call_method_full(client.tloop, client.nodes.objects, methodid, 4, 2)
+    method = client.nodes.objects.get_child(ua.QualifiedName("Divide", idx))
+    res = call_method_full(client.tloop, client.nodes.objects, method.nodeid, 4, 2)
     assert res.OutputArguments[0] == 2
 
 

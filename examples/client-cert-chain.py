@@ -61,7 +61,8 @@ async def main():
         await var.write_value(new_value)
 
         # Calling a method
-        res = await client.nodes.objects.call_method(f"{nsidx}:ServerMethod", 5)
+        method = await client.nodes.objects.get_child(ua.QualifiedName("ServerMethod", nsidx))
+        [res] = await client.nodes.objects.call_method(method.nodeid, 5)
         print(f"Calling ServerMethod returned {res}")
 
 

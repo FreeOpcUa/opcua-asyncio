@@ -48,8 +48,9 @@ Once we have our node object, the variable value can be read or written directly
 the :meth:`~asyncua.common.node.Node.read_value` and :meth:`~asyncua.common.node.Node.write_value`
 methods. The read method automatically transforms the opc-ua type to a python type but the
 :meth:`~asyncua.common.node.Node.read_data_value` method can be used if the original type of
-the variable is of interest. The write interface is built flexible and a :class:`~asyncua.ua.uatypes.Variant`
-is also accepted to specify the exact type to be used.
+the variable is of interest. :meth:`~asyncua.common.node.Node.write_value` takes a python value and
+optionally the :class:`~asyncua.ua.uatypes.VariantType` to use; :meth:`~asyncua.common.node.Node.write_data_value`
+writes a :class:`~asyncua.ua.uatypes.DataValue` as is.
 
 Calling Methods
 ===============

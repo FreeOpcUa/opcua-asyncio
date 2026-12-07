@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from asyncua import Client
+from asyncua import Client, ua
 
 
 class HelloClient:
@@ -26,13 +26,16 @@ async def main():
         hellower = await objects.get_child("0:Hellower")
         print("Hellower is: ", hellower)
 
-        resulting_text = await hellower.call_method("0:SayHello", False)
+        method = await hellower.get_child(ua.QualifiedName("SayHello", 0))
+        [resulting_text] = await hellower.call_method(method.nodeid, False)
         print(resulting_text)
 
-        resulting_text = await hellower.call_method("1:SayHello2", True)
+        method = await hellower.get_child(ua.QualifiedName("SayHello2", 1))
+        [resulting_text] = await hellower.call_method(method.nodeid, True)
         print(resulting_text)
 
-        resulting_array = await hellower.call_method("1:SayHelloArray", False)
+        method = await hellower.get_child(ua.QualifiedName("SayHelloArray", 1))
+        [resulting_array] = await hellower.call_method(method.nodeid, False)
         print(resulting_array)
 
 

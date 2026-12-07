@@ -987,88 +987,90 @@ async def test_use_namespace(opc):
 
 async def test_method(opc):
     o = opc.opc.nodes.objects
-    await o.get_child("2:ServerMethod")
-    result = await o.call_method("2:ServerMethod", 2.1)
-    assert 4.2 == result
+    m = await o.get_child(ua.QualifiedName("ServerMethod", 2))
+    result = await o.call_method(m.nodeid, 2.1)
+    assert [4.2] == result
     with pytest.raises(ua.UaStatusCodeError):
         # FIXME: we should raise a more precise exception
-        await o.call_method("2:ServerMethod", 2.1, 89, 9)
+        await o.call_method(m.nodeid, 2.1, 89, 9)
     with pytest.raises(ua.UaStatusCodeError):
         await o.call_method(ua.NodeId(999), 2.1)  # non existing method
 
 
 async def test_method_no_arg(opc):
     o = opc.opc.nodes.objects
-    await o.get_child("2:ServerMethodNoArg")
-    result = await o.call_method("2:ServerMethodNoArg")
-    assert 13 == result
+    m = await o.get_child(ua.QualifiedName("ServerMethodNoArg", 2))
+    result = await o.call_method(m.nodeid)
+    assert [13] == result
     with pytest.raises(ua.UaStatusCodeError):
         # FIXME: we should raise a more precise exception
-        await o.call_method("2:ServerMethodNoArg", 2.1, 89, 9)
+        await o.call_method(m.nodeid, 2.1, 89, 9)
 
 
 async def test_method_array(opc):
     o = opc.opc.nodes.objects
-    m = await o.get_child("2:ServerMethodArray")
-    result = await o.call_method(m, "sin", ua.Variant.from_python(math.pi))
+    m = await o.get_child(ua.QualifiedName("ServerMethodArray", 2))
+    [result] = await o.call_method(m.nodeid, "sin", math.pi)
     assert result < 0.01
     with pytest.raises(ua.UaStatusCodeError) as exc_info:
-        await o.call_method(m, "cos", ua.Variant.from_python(math.pi))
+        await o.call_method(m.nodeid, "cos", math.pi)
     assert ua.StatusCodes.BadInvalidArgument == exc_info.type.code
     with pytest.raises(ua.UaStatusCodeError) as exc_info:
-        await o.call_method(m, "panic", ua.Variant.from_python(math.pi))
+        await o.call_method(m.nodeid, "panic", math.pi)
     assert ua.StatusCodes.BadOutOfMemory == exc_info.type.code
 
 
 async def test_method_array2(opc):
     o = opc.opc.nodes.objects
-    m = await o.get_child("2:ServerMethodArray2")
-    result = await o.call_method(m, [1.1, 3.4, 9])
-    assert [2.2, 6.8, 18] == result
-    result = await call_method_full(o, m, [1.1, 3.4, 9])
+    m = await o.get_child(ua.QualifiedName("ServerMethodArray2", 2))
+    result = await o.call_method(m.nodeid, [1.1, 3.4, 9])
+    assert [[2.2, 6.8, 18]] == result
+    result = await call_method_full(o, m.nodeid, [1.1, 3.4, 9])
     assert [[2.2, 6.8, 18]] == result.OutputArguments
 
 
 async def test_method_tuple(opc):
     o = opc.opc.nodes.objects
-    m = await o.get_child("2:ServerMethodTuple")
-    result = await o.call_method(m)
+    m = await o.get_child(ua.QualifiedName("ServerMethodTuple", 2))
+    result = await o.call_method(m.nodeid)
     assert [1, 2, 3] == result
-    result = await call_method_full(o, m)
+    result = await call_method_full(o, m.nodeid)
     assert [1, 2, 3] == result.OutputArguments
 
 
 async def test_method_none(opc):
     # this test calls the function linked to the type's method..
-    o = await opc.opc.get_node(ua.ObjectIds.BaseObjectType).get_child("2:ObjectWithMethodsType")
-    m = await o.get_child("2:ServerMethodDefault")
-    result = await o.call_method(m)
-    assert result is None
-    result = await call_method_full(o, m)
+    o = await opc.opc.get_node(ua.ObjectIds.BaseObjectType).get_child(ua.QualifiedName("ObjectWithMethodsType", 2))
+    m = await o.get_child(ua.QualifiedName("ServerMethodDefault", 2))
+    result = await o.call_method(m.nodeid)
+    assert [] == result
+    result = await call_method_full(o, m.nodeid)
     assert [] == result.OutputArguments
 
 
 async def test_method_async(opc):
     o = opc.opc.nodes.objects
-    m = await o.get_child("2:ServerMethodAsync")
-    await o.call_method(m)
-    await call_method_full(o, m)
+    m = await o.get_child(ua.QualifiedName("ServerMethodAsync", 2))
+    await o.call_method(m.nodeid)
+    await call_method_full(o, m.nodeid)
 
 
 async def test_method_byte_array(opc):
     o = opc.opc.nodes.objects
-    m = await o.get_child("2:ServerMethodByteArray")
-    val, mybytes = await o.call_method(m, 1, (2, 3, 4))
+    m = await o.get_child(ua.QualifiedName("ServerMethodByteArray", 2))
+    val, mybytes = await o.call_method(m.nodeid, 1, (2, 3, 4))
     assert val == 1
     assert mybytes == [2, 3]
 
 
-async def test_method_byte_array_better(opc):
+async def test_method_with_variants(opc):
     o = opc.opc.nodes.objects
-    m = await o.get_child("2:ServerMethodByteArray")
-    val, mybytes = await o.call_method(m, 1, (ua.Variant((2, 3, 4), ua.VariantType.Byte)))
-    assert val == 1
-    assert mybytes == [2, 3]
+    m = await o.get_child(ua.QualifiedName("ServerMethodByteArray", 2))
+    val, mybytes = await o.call_method_with_variants(
+        m.nodeid, [ua.Variant.byte(1), ua.Variant.array(ua.VariantType.Byte, [2, 3, 4])]
+    )
+    assert (1, ua.VariantType.Int64) == (val.Value, val.VariantType)
+    assert ([2, 3], ua.VariantType.Int64) == (mybytes.Value, mybytes.VariantType)
 
 
 async def test_add_nodes(opc):
@@ -2176,7 +2178,7 @@ async def test_custom_method_with_struct(opc):
 
     assert data_type.nodeid == mystruct.data_type
 
-    result = await opc.opc.nodes.objects.call_method(methodid, mystruct)
+    [result] = await opc.opc.nodes.objects.call_method(methodid.nodeid, mystruct)
 
     assert result.MyUInt32 == [78, 79, 100]
 
@@ -2213,13 +2215,13 @@ async def test_custom_method_with_enum(opc):
     )
 
     result = await opc.opc.nodes.objects.call_method(
-        methodid,
+        methodid.nodeid,
         ua.MyCustEnumForMethod.titi,
         ua.MyCustEnumForMethod.titi,
         ua.MyCustEnumForMethod.titi,
     )
 
-    assert result == ua.MyCustEnumForMethod.toto
+    assert result == [ua.MyCustEnumForMethod.toto]
 
 
 async def test_sub_class(opc):

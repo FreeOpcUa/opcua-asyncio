@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from asyncua import Client
+from asyncua import Client, ua
 from asyncua.common.subscription import DataChangeEvent, OpcEvent
 
 _logger = logging.getLogger(__name__)
@@ -29,7 +29,8 @@ async def main():
             await sub.subscribe_data_change(myvar)
             await sub.subscribe_events()
 
-            res = await obj.call_method("2:multiply", 3, "klk")
+            multiply = await obj.get_child(ua.QualifiedName("multiply", 2))
+            res = await obj.call_method(multiply.nodeid, 3, "klk")
             _logger.info("method result is: %r", res)
 
             for _ in range(5):

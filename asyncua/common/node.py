@@ -14,9 +14,8 @@ from asyncua import ua
 from asyncua.common.session_interface import AbstractSession
 from asyncua.ua.uaerrors import UaInvalidParameterError
 
-from . import manage_nodes
+from . import manage_nodes, methods
 from .events import Event, get_filter_from_event_type
-from .methods import call_method
 from .ua_utils import data_type_to_variant_type
 
 _logger = logging.getLogger(__name__)
@@ -997,8 +996,17 @@ class Node:
     ) -> Node:
         return await manage_nodes.create_reference_type_with_id(self, nodeid, bname, symmetric, inversename)
 
-    async def call_method(self, methodid: ua.NodeId | ua.QualifiedName | str, *args: Any) -> Any:
-        return await call_method(self, methodid, *args)
+    async def call_method(self, method: ua.NodeId, *args: Any) -> list[Any]:
+        """
+        Call a method of this node with python values; return the output arguments as python values.
+        """
+        return await methods.call_method(self, method, *args)
+
+    async def call_method_with_variants(self, method: ua.NodeId, args: Sequence[ua.Variant]) -> list[ua.Variant]:
+        """
+        Call a method of this node with variants; return the output arguments as variants.
+        """
+        return await methods.call_method_with_variants(self, method, args)
 
     async def register(self) -> None:
         """

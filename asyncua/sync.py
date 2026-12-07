@@ -211,9 +211,7 @@ def sync_async_client_method(aio_func: Callable[..., Any]) -> Callable[[Client],
 
 
 @syncfunc(aio_func=common.methods.call_method_full)
-def call_method_full(
-    parent: SyncNode, methodid: ua.NodeId | ua.QualifiedName | str, *args: Any
-) -> ua.CallMethodResult: ...
+def call_method_full(parent: SyncNode, methodid: ua.NodeId, *args: Any) -> ua.CallMethodResult: ...
 
 
 @syncfunc(aio_func=common.ua_utils.data_type_to_variant_type)
@@ -1111,7 +1109,10 @@ class SyncNode:
     get_data_type_as_variant_type = read_data_type_as_variant_type  # legacy
 
     @syncmethod
-    def call_method(self, methodid: ua.NodeId | ua.QualifiedName | str, *args: Any) -> Any: ...
+    def call_method(self, method: ua.NodeId, *args: Any) -> list[Any]: ...
+
+    @syncmethod
+    def call_method_with_variants(self, method: ua.NodeId, args: Sequence[ua.Variant]) -> list[ua.Variant]: ...
 
     @syncmethod
     def get_references(

@@ -63,7 +63,8 @@ class UaFile:
         _logger.debug("Request to open file %s in mode: %s", self._file_node, OpenFileMode)
         open_node = await self._file_node.get_child("Open")
         arg1_mode = Variant(open_mode or self._open_mode, VariantType.Byte)
-        self._file_handle = await self._file_node.call_method(open_node, arg1_mode)
+        [file_handle] = await self._file_node.call_method_with_variants(open_node.nodeid, [arg1_mode])
+        self._file_handle = file_handle.Value
 
     async def close(self) -> None:
         """
@@ -73,7 +74,7 @@ class UaFile:
         _logger.debug("Request to close file %s", self._file_node)
         read_node = await self._file_node.get_child("Close")
         arg1_file_handle = Variant(self._file_handle, VariantType.UInt32)
-        await self._file_node.call_method(read_node, arg1_file_handle)
+        await self._file_node.call_method_with_variants(read_node.nodeid, [arg1_file_handle])
 
     async def read(self) -> bytes:
         """
@@ -88,7 +89,10 @@ class UaFile:
             self._read_node = await self._file_node.get_child("Read")
         arg1_file_handle = Variant(self._file_handle, VariantType.UInt32)
         arg2_length = Variant(size, VariantType.Int32)
-        return await self._file_node.call_method(self._read_node, arg1_file_handle, arg2_length)
+        [data] = await self._file_node.call_method_with_variants(
+            self._read_node.nodeid, [arg1_file_handle, arg2_length]
+        )
+        return data.Value
 
     async def write(self, data: bytes) -> None:
         """
@@ -105,7 +109,7 @@ class UaFile:
             self._write_node = await self._file_node.get_child("Write")
         arg1_file_handle = Variant(self._file_handle, VariantType.UInt32)
         arg2_data = Variant(data, VariantType.ByteString)
-        await self._file_node.call_method(self._write_node, arg1_file_handle, arg2_data)
+        await self._file_node.call_method_with_variants(self._write_node.nodeid, [arg1_file_handle, arg2_data])
 
     async def get_position(self) -> int:
         """
@@ -117,7 +121,8 @@ class UaFile:
         if self._get_position_node is None:
             self._get_position_node = await self._file_node.get_child("GetPosition")
         arg1_file_handle = Variant(self._file_handle, VariantType.UInt32)
-        return await self._file_node.call_method(self._get_position_node, arg1_file_handle)
+        [position] = await self._file_node.call_method_with_variants(self._get_position_node.nodeid, [arg1_file_handle])
+        return position.Value
 
     async def set_position(self, position: int) -> None:
         """
@@ -131,7 +136,9 @@ class UaFile:
             self._set_position_node = await self._file_node.get_child("SetPosition")
         arg1_file_handle = Variant(self._file_handle, VariantType.UInt32)
         arg2_position = Variant(position, VariantType.UInt64)
-        return await self._file_node.call_method(self._set_position_node, arg1_file_handle, arg2_position)
+        await self._file_node.call_method_with_variants(
+            self._set_position_node.nodeid, [arg1_file_handle, arg2_position]
+        )
 
     async def get_size(self) -> int:
         """
@@ -200,7 +207,10 @@ class UaDirectory:
         _logger.debug("Request to create directory %s in %s", directory_name, self._directory_node)
         create_directory_node = await self._directory_node.get_child("CreateDirectory")
         arg1_directory_name = Variant(directory_name, VariantType.String)
-        return await self._directory_node.call_method(create_directory_node, arg1_directory_name)
+        [directory] = await self._directory_node.call_method_with_variants(
+            create_directory_node.nodeid, [arg1_directory_name]
+        )
+        return directory.Value
 
     async def create_file(self, file_name: str, request_file_open: bool) -> tuple[NodeId, int]:
         """
@@ -227,7 +237,10 @@ class UaDirectory:
         create_file_node = await self._directory_node.get_child("CreateFile")
         arg1_file_name = Variant(file_name, VariantType.String)
         arg2_request_file_open = Variant(request_file_open, VariantType.Boolean)
-        return await self._directory_node.call_method(create_file_node, arg1_file_name, arg2_request_file_open)
+        [file_node_id, file_handle] = await self._directory_node.call_method_with_variants(
+            create_file_node.nodeid, [arg1_file_name, arg2_request_file_open]
+        )
+        return file_node_id.Value, file_handle.Value
 
     async def delete(self, object_to_delete: NodeId) -> None:
         """
@@ -238,7 +251,7 @@ class UaDirectory:
         """
         _logger.debug("Request to delete file %s from %s", object_to_delete, self._directory_node)
         delete_node = await self._directory_node.get_child("Delete")
-        await self._directory_node.call_method(delete_node, object_to_delete)
+        await self._directory_node.call_method_with_variants(delete_node.nodeid, [Variant.nodeid(object_to_delete)])
 
     async def move_or_copy(
         self, object_to_move_or_copy: NodeId, target_directory: NodeId, create_copy: bool, new_name: str
@@ -269,6 +282,8 @@ class UaDirectory:
         move_or_copy_node = await self._directory_node.get_child("MoveOrCopy")
         arg3_create_copy = Variant(create_copy, VariantType.Boolean)
         arg4_new_name = Variant(new_name, VariantType.String)
-        return await self._directory_node.call_method(
-            move_or_copy_node, object_to_move_or_copy, target_directory, arg3_create_copy, arg4_new_name
+        [new_node_id] = await self._directory_node.call_method_with_variants(
+            move_or_copy_node.nodeid,
+            [Variant.nodeid(object_to_move_or_copy), Variant.nodeid(target_directory), arg3_create_copy, arg4_new_name],
         )
+        return new_node_id.Value

@@ -162,8 +162,8 @@ async def test_server_method(server):
     v = await o.add_method(
         3, "Method1", func, [ua.Argument.scalar(ua.NodeIds.Int64)], [ua.Argument.scalar(ua.NodeIds.Int64)]
     )
-    result = await o.call_method(v, ua.Variant.from_python(2.1))
-    assert result == 4.2
+    result = await o.call_method_with_variants(v.nodeid, [ua.Variant.double(2.1)])
+    assert result == [ua.Variant.double(4.2)]
 
 
 async def test_method_raising_status_code_error_returns_that_status(server):

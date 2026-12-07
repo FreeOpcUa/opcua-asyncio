@@ -5,52 +5,45 @@ High level method related functions
 from __future__ import annotations
 
 import inspect
+from collections.abc import Callable, Sequence
 from functools import wraps
-from typing import Any
+from typing import Any, ParamSpec, TypeVar, cast
 
 import asyncua
 from asyncua import ua
 from asyncua.common.session_interface import AbstractSession
 
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
-async def call_method(parent: asyncua.Node, methodid: ua.NodeId | ua.QualifiedName | str, *args: Any) -> Any:
+
+async def call_method(parent: asyncua.Node, methodid: ua.NodeId, *args: Any) -> list[Any]:
     """
-    Call an OPC-UA method. methodid is browse name of child method or the
-    nodeid of method as a NodeId object
-    arguments are variants or python object convertible to variants.
-    which may be of different types
-    returns a list of values or a single value depending on the output of the method
-    : param: parent `Node`
+    Call the OPC-UA method methodid on parent with python values as arguments.
+    Return the output arguments as a list of python values, empty when the method has none.
     """
-    result = await call_method_full(parent, methodid, *args)
-
-    if len(result.OutputArguments) == 0:
-        return None
-    if len(result.OutputArguments) == 1:
-        return result.OutputArguments[0]
-    return result.OutputArguments
+    outputs = await call_method_with_variants(parent, methodid, [ua.Variant.from_python(arg) for arg in args])
+    return [output.Value for output in outputs]
 
 
-async def call_method_full(
-    parent: asyncua.Node, methodid: ua.NodeId | ua.QualifiedName | str, *args: Any
-) -> ua.CallMethodResult:
+async def call_method_with_variants(
+    parent: asyncua.Node, methodid: ua.NodeId, args: Sequence[ua.Variant]
+) -> list[ua.Variant]:
     """
-    Call an OPC-UA method. methodid is browse name of child method or the
-    nodeid of method as a NodeId object
-    arguments are variants or python object convertible to variants.
-    which may be of different types
-    returns a CallMethodResult object with converted OutputArguments
-    : param: parent `Node`
+    Call the OPC-UA method methodid on parent with variants as arguments and return the output variants.
     """
-    if isinstance(methodid, str | ua.uatypes.QualifiedName):
-        methodid = (await parent.get_child(methodid)).nodeid
-    elif hasattr(methodid, "nodeid"):
-        methodid = methodid.nodeid
+    result = await _call_method(parent.session, parent.nodeid, methodid, list(args))
+    return result.OutputArguments or []
 
-    result = await _call_method(parent.session, parent.nodeid, methodid, to_variant(*args))
-    if result.OutputArguments is None:
-        result.OutputArguments = []
-    result.OutputArguments = [var.Value for var in result.OutputArguments]
+
+async def call_method_full(parent: asyncua.Node, methodid: ua.NodeId, *args: Any) -> ua.CallMethodResult:
+    """
+    Call the OPC-UA method methodid on parent with python values as arguments.
+    Return the CallMethodResult with its OutputArguments converted to python values.
+    """
+    arguments = [ua.Variant.from_python(arg) for arg in args]
+    result = await _call_method(parent.session, parent.nodeid, methodid, arguments)
+    result.OutputArguments = [var.Value for var in result.OutputArguments or []]
     return result
 
 
@@ -60,36 +53,28 @@ async def _call_method(
     methodid: ua.NodeId,
     arguments: list[ua.Variant],
 ) -> ua.CallMethodResult:
-    """
-    :param server: `UaClient` or `InternalSession`
-    :param parentnodeid:
-    :param methodid:
-    :param arguments:
-    :return:
-    """
     request = ua.CallMethodRequest()
     request.ObjectId = parentnodeid
     request.MethodId = methodid
     request.InputArguments = arguments
-    methodstocall = [request]
-    results = await session.call(methodstocall)
+    results = await session.call([request])
     res = results[0]
     res.StatusCode.check()
     return res
 
 
-def uamethod(func: Any) -> Any:
+def uamethod(func: Callable[_P, _R]) -> Callable[_P, _R]:
     """
     Method decorator to automatically convert
     arguments and output to and from variants
     """
-
+    callback: Callable[..., Any] = func
     if inspect.iscoroutinefunction(func):
 
         @wraps(func)
         async def wrapper(parent: Any, *args: Any) -> Any:
             func_args = _format_call_inputs(parent, *args)
-            result = await func(*func_args)
+            result = await callback(*func_args)
             return _format_call_outputs(result)
 
     else:
@@ -97,10 +82,10 @@ def uamethod(func: Any) -> Any:
         @wraps(func)
         def wrapper(parent: Any, *args: Any) -> Any:
             func_args = _format_call_inputs(parent, *args)
-            result = func(*func_args)
+            result = callback(*func_args)
             return _format_call_outputs(result)
 
-    return wrapper
+    return cast(Callable[_P, _R], wrapper)
 
 
 def _format_call_inputs(parent: Any, *args: Any) -> tuple[Any, ...]:
@@ -116,20 +101,14 @@ def _format_call_outputs(result: Any) -> Any:
     if result is None:
         return []
     if isinstance(result, ua.CallMethodResult):
-        result.OutputArguments = to_variant(*result.OutputArguments)
+        result.OutputArguments = _to_variants(result.OutputArguments)
         return result
     if isinstance(result, ua.StatusCode):
         return result
     if isinstance(result, tuple):
-        return to_variant(*result)
-    return to_variant(result)
+        return _to_variants(result)
+    return _to_variants([result])
 
 
-def to_variant(*args: Any) -> list[ua.Variant]:
-    """Create a list of ua.Variants from a given iterable of arguments."""
-    uaargs: list[ua.Variant] = []
-    for arg in args:
-        if not isinstance(arg, ua.Variant):
-            arg = ua.Variant.from_python(arg)
-        uaargs.append(arg)
-    return uaargs
+def _to_variants(values: Sequence[Any]) -> list[ua.Variant]:
+    return [value if isinstance(value, ua.Variant) else ua.Variant.from_python(value) for value in values]

@@ -4,6 +4,7 @@ import sys
 sys.path.insert(0, "..")
 
 
+from asyncua import ua
 from asyncua.common.subscription import DataChangeEvent, OpcEvent
 from asyncua.sync import Client, ThreadLoop
 
@@ -26,7 +27,8 @@ if __name__ == "__main__":
                 sub.subscribe_data_change(myvar)
                 sub.subscribe_events()
 
-                res = obj.call_method(f"{idx}:multiply", 3, "klk")
+                multiply = obj.get_child(ua.QualifiedName("multiply", idx))
+                res = obj.call_method(multiply.nodeid, 3, "klk")
                 print("method result is: ", res)
 
                 for _ in range(5):
