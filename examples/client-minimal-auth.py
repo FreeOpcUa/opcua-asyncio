@@ -33,7 +33,7 @@ async def browse_nodes(node: Node):
     }
 
 
-async def task(loop):
+async def task():
     url = "opc.tcp://192.168.2.64:4840"
     # url = "opc.tcp://localhost:4840/freeopcua/server/"
     try:
@@ -58,10 +58,7 @@ async def task(loop):
 
 
 def main():
-    loop = asyncio.get_event_loop()
-    loop.set_debug(True)
-    loop.run_until_complete(task(loop))
-    loop.close()
+    asyncio.run(task(), debug=True)
 
 
 if __name__ == "__main__":
