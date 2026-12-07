@@ -338,8 +338,9 @@ class InternalServer:
         appdesc.GatewayServerUri = server.GatewayServerUri
         self._known_servers[server.ServerUri] = ServerDesc(appdesc, conf)
 
-    def register_server2(self, params: ua.RegisterServer2Parameters) -> None:
-        return self.register_server(params.Server, params.DiscoveryConfiguration)
+    def register_server2(self, params: ua.RegisterServer2Parameters) -> list[ua.StatusCode]:
+        self.register_server(params.Server, params.DiscoveryConfiguration)
+        return [ua.StatusCode() for _ in params.DiscoveryConfiguration]
 
     def create_session(
         self, name: str, user: User = User(role=UserRole.Anonymous), external: bool = False

@@ -32,6 +32,7 @@ from asyncua.common.structures104 import clean_name, make_enum, make_structure
 from asyncua.common.ua_utils import string_to_val, string_to_variant, val_to_string
 from asyncua.crypto import cert_gen, uacrypto
 from asyncua.crypto.security_policies import SecurityPolicyBasic256Sha256, SecurityPolicyNone
+from asyncua.server.internal_server import InternalServer
 from asyncua.server.monitored_item_service import (
     MonitoredItemData,
     MonitoredItemService,
@@ -2339,6 +2340,20 @@ async def test_register_server2_sends_discovery_configuration_as_list(monkeypatc
     await client.register_server(server, config)
     assert sent[0].DiscoveryConfiguration == [config]
     assert struct_from_binary(ua.RegisterServer2Parameters, ua.utils.Buffer(struct_to_binary(sent[0]))) == sent[0]
+
+
+def test_register_server2_returns_one_result_per_discovery_configuration() -> None:
+    iserver = InternalServer.__new__(InternalServer)
+    iserver._known_servers = {}
+    params = ua.RegisterServer2Parameters(
+        Server=ua.RegisteredServer(ServerUri="urn:test", ServerNames=[ua.LocalizedText("test")]),
+        DiscoveryConfiguration=[ua.MdnsDiscoveryConfiguration(), ua.MdnsDiscoveryConfiguration()],
+    )
+
+    results = iserver.register_server2(params)
+
+    assert results == [ua.StatusCode(), ua.StatusCode()]
+    assert "urn:test" in iserver._known_servers
 
 
 @pytest.mark.parametrize("url", ["opc.tcp://localhost", "opc.tcp://:4840"])
