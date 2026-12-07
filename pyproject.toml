@@ -231,3 +231,8 @@ ignore = [
 "asyncua/common/xmlexporter.py" = ["ANN"]
 "asyncua/common/xmlimporter.py" = ["ANN"]
 "asyncua/common/xmlparser.py" = ["ANN"]
+
+[[tool.mypy.overrides]]
+module = "asyncua.sync"
+check_untyped_defs = true
+enable_error_code = ["arg-type"]

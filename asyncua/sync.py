@@ -111,8 +111,6 @@ def _to_sync(tloop: ThreadLoop, result: Any) -> Any:
         return EventGenerator(tloop, result)
     if isinstance(result, subscription.Subscription):
         return Subscription(tloop, result)
-    if isinstance(result, server.Server):
-        return Server(tloop, result)
     return result
 
 
@@ -769,7 +767,7 @@ class Server:
             self._stop_own_tloop()
 
     def link_method(self, node: SyncNode, callback: Callable[..., Any]) -> None:
-        return self.aio_obj.link_method(node, callback)
+        return self.aio_obj.link_method(node.aio_obj, callback)
 
     @syncmethod
     def get_event_generator(
@@ -1312,7 +1310,9 @@ class Subscription:
         monitoring: ua.MonitoringMode,
         sampling_interval: float,
     ) -> ua.MonitoredItemCreateRequest:
-        return self.aio_obj._make_monitored_item_request(node, attr, mfilter, queuesize, monitoring, sampling_interval)
+        return self.aio_obj._make_monitored_item_request(
+            node.aio_obj, attr, mfilter, queuesize, monitoring, sampling_interval
+        )
 
     @syncmethod
     def unsubscribe(self, handle: int) -> None: ...
