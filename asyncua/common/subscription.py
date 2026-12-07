@@ -902,9 +902,7 @@ class Subscription:
         """
         if not isinstance(self.server, UaSession):
             raise ua.uaerrors.UaError(f"set_monitoring_mode() is not supported in {self.server}.")
-        node_handles = []
-        for mi in self._monitored_items.values():
-            node_handles.append(mi.server_handle)
+        node_handles = [mi.server_handle for mi in self._monitored_items.values() if mi.server_handle is not None]
 
         params = ua.SetMonitoringModeParameters()
         params.SubscriptionId = self._created_subscription_id()

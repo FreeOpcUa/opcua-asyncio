@@ -337,6 +337,21 @@ async def test_set_monitoring_mode(opc, mocker):
     await sub.delete()
 
 
+@pytest.mark.parametrize("opc", ["client"], indirect=True)
+async def test_set_monitoring_mode_skips_items_still_being_created(opc):
+    from asyncua.common.subscription import SubscriptionItemData
+
+    variable = await opc.opc.nodes.objects.add_variable(3, "SubscriptionVariablePending", 123)
+    sub = await opc.opc.create_subscription(100, MySubHandler())
+    handle = await sub.subscribe_data_change(variable)
+    sub._monitored_items[999] = SubscriptionItemData()
+    results = await sub.set_monitoring_mode(ua.MonitoringMode.Disabled)
+    assert [result.is_good() for result in results] == [True]
+    del sub._monitored_items[999]
+    await sub.unsubscribe(handle)
+    await sub.delete()
+
+
 async def test_monitored_item_created_disabled_does_not_report(opc):
     """
     A monitored item created with MonitoringMode.Disabled must not be reported.
