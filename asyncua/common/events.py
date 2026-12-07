@@ -54,6 +54,12 @@ class Event:
 
     __repr__ = __str__
 
+    if TYPE_CHECKING:
+
+        def __getattr__(self, name: str) -> Any: ...
+
+        def __setattr__(self, name: str, value: Any) -> None: ...
+
     def add_property(self, name: str, val: Any, datatype: ua.VariantType) -> None:
         setattr(self, name, val)
         self.data_types[name] = datatype
