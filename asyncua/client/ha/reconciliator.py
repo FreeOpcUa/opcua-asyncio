@@ -307,7 +307,7 @@ class Reconciliator:
             _logger.info("Removing %d Nodes", len(node_to_del))
             for batch_nodes in batch(node_to_del, self.BATCH_MI_SIZE):
                 node_handles = [self.node_to_handle[url][node] for node in batch_nodes]
-                task = asyncio.create_task(real_sub.unsubscribe(node_handles))
+                task = asyncio.create_task(real_sub.unsubscribe_many(node_handles))
                 task.add_done_callback(
                     partial(
                         self.del_from_map,

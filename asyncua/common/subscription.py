@@ -791,15 +791,19 @@ class Subscription:
         for mi in requests:
             self._monitored_items.pop(mi.RequestedParameters.ClientHandle, None)
 
-    async def unsubscribe(self, handle: int | Iterable[int]) -> None:
+    async def unsubscribe(self, handle: int) -> None:
         """
-        Unsubscribe from datachange or events using the handle returned while subscribing.
-        If you delete the subscription, you do not need to unsubscribe.
-        :param handle: The handle that was returned when subscribing to the node/nodes
+        Delete the monitored item of a handle returned while subscribing; raise `UaStatusCodeError` on failure.
+        Deleting the subscription deletes its monitored items too.
         """
-        handles: Iterable[int] = [handle] if isinstance(handle, int) else handle
+        (await self.unsubscribe_many([handle]))[0].check()
+
+    async def unsubscribe_many(self, handles: Sequence[int]) -> list[ua.StatusCode]:
+        """
+        Delete the monitored items of several handles in one request and return the status of each.
+        """
         if not handles:
-            return
+            return []
         params = ua.DeleteMonitoredItemsParameters()
         params.SubscriptionId = self.subscription_id
         params.MonitoredItemIds = list(handles)
@@ -807,11 +811,11 @@ class Subscription:
             results = await self.server.delete_monitored_items(params)
         except ServiceError as e:
             raise ua.UaStatusCodeError(e.code)
-        results[0].check()
         handle_map = {v.server_handle: k for k, v in self._monitored_items.items()}
         for handle in handles:
             if handle in handle_map:
                 del self._monitored_items[handle_map[handle]]
+        return results
 
     async def modify_monitored_item(
         self, handle: int, new_samp_time: ua.Duration, new_queuesize: int = 0, mod_filter_val: int = -1

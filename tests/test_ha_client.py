@@ -438,7 +438,7 @@ class TestReconciliator:
         mock_subscribe_data_change = mocker.patch.object(
             real_sub, "subscribe_data_change_many", wraps=real_sub.subscribe_data_change_many
         )
-        mock_unsubscribe = mocker.patch.object(real_sub, "unsubscribe", wraps=real_sub.unsubscribe)
+        mock_unsubscribe = mocker.patch.object(real_sub, "unsubscribe_many", wraps=real_sub.unsubscribe_many)
 
         node_list = [n.nodeid.to_string() for n in srv_variables]
 

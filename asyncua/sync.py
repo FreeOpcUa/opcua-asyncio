@@ -1279,7 +1279,10 @@ class Subscription:
         return self.aio_obj._make_monitored_item_request(node, attr, mfilter, queuesize, monitoring, sampling_interval)
 
     @syncmethod
-    def unsubscribe(self, handle: int | Iterable[int]) -> None: ...
+    def unsubscribe(self, handle: int) -> None: ...
+
+    @syncmethod
+    def unsubscribe_many(self, handles: Sequence[int]) -> list[ua.StatusCode]: ...
 
     @syncmethod
     def modify_monitored_item(

@@ -579,6 +579,19 @@ async def test_deadband_monitor_many_reports_failed_item(opc):
     await opc.opc.delete_nodes([var])
 
 
+async def test_unsubscribe_many_returns_statuses(opc):
+    var = await opc.opc.nodes.objects.add_variable(3, "UnsubscribeManyVariable", 1)
+    sub = await opc.opc.create_subscription(100, MySubHandler2())
+    handle = await sub.subscribe_data_change(var)
+    good, unknown = await sub.unsubscribe_many([handle, 999999])
+    assert good.is_good()
+    assert unknown.value == ua.StatusCodes.BadMonitoredItemIdInvalid
+    with pytest.raises(ua.uaerrors.BadMonitoredItemIdInvalid):
+        await sub.unsubscribe(999999)
+    await sub.delete()
+    await opc.opc.delete_nodes([var])
+
+
 def test_get_keepalive_count(mocker):
     """
     Check the subscription parameter MaxKeepAliveCount value
@@ -684,7 +697,7 @@ async def test_unsubscribe_two_objects_simultaneously(opc):
     await handler.done()
     assert handler.results[0][0] == nodes[0]
     assert handler.results[1][0] == nodes[1]
-    await sub.unsubscribe(handles)
+    await sub.unsubscribe_many(handles)
     await sub.delete()
 
 
