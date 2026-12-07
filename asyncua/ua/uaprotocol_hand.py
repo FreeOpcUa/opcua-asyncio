@@ -54,8 +54,8 @@ class ChunkType(bytes, Enum):
 
 @dataclass(slots=False)
 class Header:
-    MessageType: MessageType = None
-    ChunkType: ChunkType = None
+    MessageType: uatypes.Nullable[MessageType] = None
+    ChunkType: uatypes.Nullable[ChunkType] = None
     ChannelId: int = 0
     body_size = 0
     packet_size = 0
@@ -87,8 +87,8 @@ class Acknowledge:
 @dataclass(slots=True)
 class AsymmetricAlgorithmHeader:
     SecurityPolicyURI: uatypes.String = "http://opcfoundation.org/UA/SecurityPolicy#None"
-    SenderCertificate: uatypes.ByteString = None
-    ReceiverCertificateThumbPrint: uatypes.ByteString = None
+    SenderCertificate: uatypes.Nullable[uatypes.ByteString] = None
+    ReceiverCertificateThumbPrint: uatypes.Nullable[uatypes.ByteString] = None
 
     def __str__(self) -> str:
         size1 = len(self.SenderCertificate) if self.SenderCertificate is not None else None
