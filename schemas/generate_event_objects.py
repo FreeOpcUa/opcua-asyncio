@@ -13,6 +13,31 @@ from asyncua import ua
 BASE_DIR = Path.cwd().parent
 ENUMERATION_ID = 29
 LAST_BUILTIN_TYPE_ID = 25
+PYTHON_TYPES = {
+    "Boolean": "bool",
+    "SByte": "int",
+    "Byte": "int",
+    "Int16": "int",
+    "UInt16": "int",
+    "Int32": "int",
+    "UInt32": "int",
+    "Int64": "int",
+    "UInt64": "int",
+    "Float": "float",
+    "Double": "float",
+    "String": "str",
+    "DateTime": "datetime",
+    "Guid": "uuid.UUID",
+    "ByteString": "bytes",
+    "XmlElement": "ua.XmlElement",
+    "NodeId": "ua.NodeId",
+    "ExpandedNodeId": "ua.ExpandedNodeId",
+    "StatusCode": "ua.StatusCode",
+    "QualifiedName": "ua.QualifiedName",
+    "LocalizedText": "ua.LocalizedText",
+    "DataValue": "ua.DataValue",
+    "DiagnosticInfo": "ua.DiagnosticInfo",
+}
 
 
 def numeric_id(nodeid: str) -> int:
@@ -72,12 +97,49 @@ Publication date:{model_.attrib["PublicationDate"]}"
 
 File creation Date:{datetime.datetime.now(datetime.timezone.utc)}"
 """
+from datetime import datetime
+from typing import Any
+import uuid
+
 from asyncua import ua
 from .events import Event
 
 ''')
         names = ", ".join(f'"{event.browseName}"' for event in events)
         self.write(f"__all__ = [{names}]\n")
+
+    def add_field_annotations(self, event: Any) -> None:
+        for ref in event.references:
+            if ref.referenceType not in ("HasProperty", "HasComponent"):
+                continue
+            if not str(ref.refBrowseName).isidentifier():
+                continue
+            if event.browseName != "BaseEvent" and ref.refBrowseName == "EventType":
+                continue
+            self.write(f"{ref.refBrowseName}: {self.get_annotation(ref)}")
+
+    def get_annotation(self, reference: Any) -> str:
+        python_type = self.get_python_type(reference)
+        if python_type == "Any" or reference.refValueRank in (-2, -3):
+            return "Any"
+        if reference.refValueRank >= 0:
+            return f"list[{python_type}] | None"
+        return f"{python_type} | None"
+
+    def get_python_type(self, reference: Any) -> str:
+        variant_type = self.get_data_type(reference).removeprefix("ua.VariantType.")
+        if variant_type == "ExtensionObject":
+            return self.get_structure_type(reference)
+        return PYTHON_TYPES.get(variant_type, "Any")
+
+    @staticmethod
+    def get_structure_type(reference: Any) -> str:
+        if not str(reference.refDataType).startswith("i="):
+            return "Any"
+        name = ob_ids.ObjectIdNames.get(numeric_id(str(reference.refDataType)))
+        if name is None or not isinstance(getattr(ua, name, None), type):
+            return "Any"
+        return f"ua.{name}"
 
     def add_properties_and_variables(self, event: Any) -> None:
         for ref in event.references:
@@ -144,6 +206,8 @@ class {event.browseName}(Event):""")
             else:
                 self.write(event.browseName + ":")
             self.write('"""')
+            self.add_field_annotations(event)
+            self.write("")
             self.write("def __init__(self, sourcenode=None, message=None, severity=1):")
             self.iidx += 1
             self.write("Event.__init__(self)")
@@ -158,6 +222,8 @@ class {event.browseName}({parent_event_browse_name[0]}):""")
             else:
                 self.write(event.browseName + ":")
             self.write('"""')
+            self.add_field_annotations(event)
+            self.write("")
             self.write("def __init__(self, sourcenode=None, message=None, severity=1):")
             self.iidx += 1
             self.write("super().__init__(sourcenode, message, severity)")

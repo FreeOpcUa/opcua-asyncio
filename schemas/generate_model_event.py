@@ -12,6 +12,7 @@ class Node_struct:
         self.isAbstract: str | None = "true"
         self.parentNodeId: str | None = None
         self.dataType: str | None = None
+        self.valueRank: int = -1
         self.displayName: str | None = None
         self.description: str | None = None
         self.references: list[Reference] = []
@@ -67,6 +68,7 @@ class Reference:
         self.refId: str | None = None
         self.refBrowseName: str | None = None
         self.refDataType: str | None = None
+        self.refValueRank: int = -1
 
     def __hash__(self) -> int:
         return hash((self.referenceType, self.refId))
@@ -112,6 +114,7 @@ class Parser:
                 node.dataType = child.attrib.get("DataType")
                 if node.dataType is None:
                     node.dataType = "Variant"
+                node.valueRank = int(child.attrib.get("ValueRank", "-1"))
                 dn = child.find(self.nameSpace + "DisplayName")
                 node.displayName = dn.text if dn is not None else None
                 desc = child.find(self.nameSpace + "Description")
@@ -170,8 +173,10 @@ class Parser:
                     reference = Reference()
                     reference.referenceType = ref.attrib.get("ReferenceType")
                     reference.refId = ref.text
-                    reference.refBrowseName = self.findNodeWithNodeId(root, reference.refId).browseName
-                    reference.refDataType = self.findNodeWithNodeId(root, reference.refId).dataType
+                    ref_node = self.findNodeWithNodeId(root, reference.refId)
+                    reference.refBrowseName = ref_node.browseName
+                    reference.refDataType = ref_node.dataType
+                    reference.refValueRank = ref_node.valueRank
                     if ref.attrib.get("IsForward") is not None:
                         node.parentNodeId = reference.refId
                     # ReferenceType is 'HasProperty'  -> There is just a simple PropertyType
@@ -191,6 +196,7 @@ class Parser:
                                     f"{refs_node.browseName}/{child_ref_node.browseName}"
                                 )
                                 subReference.refDataType = child_ref_node.dataType
+                                subReference.refValueRank = child_ref_node.valueRank
                                 node.references.append(subReference)
                     node.references.append(reference)
                 listEventType[node.nodeId] = node

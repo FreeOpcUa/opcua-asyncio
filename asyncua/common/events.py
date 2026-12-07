@@ -44,7 +44,7 @@ class Event:
         else:
             self.emitting_node = ua.NodeId(emitting_node)
         # save current attributes
-        self.internal_properties = [*self.__dict__.keys(), "internal_properties"]
+        self.internal_properties: list[str] = [*self.__dict__.keys(), "internal_properties"]
 
     def __str__(self) -> str:
         return "{0}({1})".format(
