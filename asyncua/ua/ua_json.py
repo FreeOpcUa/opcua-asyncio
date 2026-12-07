@@ -1,0 +1,707 @@
+"""
+OPC UA JSON data encoding (OPC 10000-6, 5.4 and Annex H)
+"""
+
+from __future__ import annotations
+
+import base64
+import dataclasses
+import math
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from enum import Enum, IntEnum, IntFlag
+from typing import Any
+
+from . import uatypes
+from .status_codes import StatusCodes
+from .uaerrors import UaError
+from .uatypes import (
+    DataValue,
+    ExpandedNodeId,
+    ExtensionObject,
+    LocalizedText,
+    NodeId,
+    QualifiedName,
+    StatusCode,
+    Variant,
+    VariantType,
+)
+
+MIN_DATETIME = datetime(1, 1, 1, tzinfo=UTC)
+
+_SPECIAL_FLOATS = {"NaN": math.nan, "Infinity": math.inf, "-Infinity": -math.inf}
+_ANNOTATION = re.compile(r"^(?P<list>list\[)?(?:ua\.)?(?P<name>\w+)\]?(?:\s*\|\s*None)?$")
+_ENUM_STRING = re.compile(r"^.*_(-?\d+)$")
+_ISO_DATETIME = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$")
+_INTEGER_TYPES = {
+    VariantType.SByte,
+    VariantType.Byte,
+    VariantType.Int16,
+    VariantType.UInt16,
+    VariantType.Int32,
+    VariantType.UInt32,
+}
+_STRING_INTEGER_TYPES = {VariantType.Int64, VariantType.UInt64}
+
+
+class JsonEncoding(Enum):
+    COMPACT = "compact"
+    VERBOSE = "verbose"
+    REVERSIBLE = "reversible"
+    NON_REVERSIBLE = "non_reversible"
+
+
+@dataclass(frozen=True)
+class JsonContext:
+    encoding: JsonEncoding = JsonEncoding.COMPACT
+    raw_data: bool = False
+    namespaces: tuple[str, ...] = ()
+
+    @property
+    def is_compact(self) -> bool:
+        return self.encoding in (JsonEncoding.COMPACT, JsonEncoding.REVERSIBLE)
+
+    @property
+    def is_deprecated(self) -> bool:
+        return self.encoding in (JsonEncoding.REVERSIBLE, JsonEncoding.NON_REVERSIBLE)
+
+    @property
+    def omit_type(self) -> bool:
+        return self.raw_data and self.encoding is JsonEncoding.VERBOSE
+
+
+def _builtin_classes() -> dict[type, VariantType]:
+    classes: dict[type, VariantType] = {}
+    for vt in VariantType:
+        if vt is VariantType.Null:
+            continue
+        cls = getattr(uatypes, vt.name, None)
+        if isinstance(cls, type):
+            classes.setdefault(cls, vt)
+    from . import uaprotocol_hand
+
+    classes[uaprotocol_hand.XmlElement] = VariantType.XmlElement
+    return classes
+
+
+_BUILTIN_BY_CLASS = _builtin_classes()
+
+
+def _resolve_annotation(annotation: str) -> tuple[bool, str]:
+    match = _ANNOTATION.match(annotation.strip().strip("'\""))
+    if match is None:
+        raise UaError(f"Unsupported annotation for JSON encoding: {annotation}")
+    return match.group("list") is not None, match.group("name")
+
+
+def _resolve_type(name: str) -> type | None:
+    from .. import ua
+
+    return getattr(ua, name, None)
+
+
+def format_datetime(value: datetime) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    value = value.astimezone(UTC)
+    text = value.strftime("%Y-%m-%dT%H:%M:%S")
+    if value.microsecond:
+        text += f".{value.microsecond:06d}".rstrip("0")
+    return text + "Z"
+
+
+def parse_datetime(text: str) -> datetime:
+    match = _ISO_DATETIME.match(text)
+    if match is None:
+        raise UaError(f"Invalid DateTime: {text}")
+    year, month, day, hour, minute, second, fraction, zone = match.groups()
+    micro = int((fraction or "0")[:6].ljust(6, "0"))
+    result = datetime(int(year), int(month), int(day), int(hour), int(minute), int(second), micro, tzinfo=UTC)
+    if zone and zone != "Z":
+        sign = 1 if zone[0] == "+" else -1
+        offset = (int(zone[1:3]) * 60 + int(zone[4:6])) * sign
+        result = result - timedelta(minutes=offset)
+    return result
+
+
+def _is_default(value: Any, field: dataclasses.Field[Any]) -> bool:
+    if field.default is not dataclasses.MISSING:
+        return bool(value == field.default)
+    if field.default_factory is not dataclasses.MISSING:
+        return bool(value == field.default_factory())
+    return False
+
+
+class JsonEncoder:
+    def __init__(self, context: JsonContext | None = None) -> None:
+        self.ctx = context or JsonContext()
+
+    def encode_variant(self, variant: Variant) -> Any:
+        ctx = self.ctx
+        vt = variant.VariantType
+        if not isinstance(vt, VariantType) or vt is VariantType.Null:
+            return None
+        if ctx.encoding is JsonEncoding.NON_REVERSIBLE:
+            return self._encode_variant_body(variant)
+        result: dict[str, Any] = {}
+        type_key, value_key = ("Type", "Body") if ctx.encoding is JsonEncoding.REVERSIBLE else ("UaType", "Value")
+        if not ctx.omit_type:
+            result[type_key] = int(vt)
+        body = self._encode_variant_body(variant, flatten=True)
+        if body is not None or not ctx.is_compact:
+            result[value_key] = body
+        if variant.Dimensions and len(variant.Dimensions) > 1:
+            result["Dimensions"] = list(variant.Dimensions)
+        return result
+
+    def _encode_variant_body(self, variant: Variant, flatten: bool = False) -> Any:
+        vt = variant.VariantType
+        assert isinstance(vt, VariantType)
+        value = variant.Value
+        if variant.is_array:
+            if flatten and variant.Dimensions and len(variant.Dimensions) > 1:
+                value = _flatten(value)
+            if value is None:
+                return []
+            return [self.encode_builtin(vt, item) for item in value]
+        return self.encode_builtin(vt, value)
+
+    def encode_datavalue(self, dv: DataValue) -> dict[str, Any]:
+        ctx = self.ctx
+        result: dict[str, Any] = {}
+        if dv.Value is not None and dv.Value.VariantType is not VariantType.Null:
+            variant = self.encode_variant(dv.Value)
+            if ctx.encoding is JsonEncoding.NON_REVERSIBLE:
+                result["Value"] = variant
+            elif ctx.encoding is JsonEncoding.REVERSIBLE:
+                result["Value"] = variant
+            elif isinstance(variant, dict):
+                result.update(variant)
+        status = dv.StatusCode
+        if status is not None and status.value != 0:
+            result["Status"] = self.encode_statuscode(status)
+        for name in ("SourceTimestamp", "ServerTimestamp"):
+            stamp = getattr(dv, name)
+            if stamp is not None and stamp != MIN_DATETIME:
+                result[name] = format_datetime(stamp)
+                pico = getattr(dv, name.replace("Timestamp", "Picoseconds"))
+                if pico:
+                    result[name.replace("Timestamp", "Picoseconds")] = int(pico)
+        return result
+
+    def encode_statuscode(self, status: StatusCode) -> Any:
+        if self.ctx.encoding is JsonEncoding.REVERSIBLE:
+            return int(status.value)
+        result: dict[str, Any] = {}
+        if status.value != 0:
+            result["Code"] = int(status.value)
+            if not self.ctx.is_compact or self.ctx.encoding is JsonEncoding.NON_REVERSIBLE:
+                symbol = _status_symbol(status)
+                if symbol is not None:
+                    result["Symbol"] = symbol
+        return result
+
+    def encode_builtin(self, vt: VariantType, value: Any) -> Any:
+        if value is None:
+            return None
+        if vt is VariantType.Boolean:
+            return bool(value)
+        if vt in _INTEGER_TYPES:
+            return int(value)
+        if vt in _STRING_INTEGER_TYPES:
+            return str(int(value))
+        if vt in (VariantType.Float, VariantType.Double):
+            return _encode_float(float(value))
+        if vt in (VariantType.String, VariantType.XmlElement):
+            return str(value)
+        if vt is VariantType.DateTime:
+            return format_datetime(value)
+        if vt is VariantType.Guid:
+            return str(value)
+        if vt is VariantType.ByteString:
+            return base64.b64encode(bytes(value)).decode("ascii")
+        if vt is VariantType.NodeId:
+            return self.encode_nodeid(value)
+        if vt is VariantType.ExpandedNodeId:
+            return self.encode_expanded_nodeid(value)
+        if vt is VariantType.StatusCode:
+            return self.encode_statuscode(value)
+        if vt is VariantType.QualifiedName:
+            return self.encode_qualified_name(value)
+        if vt is VariantType.LocalizedText:
+            return self.encode_localized_text(value)
+        if vt is VariantType.ExtensionObject:
+            return self.encode_extension_object(value)
+        if vt is VariantType.DataValue:
+            return self.encode_datavalue(value)
+        if vt is VariantType.Variant:
+            return self.encode_variant(value)
+        if vt is VariantType.DiagnosticInfo:
+            return self.encode_structure(value)
+        raise UaError(f"Cannot JSON encode VariantType {vt}")
+
+    def _namespace_uri(self, index: int) -> str | None:
+        if 0 < index < len(self.ctx.namespaces):
+            return self.ctx.namespaces[index]
+        return None
+
+    def encode_nodeid(self, nodeid: NodeId) -> Any:
+        if self.ctx.is_deprecated:
+            return self._encode_deprecated_nodeid(nodeid)
+        text = _identifier_string(nodeid)
+        index = nodeid.NamespaceIndex
+        if index == 0:
+            return text
+        uri = self._namespace_uri(index)
+        if uri is not None:
+            return f"nsu={_encode_uri(uri)};{text}"
+        return f"ns={index};{text}"
+
+    def _encode_deprecated_nodeid(self, nodeid: NodeId) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        identifier = nodeid.Identifier
+        if isinstance(identifier, int):
+            result["Id"] = identifier
+        else:
+            if isinstance(identifier, str):
+                result["IdType"] = 1
+                result["Id"] = identifier
+            elif isinstance(identifier, uuid.UUID):
+                result["IdType"] = 2
+                result["Id"] = str(identifier)
+            else:
+                result["IdType"] = 3
+                result["Id"] = base64.b64encode(bytes(identifier)).decode("ascii")
+        if nodeid.NamespaceIndex:
+            uri = self._namespace_uri(nodeid.NamespaceIndex)
+            if self.ctx.encoding is JsonEncoding.NON_REVERSIBLE and uri is not None:
+                result["Namespace"] = uri
+            else:
+                result["Namespace"] = nodeid.NamespaceIndex
+        return result
+
+    def encode_expanded_nodeid(self, nodeid: ExpandedNodeId) -> Any:
+        if self.ctx.is_deprecated:
+            result = self._encode_deprecated_nodeid(nodeid)
+            if nodeid.NamespaceUri:
+                result["Namespace"] = nodeid.NamespaceUri
+            if nodeid.ServerIndex:
+                result["ServerUri"] = nodeid.ServerIndex
+            return result
+        text = _identifier_string(nodeid)
+        uri = nodeid.NamespaceUri or self._namespace_uri(nodeid.NamespaceIndex)
+        parts = []
+        if nodeid.ServerIndex:
+            parts.append(f"svr={nodeid.ServerIndex}")
+        if uri:
+            parts.append(f"nsu={_encode_uri(uri)}")
+        elif nodeid.NamespaceIndex:
+            parts.append(f"ns={nodeid.NamespaceIndex}")
+        parts.append(text)
+        return ";".join(parts)
+
+    def encode_qualified_name(self, name: QualifiedName) -> Any:
+        if self.ctx.is_deprecated:
+            result: dict[str, Any] = {"Name": name.Name}
+            if name.NamespaceIndex:
+                result["Uri"] = name.NamespaceIndex
+            return result
+        if name.NamespaceIndex == 0:
+            return name.Name
+        uri = self._namespace_uri(name.NamespaceIndex)
+        if uri is not None:
+            return f"nsu={_encode_uri(uri)};{name.Name}"
+        return f"{name.NamespaceIndex}:{name.Name}"
+
+    def encode_localized_text(self, text: LocalizedText) -> Any:
+        if self.ctx.encoding is JsonEncoding.NON_REVERSIBLE:
+            return text.Text
+        result: dict[str, Any] = {}
+        if text.Locale:
+            result["Locale"] = text.Locale
+        if text.Text:
+            result["Text"] = text.Text
+        return result
+
+    def encode_extension_object(self, value: Any) -> Any:
+        if isinstance(value, ExtensionObject):
+            if value.Body is None:
+                return None
+            if self.ctx.encoding is JsonEncoding.REVERSIBLE:
+                return {
+                    "TypeId": self.encode_nodeid(value.TypeId),
+                    "Encoding": 1,
+                    "Body": base64.b64encode(bytes(value.Body)).decode("ascii"),
+                }
+            return {
+                "UaTypeId": self.encode_nodeid(value.TypeId),
+                "UaEncoding": 1,
+                "UaBody": base64.b64encode(bytes(value.Body)).decode("ascii"),
+            }
+        body = self.encode_structure(value)
+        data_type = getattr(value, "data_type", None)
+        if self.ctx.encoding is JsonEncoding.NON_REVERSIBLE:
+            return body
+        if self.ctx.encoding is JsonEncoding.REVERSIBLE:
+            return {"TypeId": self.encode_nodeid(data_type), "Body": body} if data_type else body
+        if data_type is not None and not self.ctx.omit_type:
+            body = {"UaTypeId": self.encode_nodeid(data_type), **body}
+        return body
+
+    def encode_structure(self, obj: Any) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for fld in dataclasses.fields(obj):
+            if fld.name == "Encoding" or (not fld.init and fld.name != "Value"):
+                continue
+            value = getattr(obj, fld.name)
+            if value is None:
+                if not self.ctx.is_compact:
+                    result[fld.name] = None
+                continue
+            if self.ctx.is_compact and _is_default(value, fld):
+                continue
+            result[fld.name] = self.encode_field(str(fld.type), value)
+        return result
+
+    def encode_field(self, annotation: str, value: Any) -> Any:
+        is_list, name = _resolve_annotation(annotation)
+        if is_list:
+            return [self._encode_typed(name, item) for item in (value or [])]
+        return self._encode_typed(name, value)
+
+    def _encode_typed(self, name: str, value: Any) -> Any:
+        cls = _resolve_type(name)
+        if cls is None:
+            raise UaError(f"Unknown type for JSON encoding: {name}")
+        vt = _BUILTIN_BY_CLASS.get(cls)
+        if vt is not None:
+            return self.encode_builtin(vt, value)
+        if isinstance(cls, type) and issubclass(cls, IntFlag):
+            return int(value)
+        if isinstance(cls, type) and issubclass(cls, IntEnum):
+            return self._encode_enum(cls, value)
+        if dataclasses.is_dataclass(cls):
+            return self.encode_structure(value)
+        raise UaError(f"Cannot JSON encode type {name}")
+
+    def _encode_enum(self, cls: type[IntEnum], value: Any) -> Any:
+        if self.ctx.is_compact:
+            return int(value)
+        try:
+            return f"{cls(value).name}_{int(value)}"
+        except ValueError:
+            return str(int(value))
+
+
+class JsonDecoder:
+    def __init__(self, context: JsonContext | None = None) -> None:
+        self.ctx = context or JsonContext()
+
+    def decode_variant(self, obj: Any, default_type: VariantType | None = None) -> Variant:
+        if obj is None:
+            return Variant()
+        if isinstance(obj, dict) and ("UaType" in obj or "Type" in obj or "Value" in obj or "Body" in obj):
+            type_value = obj.get("UaType", obj.get("Type"))
+            vt = VariantType(int(type_value)) if type_value is not None else default_type
+            if vt is None:
+                raise UaError("Variant without type cannot be decoded")
+            if vt is VariantType.Null:
+                return Variant()
+            body = obj.get("Value", obj.get("Body"))
+            dims = obj.get("Dimensions")
+            return self._variant_from_body(vt, body, dims)
+        if default_type is None:
+            default_type = _guess_type(obj)
+        return self._variant_from_body(default_type, obj, None)
+
+    def _variant_from_body(self, vt: VariantType, body: Any, dims: list[int] | None) -> Variant:
+        if isinstance(body, list):
+            values = [self.decode_builtin(vt, item) for item in body]
+            if dims and len(dims) > 1:
+                return Variant(_reshape(values, dims), vt, [int(d) for d in dims], True)
+            return Variant(values, vt, is_array=True)
+        return Variant(self.decode_builtin(vt, body), vt)
+
+    def decode_datavalue(self, obj: Any, default_type: VariantType | None = None) -> DataValue:
+        if not isinstance(obj, dict) or not _looks_like_container(obj):
+            return DataValue(self.decode_variant(obj, default_type))
+        has_value = any(key in obj for key in ("UaType", "Type", "Value", "Body"))
+        if "Value" in obj and isinstance(obj["Value"], dict) and not any(k in obj for k in ("UaType", "Type")):
+            variant = self.decode_variant(obj["Value"], default_type)
+        elif has_value:
+            variant = self.decode_variant(obj, default_type)
+        else:
+            variant = Variant()
+        dv = DataValue(variant)
+        status = obj.get("Status")
+        if status is not None:
+            dv.StatusCode = self.decode_statuscode(status)
+        for name in ("SourceTimestamp", "ServerTimestamp"):
+            if obj.get(name) is not None:
+                setattr(dv, name, parse_datetime(obj[name]))
+        for name in ("SourcePicoseconds", "ServerPicoseconds"):
+            if obj.get(name) is not None:
+                setattr(dv, name, int(obj[name]))
+        return dv
+
+    def decode_statuscode(self, obj: Any) -> StatusCode:
+        if isinstance(obj, dict):
+            return StatusCode(int(obj.get("Code", 0)))
+        return StatusCode(int(obj))
+
+    def decode_builtin(self, vt: VariantType, obj: Any) -> Any:
+        if obj is None:
+            return None
+        if vt is VariantType.Boolean:
+            return bool(obj)
+        if vt in _INTEGER_TYPES or vt in _STRING_INTEGER_TYPES:
+            return int(obj)
+        if vt in (VariantType.Float, VariantType.Double):
+            return _decode_float(obj)
+        if vt in (VariantType.String, VariantType.XmlElement):
+            return str(obj)
+        if vt is VariantType.DateTime:
+            return parse_datetime(obj)
+        if vt is VariantType.Guid:
+            return uatypes.Guid(obj)
+        if vt is VariantType.ByteString:
+            return uatypes.ByteString(base64.b64decode(obj))
+        if vt is VariantType.NodeId:
+            return self.decode_nodeid(obj)
+        if vt is VariantType.ExpandedNodeId:
+            return self.decode_expanded_nodeid(obj)
+        if vt is VariantType.StatusCode:
+            return self.decode_statuscode(obj)
+        if vt is VariantType.QualifiedName:
+            return self.decode_qualified_name(obj)
+        if vt is VariantType.LocalizedText:
+            return self.decode_localized_text(obj)
+        if vt is VariantType.ExtensionObject:
+            return self.decode_extension_object(obj)
+        if vt is VariantType.DataValue:
+            return self.decode_datavalue(obj)
+        if vt is VariantType.Variant:
+            return self.decode_variant(obj)
+        if vt is VariantType.DiagnosticInfo:
+            return self.decode_structure(uatypes.DiagnosticInfo, obj)
+        raise UaError(f"Cannot JSON decode VariantType {vt}")
+
+    def _namespace_index(self, uri: str) -> int | None:
+        try:
+            return self.ctx.namespaces.index(uri)
+        except ValueError:
+            return None
+
+    def decode_nodeid(self, obj: Any) -> NodeId:
+        if isinstance(obj, dict):
+            return self._decode_deprecated_nodeid(obj)
+        return self._decode_nodeid_string(str(obj))
+
+    def _decode_nodeid_string(self, text: str) -> NodeId:
+        index = 0
+        rest = text
+        if text.startswith("nsu="):
+            uri, _, rest = text[4:].partition(";")
+            found = self._namespace_index(_decode_uri(uri))
+            if found is None:
+                return NodeId(text, 0)
+            index = found
+        elif text.startswith("ns="):
+            prefix, _, rest = text.partition(";")
+            index = int(prefix[3:])
+        nodeid = NodeId.from_string(rest)
+        return NodeId(nodeid.Identifier, index, nodeid.NodeIdType if index == nodeid.NamespaceIndex else None)
+
+    def _decode_deprecated_nodeid(self, obj: dict[str, Any]) -> NodeId:
+        id_type = int(obj.get("IdType", 0))
+        raw = obj.get("Id", 0)
+        identifier: Any
+        if id_type == 0:
+            identifier = int(raw)
+        elif id_type == 1:
+            identifier = str(raw)
+        elif id_type == 2:
+            identifier = uuid.UUID(str(raw))
+        else:
+            identifier = base64.b64decode(raw)
+        namespace = obj.get("Namespace", 0)
+        if isinstance(namespace, str):
+            found = self._namespace_index(namespace)
+            namespace = found if found is not None else 0
+        return NodeId(identifier, int(namespace))
+
+    def decode_expanded_nodeid(self, obj: Any) -> ExpandedNodeId:
+        if isinstance(obj, dict):
+            nodeid = self._decode_deprecated_nodeid(obj)
+            server = obj.get("ServerUri", 0)
+            return ExpandedNodeId(
+                nodeid.Identifier,
+                nodeid.NamespaceIndex,
+                ServerIndex=int(server) if isinstance(server, int) else 0,
+            )
+        text = str(obj)
+        server_index = 0
+        uri = None
+        parts = text.split(";")
+        rest: list[str] = []
+        for part in parts:
+            if part.startswith("svr="):
+                server_index = int(part[4:])
+            elif part.startswith("nsu=") and uri is None and not rest:
+                uri = _decode_uri(part[4:])
+            else:
+                rest.append(part)
+        index = 0
+        if uri is not None:
+            found = self._namespace_index(uri)
+            index = found if found is not None else 0
+        nodeid = self._decode_nodeid_string(";".join(rest))
+        return ExpandedNodeId(
+            nodeid.Identifier,
+            index or nodeid.NamespaceIndex,
+            NamespaceUri=uri if index == 0 else None,
+            ServerIndex=server_index,
+        )
+
+    def decode_qualified_name(self, obj: Any) -> QualifiedName:
+        if isinstance(obj, dict):
+            return QualifiedName(obj.get("Name", ""), int(obj.get("Uri", 0)))
+        text = str(obj)
+        if text.startswith("nsu="):
+            uri, _, name = text[4:].partition(";")
+            found = self._namespace_index(_decode_uri(uri))
+            return QualifiedName(name, found if found is not None else 0)
+        match = re.match(r"^(\d+):(.*)$", text, re.DOTALL)
+        if match:
+            return QualifiedName(match.group(2), int(match.group(1)))
+        return QualifiedName(text, 0)
+
+    def decode_localized_text(self, obj: Any) -> LocalizedText:
+        if isinstance(obj, dict):
+            return LocalizedText(obj.get("Text") or None, obj.get("Locale") or None)
+        return LocalizedText(str(obj))
+
+    def decode_extension_object(self, obj: Any) -> Any:
+        if not isinstance(obj, dict):
+            return obj
+        type_id = obj.get("UaTypeId", obj.get("TypeId"))
+        if type_id is None:
+            return obj
+        nodeid = self.decode_nodeid(type_id)
+        body = obj.get("UaBody", obj.get("Body"))
+        encoding = int(obj.get("UaEncoding", obj.get("Encoding", 0)))
+        if encoding == 1:
+            return ExtensionObject(nodeid, uatypes.ByteString(base64.b64decode(body)))
+        cls = uatypes.extension_objects_by_datatype.get(nodeid)
+        if cls is None:
+            raise UaError(f"Unknown DataType for ExtensionObject: {nodeid}")
+        return self.decode_structure(cls, body if body is not None else obj)
+
+    def decode_structure(self, cls: type, obj: dict[str, Any]) -> Any:
+        kwargs: dict[str, Any] = {}
+        for fld in dataclasses.fields(cls):
+            if not fld.init or fld.name not in obj:
+                continue
+            kwargs[fld.name] = self.decode_field(str(fld.type), obj[fld.name])
+        return cls(**kwargs)
+
+    def decode_field(self, annotation: str, obj: Any) -> Any:
+        is_list, name = _resolve_annotation(annotation)
+        if obj is None:
+            return None
+        if is_list:
+            return [self._decode_typed(name, item) for item in obj]
+        return self._decode_typed(name, obj)
+
+    def _decode_typed(self, name: str, obj: Any) -> Any:
+        cls = _resolve_type(name)
+        if cls is None:
+            raise UaError(f"Unknown type for JSON decoding: {name}")
+        vt = _BUILTIN_BY_CLASS.get(cls)
+        if vt is not None:
+            return self.decode_builtin(vt, obj)
+        if isinstance(cls, type) and issubclass(cls, IntFlag):
+            return cls(int(obj))
+        if isinstance(cls, type) and issubclass(cls, IntEnum):
+            return cls(_decode_enum_value(obj))
+        if dataclasses.is_dataclass(cls) and isinstance(cls, type):
+            return self.decode_structure(cls, obj)
+        raise UaError(f"Cannot JSON decode type {name}")
+
+
+def _status_symbol(status: StatusCode) -> str | None:
+    name = status.name
+    if name and getattr(StatusCodes, name, None) == status.value:
+        return name
+    return None
+
+
+def _encode_float(value: float) -> Any:
+    if math.isnan(value):
+        return "NaN"
+    if math.isinf(value):
+        return "Infinity" if value > 0 else "-Infinity"
+    return value
+
+
+def _decode_float(obj: Any) -> float:
+    if isinstance(obj, str) and obj in _SPECIAL_FLOATS:
+        return _SPECIAL_FLOATS[obj]
+    return float(obj)
+
+
+def _decode_enum_value(obj: Any) -> int:
+    if isinstance(obj, str):
+        match = _ENUM_STRING.match(obj)
+        return int(match.group(1)) if match else int(obj)
+    return int(obj)
+
+
+def _encode_uri(uri: str) -> str:
+    return uri.replace("%", "%25").replace(";", "%3B")
+
+
+def _decode_uri(uri: str) -> str:
+    return uri.replace("%3B", ";").replace("%3b", ";").replace("%25", "%")
+
+
+def _identifier_string(nodeid: NodeId) -> str:
+    return NodeId(nodeid.Identifier, 0, nodeid.NodeIdType).to_string()
+
+
+def _flatten(value: Any) -> list[Any]:
+    result: list[Any] = []
+    for item in value:
+        if isinstance(item, (list, tuple)):
+            result.extend(_flatten(item))
+        else:
+            result.append(item)
+    return result
+
+
+def _reshape(values: list[Any], dims: list[int]) -> list[Any]:
+    if len(dims) == 1:
+        return values
+    step = len(values) // dims[0] if dims[0] else 0
+    return [_reshape(values[i * step : (i + 1) * step], dims[1:]) for i in range(dims[0])]
+
+
+def _looks_like_container(obj: dict[str, Any]) -> bool:
+    keys = {"UaType", "Type", "Value", "Body", "Dimensions", "Status", "SourceTimestamp", "ServerTimestamp"}
+    return bool(keys & obj.keys())
+
+
+def _guess_type(obj: Any) -> VariantType:
+    if isinstance(obj, bool):
+        return VariantType.Boolean
+    if isinstance(obj, int):
+        return VariantType.Int64
+    if isinstance(obj, float):
+        return VariantType.Double
+    if isinstance(obj, str):
+        return VariantType.String
+    if isinstance(obj, list) and obj:
+        return _guess_type(obj[0])
+    raise UaError(f"Cannot determine VariantType for JSON value: {obj!r}")
