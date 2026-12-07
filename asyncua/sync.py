@@ -1022,7 +1022,7 @@ class Server:
     def historize_node_data_change(
         self,
         node: SyncNode | list[SyncNode] | tuple[SyncNode, ...],
-        period: timedelta = timedelta(days=7),
+        period: timedelta | None = timedelta(days=7),
         count: int = 0,
     ) -> None: ...
 
@@ -1033,7 +1033,7 @@ class Server:
     def historize_node_event(
         self,
         node: SyncNode | list[SyncNode] | tuple[SyncNode, ...],
-        period: timedelta = timedelta(days=7),
+        period: timedelta | None = timedelta(days=7),
         count: int = 0,
     ) -> None: ...
 
