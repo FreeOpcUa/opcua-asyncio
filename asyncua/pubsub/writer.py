@@ -252,8 +252,6 @@ class WriterGroup(PubSubInformationModel):
     Configures a group of datasets writer
     """
 
-    _app: IPubSub | None = None
-
     uadp = True  # Currently only uadp is supported
 
     def __init__(self, cfg: WriterGroupDataType | None) -> None:
@@ -325,7 +323,7 @@ class WriterGroup(PubSubInformationModel):
         self._writer.append(writer)
         self._cfg.DataSetWriters.append(writer._cfg)
         if self._node is not None and self._server is not None:
-            await writer._init_information_model(self._node, self._server, self._app)
+            await writer._init_information_model(self._node, self._server, self._ps)
 
     def get_writer(self, name: String) -> DataSetWriter | None:
         return next((c for c in self._writer if c._cfg.Name == name), None)

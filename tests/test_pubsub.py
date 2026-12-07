@@ -595,3 +595,23 @@ def test_pubsub_from_configuration_registers_itself_on_its_connections() -> None
     ps = pubsub.PubSub(cfg)
 
     assert ps._con[0]._app is ps
+
+
+async def test_add_writer_links_the_writer_to_its_dataset(server: Server) -> None:
+    ps = pubsub.PubSub(server=server)
+    await ps.init_information_model()
+    pds = PublishedDataSet.Create(String("Linked dataset"), DataSetMeta.Create(String("Linked meta")))
+    await ps.add_published_dataset(pds)
+    con = _udp_connection("Connection with a linked writer")
+    await ps.add_connection(con)
+    group = pubsub.WriterGroup.new_uadp(name=String("Linked writer group"), writer_group_id=UInt16(7))
+    await con.add_writer_group(group)
+    writer = DataSetWriter.new_uadp(String("Linked writer"), String("Linked dataset"), UInt16(8))
+
+    await group.add_writer(writer)
+
+    assert pds._node is not None
+    linked = await pds._node.get_referenced_nodes(refs=NodeId(ObjectIds.DataSetToWriter))
+    assert writer._node in linked
+    await ps.remove_connection(String("Connection with a linked writer"))
+    await ps.remove_published_dataset(String("Linked dataset"))
