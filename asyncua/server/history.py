@@ -206,8 +206,8 @@ class HistoryDict(HistoryStorageInterface):
         start: datetime | None,
         end: datetime | None,
         nb_values: int,
-        evfilter: Any,
-    ) -> Any:
+        evfilter: ua.EventFilter,
+    ) -> tuple[list[Event], datetime | None]:
         cont = None
         if source_id not in self._events:
             _logger.warning(

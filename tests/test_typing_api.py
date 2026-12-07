@@ -2,7 +2,7 @@
 Static checks of the public API types. mypy checks this file with no error code disabled.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, assert_type
 
 from asyncua import Client, Node, Server, Subscription, sync, ua, uamethod
@@ -12,6 +12,7 @@ from asyncua.common.events import Event
 from asyncua.crypto.permission_rules import User, UserRole
 from asyncua.crypto.security_policies import SecurityPolicyBasic256Sha256
 from asyncua.server.event_generator import EventGenerator
+from asyncua.server.history import HistoryStorageInterface
 from asyncua.server.internal_server import InternalServer
 
 
@@ -198,7 +199,27 @@ async def check_security_policy(client: Client) -> None:
     await client.set_security(SecurityPolicyBasic256Sha256, "cert.der", "key.pem")
 
 
+class _ValueHistory(HistoryStorageInterface):
+    async def init(self) -> None:
+        pass
+
+    async def new_historized_node(self, node_id: ua.NodeId, period: timedelta | None, count: int = 0) -> None:
+        pass
+
+    async def save_node_value(self, node_id: ua.NodeId, datavalue: ua.DataValue) -> None:
+        pass
+
+    async def read_node_history(
+        self, node_id: ua.NodeId, start: datetime | None, end: datetime | None, nb_values: int
+    ) -> tuple[list[ua.DataValue], datetime | None]:
+        return [], None
+
+    async def stop(self) -> None:
+        pass
+
+
 def check_plugin_implementations() -> None:
+    Server().iserver.history_manager.set_storage(_ValueHistory())
     Server().set_security_policy([ua.SecurityPolicyType.NoSecurity], permission_ruleset=_Ruleset())
     sync.Server().set_security_policy([ua.SecurityPolicyType.NoSecurity], permission_ruleset=_Ruleset())
     Server(user_manager=_UserManager())

@@ -146,7 +146,7 @@ class HistorySQLite(HistoryStorageInterface):
         results = results[: self.max_history_data_response_size]
         return results, cont
 
-    async def new_historized_event(  # type: ignore[override]
+    async def new_historized_event(
         self, source_id: ua.NodeId, evtypes: list[Node], period: timedelta | None, count: int = 0
     ) -> None:
         # get all fields for the event type nodes
@@ -209,8 +209,8 @@ class HistorySQLite(HistoryStorageInterface):
         start: datetime | None,
         end: datetime | None,
         nb_values: int,
-        evfilter: Any,
-    ) -> tuple[list[Event], Any]:
+        evfilter: ua.EventFilter,
+    ) -> tuple[list[Event], datetime | None]:
         table = self._get_table_name(source_id)
         start_time, end_time, order, limit = self._get_bounds(start, end, nb_values)
         clauses, clauses_str = self._get_select_clauses(source_id, evfilter)
