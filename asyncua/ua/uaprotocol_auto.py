@@ -3850,7 +3850,7 @@ class AliasNameDataType:
     data_type = NodeId(ObjectIds.AliasNameDataType)
 
     AliasName: 'ua.QualifiedName' = field(default_factory=lambda: QualifiedName())
-    ReferencedNodes: 'list[ua.ExpandedNodeId]' = field(default_factory=list)
+    ReferencedNodes: 'list[ua.ExpandedNodeIdField]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -3871,7 +3871,7 @@ class AliasNameVerboseDataType:
     data_type = NodeId(ObjectIds.AliasNameVerboseDataType)
 
     AliasName: 'ua.QualifiedName' = field(default_factory=lambda: QualifiedName())
-    ReferencedNodes: 'list[ua.ExpandedNodeId]' = field(default_factory=list)
+    ReferencedNodes: 'list[ua.ExpandedNodeIdField]' = field(default_factory=list)
     ServerUris: 'list[ua.String]' = field(default_factory=list)
     AliasNameCategoryId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
 
@@ -4040,7 +4040,7 @@ class ReferenceDescriptionDataType:
     SourceNode: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     ReferenceType: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     IsForward: 'ua.Boolean' = True
-    TargetNode: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    TargetNode: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
 
 
 @dataclass(slots=True)
@@ -4058,7 +4058,7 @@ class ReferenceListEntryDataType:
 
     ReferenceType: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     IsForward: 'ua.Boolean' = True
-    TargetNode: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    TargetNode: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
 
 
 @dataclass(slots=True)
@@ -6684,13 +6684,13 @@ class AddNodesItem:
 
     data_type = NodeId(ObjectIds.AddNodesItem)
 
-    ParentNodeId: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    ParentNodeId: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     ReferenceTypeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
-    RequestedNewNodeId: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    RequestedNewNodeId: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     BrowseName: 'ua.QualifiedName' = field(default_factory=lambda: QualifiedName())
     NodeClass: 'ua.NodeClass' = field(default_factory=lambda:NodeClass.Unspecified)
     NodeAttributes: 'ua.ExtensionObjectField' = ExtensionObject()
-    TypeDefinition: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    TypeDefinition: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
 
 
 @dataclass(slots=True)
@@ -6788,7 +6788,7 @@ class AddReferencesItem:
     ReferenceTypeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     IsForward: 'ua.Boolean' = True
     TargetServerUri: 'ua.String' = None
-    TargetNodeId: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    TargetNodeId: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     TargetNodeClass: 'ua.NodeClass' = field(default_factory=lambda:NodeClass.Unspecified)
 
 
@@ -6937,7 +6937,7 @@ class DeleteReferencesItem:
     SourceNodeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     ReferenceTypeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     IsForward: 'ua.Boolean' = True
-    TargetNodeId: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    TargetNodeId: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     DeleteBidirectional: 'ua.Boolean' = True
 
 
@@ -7078,11 +7078,11 @@ class ReferenceDescription:
 
     ReferenceTypeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     IsForward: 'ua.Boolean' = True
-    NodeId: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    NodeId: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     BrowseName: 'ua.QualifiedName' = field(default_factory=lambda: QualifiedName())
     DisplayName: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
     NodeClass: 'ua.NodeClass' = field(default_factory=lambda:NodeClass.Unspecified)
-    TypeDefinition: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    TypeDefinition: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
 
 
 @dataclass(slots=True)
@@ -7260,7 +7260,7 @@ class BrowsePathTarget:
 
     data_type = NodeId(ObjectIds.BrowsePathTarget)
 
-    TargetId: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    TargetId: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     RemainingPathIndex: 'ua.Index' = 0
 
 
@@ -7512,7 +7512,7 @@ class NodeTypeDescription:
 
     data_type = NodeId(ObjectIds.NodeTypeDescription)
 
-    TypeDefinitionNode: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    TypeDefinitionNode: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     IncludeSubTypes: 'ua.Boolean' = True
     DataToReturn: 'list[ua.QueryDataDescription]' = field(default_factory=list)
 
@@ -7532,8 +7532,8 @@ class QueryDataSet:
 
     data_type = NodeId(ObjectIds.QueryDataSet)
 
-    NodeId: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
-    TypeDefinitionNode: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    NodeId: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
+    TypeDefinitionNode: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     Values: 'list[ua.Variant]' = field(default_factory=list)
 
 

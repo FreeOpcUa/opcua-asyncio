@@ -812,6 +812,11 @@ class ExpandedNodeId(NodeId):
 _set_namespace_uri = ExpandedNodeId.__dict__["NamespaceUri"].__set__
 _set_server_index = ExpandedNodeId.__dict__["ServerIndex"].__set__
 
+if TYPE_CHECKING:
+    ExpandedNodeIdField: TypeAlias = NodeId | ExpandedNodeId
+else:
+    ExpandedNodeIdField = ExpandedNodeId
+
 
 @dataclass(init=False, order=True, slots=True)
 class QualifiedName:

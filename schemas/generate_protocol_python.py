@@ -22,7 +22,7 @@ IgnoredStructs = [
     "RelativePathElement",
 ]
 NullDateTimeFields = [("ViewDescription", "Timestamp")]
-FieldTypeAliases = {"ExtensionObject": "ExtensionObjectField"}
+FieldTypeAliases = {"ExtensionObject": "ExtensionObjectField", "ExpandedNodeId": "ExpandedNodeIdField"}
 
 
 class CodeGenerator:
