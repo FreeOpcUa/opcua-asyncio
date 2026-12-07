@@ -438,7 +438,7 @@ class UadpDataSetDeltaDataValue:
 @dataclass
 class UadpDataSetDeltaRaw:
     Header: UadpDataSetMessageHeader = field(default_factory=UadpDataSetMessageHeader)
-    Data: list[DeltaRaw] = field(default_factory=bytes)
+    Data: list[DeltaRaw] = field(default_factory=list)
 
     def message_to_binary(self) -> bytes:
         raise NotImplementedError("Raw Message is not implemented!")
