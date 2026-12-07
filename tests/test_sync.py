@@ -4,6 +4,7 @@ import threading
 from concurrent.futures import Future
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -251,7 +252,7 @@ async def test_sync_server_creating_shelf_files_works(tloop: ThreadLoop, tmp_pat
 
 class MySubHandler:
     def __init__(self):
-        self.future = Future()
+        self.future: Future[Any] = Future()
 
     def reset(self):
         self.future = Future()

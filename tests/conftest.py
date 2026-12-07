@@ -21,7 +21,7 @@ from .util_enum_struct import add_server_custom_enum_struct
 
 RETRY = 20
 SLEEP = 0.4
-PORTS_USED = set()
+PORTS_USED: set[int] = set()
 Opc = namedtuple("Opc", ["opc", "server"])
 
 

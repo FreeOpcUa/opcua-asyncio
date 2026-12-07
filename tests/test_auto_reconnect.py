@@ -165,7 +165,7 @@ async def test_session_reactivated_after_reconnect() -> None:
         await variable.write_value(42)
         loop = asyncio.get_event_loop()
         deadline = loop.time() + 3.0
-        seen = []
+        seen: list[Any] = []
         while 42 not in seen:
             if loop.time() > deadline:
                 raise AssertionError(f"Never saw the post-reconnect write (saw {seen})")
@@ -334,7 +334,7 @@ async def test_subscription_recreated_when_transfer_fails() -> None:
 
         await variable.write_value(7)
         deadline = loop.time() + 3.0
-        seen = []
+        seen: list[Any] = []
         while 7 not in seen:
             if loop.time() > deadline:
                 raise AssertionError(f"Never saw the post-recreate write (saw {seen})")
@@ -362,6 +362,7 @@ async def test_republish_returns_buffered_notification() -> None:
         await sub.next_event(timeout=3.0)
 
         srv_sub = next(iter(srv.iserver.isession.subscription_service.subscriptions.values()))
+        assert sub.subscription_id is not None
         fake_seq = 9999
         fake_msg = ua.NotificationMessage()
         fake_msg.SequenceNumber = fake_seq

@@ -395,9 +395,9 @@ async def where_clause_from_evtype(evtypes: Sequence["Node"]) -> ua.ContentFilte
 
 async def select_event_attributes_from_type_node(
     node: "Node",
-    attributeSelector: Callable[["Node"], Coroutine[Any, Any, list[Any]]],
-) -> list[Any] | None:
-    attributes: list[Any] = []
+    attributeSelector: Callable[["Node"], Coroutine[Any, Any, list["Node"]]],
+) -> list["Node"] | None:
+    attributes: list["Node"] = []
     curr_node = node
     while True:
         attributes.extend(await attributeSelector(curr_node))
@@ -410,15 +410,15 @@ async def select_event_attributes_from_type_node(
     return attributes
 
 
-async def get_event_properties_from_type_node(node: "Node") -> list[Any] | None:
+async def get_event_properties_from_type_node(node: "Node") -> list["Node"] | None:
     return await select_event_attributes_from_type_node(node, lambda n: n.get_properties())
 
 
-async def get_event_variables_from_type_node(node: "Node") -> list[Any] | None:
+async def get_event_variables_from_type_node(node: "Node") -> list["Node"] | None:
     return await select_event_attributes_from_type_node(node, lambda n: n.get_variables())
 
 
-async def get_event_objects_from_type_node(node: "Node") -> list[Any] | None:
+async def get_event_objects_from_type_node(node: "Node") -> list["Node"] | None:
     return await select_event_attributes_from_type_node(
         node, lambda n: n.get_children(refs=ua.NodeIds.HasComponent, nodeclassmask=ua.NodeClass.Object)
     )

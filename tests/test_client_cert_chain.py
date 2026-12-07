@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from enum import Enum
 from pathlib import Path
 
@@ -37,7 +37,7 @@ class PrivateKeys(Enum):
 
 
 @pytest.fixture()
-async def _server(request) -> Iterator[None]:
+async def _server(request) -> AsyncIterator[None]:
     srv = Server()
     await srv.init()
     srv.set_security_policy([ua.SecurityPolicyType.Basic256Sha256_SignAndEncrypt])

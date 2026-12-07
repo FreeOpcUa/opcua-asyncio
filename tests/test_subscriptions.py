@@ -2,6 +2,7 @@ import asyncio
 from asyncio import Future, TimeoutError, sleep, wait_for
 from copy import copy
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from pytest_mock import MockerFixture
@@ -24,7 +25,7 @@ class MySubHandler:
     """
 
     def __init__(self):
-        self.future = Future()
+        self.future: Future[Any] = Future()
 
     def reset(self):
         self.future = Future()
@@ -752,6 +753,7 @@ async def test_subscribe_events_to_wrong_node(opc):
 async def test_get_event_attributes_from_type_node_BaseEvent(opc):
     etype = opc.opc.get_node(ua.NodeIds.BaseEventType)
     properties = await asyncua.common.events.get_event_properties_from_type_node(etype)
+    assert properties is not None
     for child in await etype.get_properties():
         assert child in properties
 
@@ -899,6 +901,7 @@ async def test_get_event_from_type_node_CustomEvent(opc):
         [("PropertyNum", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
     properties = await asyncua.common.events.get_event_properties_from_type_node(etype)
+    assert properties is not None
     for child in await opc.opc.get_node(ua.NodeIds.BaseEventType).get_properties():
         assert child in properties
     for child in await opc.opc.get_node(ua.NodeIds.AuditEventType).get_properties():
