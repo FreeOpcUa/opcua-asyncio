@@ -29,12 +29,12 @@ async def main():
     etype = await server.create_custom_event_type(
         2,
         "MyFirstEvent",
-        ua.ObjectIds.BaseEventType,
+        ua.NodeIds.BaseEventType,
         [("MyNumericProperty", ua.VariantType.Float), ("MyStringProperty", ua.VariantType.String)],
     )
     # create second event
     etype2 = await server.create_custom_event_type(
-        2, "MySecondEvent", ua.ObjectIds.BaseEventType, [("MyOtherProperty", ua.VariantType.Float)]
+        2, "MySecondEvent", ua.NodeIds.BaseEventType, [("MyOtherProperty", ua.VariantType.Float)]
     )
 
     # get an event generator for the myobj node which generates custom events

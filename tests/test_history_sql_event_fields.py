@@ -34,7 +34,7 @@ async def test_event_type_with_variable_is_stored(sqlite_server: Server) -> None
     etype = await srv._create_custom_type(
         idx,
         "MachineEventType",
-        ua.ObjectIds.BaseEventType,
+        ua.NodeIds.BaseEventType,
         [("Station", ua.VariantType.String)],
         [("Temperature", ua.VariantType.Double)],
         [],

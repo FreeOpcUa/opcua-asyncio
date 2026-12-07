@@ -692,7 +692,7 @@ async def test_xml_enum_fields(opc, tmpdir):
 
 
 async def test_xml_custom_uint32(opc, tmpdir):
-    # t = opc.opc.nodes. create_custom_data_type(2, 'MyCustomUint32', ua.ObjectIds.UInt32)
+    # t = opc.opc.nodes. create_custom_data_type(2, 'MyCustomUint32', ua.NodeIds.UInt32)
     t = await opc.opc.get_node(ua.NodeIds.UInt32).add_data_type(2, "MyCustomUint32")
     o = await opc.opc.nodes.objects.add_variable(
         2, "xmlcustomunit32", 0, varianttype=ua.VariantType.UInt32, datatype=t.nodeid

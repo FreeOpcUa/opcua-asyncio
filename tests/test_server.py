@@ -488,7 +488,7 @@ async def test_create_custom_data_type_object_id(server):
     type = await server.create_custom_data_type(
         2,
         "MyDataType",
-        ua.ObjectIds.BaseDataType,
+        ua.NodeIds.BaseDataType,
         [("PropertyNum", ua.VariantType.Int32), ("PropertyString", ua.VariantType.String)],
     )
     await check_custom_type(type, ua.ObjectIds.BaseDataType, server, ua.NodeClass.DataType)
@@ -498,7 +498,7 @@ async def test_create_custom_event_type_object_id(server):
     type = await server.create_custom_event_type(
         2,
         "MyEvent",
-        ua.ObjectIds.BaseEventType,
+        ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Int32), ("PropertyString", ua.VariantType.String)],
     )
     await check_custom_type(type, ua.ObjectIds.BaseEventType, server)
@@ -516,7 +516,7 @@ async def test_create_custom_object_type_object_id(server):
     ]
     methods = [("MyMethod", func, [ua.Argument.scalar(ua.NodeIds.Int64)], [ua.Argument.scalar(ua.NodeIds.Boolean)])]
     node_type = await server.create_custom_object_type(
-        2, "MyObjectType", ua.ObjectIds.BaseObjectType, properties, variables, methods
+        2, "MyObjectType", ua.NodeIds.BaseObjectType, properties, variables, methods
     )
     await check_custom_type(node_type, ua.ObjectIds.BaseObjectType, server)
     variables = await node_type.get_variables()
@@ -544,7 +544,7 @@ async def test_create_custom_variable_type_object_id(server):
     type = await server.create_custom_variable_type(
         2,
         "MyVariableType",
-        ua.ObjectIds.BaseVariableType,
+        ua.NodeIds.BaseVariableType,
         [("PropertyNum", ua.VariantType.Int32), ("PropertyString", ua.VariantType.String)],
     )
     await check_custom_type(type, ua.ObjectIds.BaseVariableType, server, ua.NodeClass.VariableType)
@@ -561,22 +561,11 @@ async def test_create_custom_event_type_node_id(server):
     await server.delete_nodes([etype])
 
 
-async def test_create_custom_event_type_node(server):
-    etype = await server.create_custom_event_type(
-        2,
-        "MyEvent1",
-        asyncua.Node(server.iserver.isession, ua.NodeIds.BaseEventType),
-        [("PropertyNum", ua.VariantType.Int32), ("PropertyString", ua.VariantType.String)],
-    )
-    await check_custom_type(etype, ua.ObjectIds.BaseEventType, server)
-    await server.delete_nodes([etype])
-
-
 async def test_get_event_from_type_node_custom_event(server):
     etype = await server.create_custom_event_type(
         2,
         "MyEvent2",
-        ua.ObjectIds.BaseEventType,
+        ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Int32), ("PropertyString", ua.VariantType.String)],
     )
     ev = await asyncua.common.events.get_event_obj_from_type_node(etype)
@@ -590,7 +579,7 @@ async def test_eventgenerator_custom_event(server):
     etype = await server.create_custom_event_type(
         2,
         "MyEvent3",
-        ua.ObjectIds.BaseEventType,
+        ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Int32), ("PropertyString", ua.VariantType.String)],
     )
     evgen = await server.get_event_generator(etype, ua.ObjectIds.Server)
@@ -609,7 +598,7 @@ async def test_eventgenerator_custom_event_with_variables(server):
         ("VariableString", ua.VariantType.String),
         ("MyEnumVar", ua.VariantType.Int32, ua.NodeIds.ApplicationType),
     ]
-    etype = await server.create_custom_object_type(2, "MyEvent33", ua.ObjectIds.BaseEventType, properties, variables)
+    etype = await server.create_custom_object_type(2, "MyEvent33", ua.NodeIds.BaseEventType, properties, variables)
     evgen = await server.get_event_generator(etype, ua.ObjectIds.Server)
     check_eventgenerator_custom_event(evgen, etype, server)
     await check_eventgenerator_source_server(evgen, server)
@@ -622,11 +611,11 @@ async def test_eventgenerator_double_custom_event(server):
     event1 = await server.create_custom_event_type(
         3,
         "MyEvent4",
-        ua.ObjectIds.BaseEventType,
+        ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Int32), ("PropertyString", ua.VariantType.String)],
     )
     event2 = await server.create_custom_event_type(
-        4, "MyEvent5", event1, [("PropertyBool", ua.VariantType.Boolean), ("PropertyInt", ua.VariantType.Int32)]
+        4, "MyEvent5", event1.nodeid, [("PropertyBool", ua.VariantType.Boolean), ("PropertyInt", ua.VariantType.Int32)]
     )
     evgen = await server.get_event_generator(event2, ua.ObjectIds.Server)
     check_eventgenerator_custom_event(evgen, event2, server)
@@ -646,7 +635,7 @@ async def test_eventgenerator_custom_event_my_object(server):
     etype = await server.create_custom_event_type(
         2,
         "MyEvent6",
-        ua.ObjectIds.BaseEventType,
+        ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Int32), ("PropertyString", ua.VariantType.String)],
     )
 

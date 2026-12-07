@@ -11,7 +11,7 @@ import socket
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import ParseResult, urlparse
 
 from asyncua import ua
@@ -39,18 +39,7 @@ from .internal_server import InternalServer
 from .reverse_connect import ReverseConnectConfig, ReverseConnectManager
 from .user_managers import UserManager
 
-if TYPE_CHECKING:
-    from .internal_session import InternalSession
-
 _logger = logging.getLogger(__name__)
-
-
-def _get_node(isession: InternalSession, whatever: Node | ua.NodeId | int) -> Node:
-    if isinstance(whatever, Node):
-        return whatever
-    if isinstance(whatever, ua.NodeId):
-        return Node(isession, whatever)
-    return Node(isession, ua.NodeId(whatever))
 
 
 class Server:
@@ -664,13 +653,13 @@ class Server:
         self,
         idx: int,
         name: str,
-        basetype: ua.NodeId | int = ua.ObjectIds.BaseDataType,
+        basetype: ua.NodeId = ua.NodeIds.BaseDataType,
         properties: list[tuple] | None = None,
         description: str | None = None,
     ) -> Node:
         if properties is None:
             properties = []
-        base_t = _get_node(self.iserver.isession, basetype)
+        base_t = self.get_node(basetype)
 
         custom_t = await base_t.add_data_type(idx, name, description)
         for prop in properties:
@@ -686,7 +675,7 @@ class Server:
         self,
         idx: int,
         name: str,
-        basetype: ua.NodeId | int = ua.ObjectIds.BaseEventType,
+        basetype: ua.NodeId = ua.NodeIds.BaseEventType,
         properties: list[tuple] | None = None,
     ) -> Node:
         if properties is None:
@@ -697,7 +686,7 @@ class Server:
         self,
         idx: int,
         name: str,
-        basetype: ua.NodeId | int = ua.ObjectIds.BaseObjectType,
+        basetype: ua.NodeId = ua.NodeIds.BaseObjectType,
         properties: list[tuple] | None = None,
         variables: list[tuple] | None = None,
         methods: list[tuple] | None = None,
@@ -717,7 +706,7 @@ class Server:
         self,
         idx: int,
         name: str,
-        basetype: ua.NodeId | int = ua.ObjectIds.BaseVariableType,
+        basetype: ua.NodeId = ua.NodeIds.BaseVariableType,
         properties: list[tuple] | None = None,
         variables: list[tuple] | None = None,
         methods: list[tuple] | None = None,
@@ -728,7 +717,7 @@ class Server:
             variables = []
         if methods is None:
             methods = []
-        base_t = _get_node(self.iserver.isession, basetype)
+        base_t = self.get_node(basetype)
         custom_t = await base_t.add_variable_type(idx, name, await base_t.read_data_type())
         return await self._add_custom_type_children(custom_t, idx, properties, variables, methods)
 
@@ -736,12 +725,12 @@ class Server:
         self,
         idx: int,
         name: str,
-        basetype: ua.NodeId | int,
+        basetype: ua.NodeId,
         properties: list[tuple],
         variables: list[tuple],
         methods: list[tuple],
     ) -> Node:
-        base_t = _get_node(self.iserver.isession, basetype)
+        base_t = self.get_node(basetype)
         custom_t = await base_t.add_object_type(idx, name)
         return await self._add_custom_type_children(custom_t, idx, properties, variables, methods)
 

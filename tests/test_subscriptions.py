@@ -881,7 +881,7 @@ async def test_default_filter_selects_custom_event_fields(opc):
     etype = await opc.server.create_custom_event_type(
         2,
         "MyDefaultFilterEvent",
-        ua.ObjectIds.AlarmConditionType,
+        ua.NodeIds.AlarmConditionType,
         [("PropertyNum", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
     paths = _clause_paths(await asyncua.common.events.get_default_filter_from_event_type([etype]))
@@ -895,7 +895,7 @@ async def test_get_event_from_type_node_CustomEvent(opc):
     etype = await opc.server.create_custom_event_type(
         2,
         "MyEvent",
-        ua.ObjectIds.AuditEventType,
+        ua.NodeIds.AuditEventType,
         [("PropertyNum", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
     properties = await asyncua.common.events.get_event_properties_from_type_node(etype)
@@ -992,7 +992,7 @@ async def test_events_CustomEvent(opc):
     etype = await opc.server.create_custom_event_type(
         2,
         "MyEvent",
-        ua.ObjectIds.BaseEventType,
+        ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
     evgen = await opc.server.get_event_generator(etype)
@@ -1027,7 +1027,7 @@ async def test_events_CustomEvent_CustomFilter(opc):
     etype = await opc.server.create_custom_event_type(
         2,
         "MyEventCustom",
-        ua.ObjectIds.ProgramTransitionAuditEventType,
+        ua.NodeIds.ProgramTransitionAuditEventType,
         [("NodeId", ua.VariantType.NodeId), ("PropertyString", ua.VariantType.String)],
     )
     # Create Custom Event filter including AttributeId.NodeId
@@ -1090,7 +1090,7 @@ async def test_events_CustomEvent_MyObject(opc):
     etype = await opc.server.create_custom_event_type(
         2,
         "MyEvent",
-        ua.ObjectIds.BaseEventType,
+        ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
     evgen = await opc.server.get_event_generator(etype, emitting_node=o)
@@ -1125,14 +1125,14 @@ async def test_several_different_events(opc):
     etype1 = await opc.server.create_custom_event_type(
         2,
         "MyEvent1",
-        ua.ObjectIds.BaseEventType,
+        ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
     evgen1 = await opc.server.get_event_generator(etype1, o)
     etype2 = await opc.server.create_custom_event_type(
         2,
         "MyEvent2",
-        ua.ObjectIds.BaseEventType,
+        ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
     evgen2 = await opc.server.get_event_generator(etype2, o)
@@ -1176,21 +1176,21 @@ async def test_several_different_events_2(opc):
     etype1 = await opc.server.create_custom_event_type(
         2,
         "MyEvent1",
-        ua.ObjectIds.BaseEventType,
+        ua.NodeIds.BaseEventType,
         [("PropertyNum", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
     evgen1 = await opc.server.get_event_generator(etype1, o)
     etype2 = await opc.server.create_custom_event_type(
         2,
         "MyEvent2",
-        ua.ObjectIds.BaseEventType,
+        ua.NodeIds.BaseEventType,
         [("PropertyNum2", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
     evgen2 = await opc.server.get_event_generator(etype2, o)
     etype3 = await opc.server.create_custom_event_type(
         2,
         "MyEvent3",
-        ua.ObjectIds.BaseEventType,
+        ua.NodeIds.BaseEventType,
         [("PropertyNum3", ua.VariantType.Float), ("PropertyString", ua.VariantType.String)],
     )
     evgen3 = await opc.server.get_event_generator(etype3, o)

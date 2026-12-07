@@ -23,7 +23,7 @@ async def main():
     etype = await server.create_custom_event_type(
         idx,
         "MyFirstEvent",
-        ua.ObjectIds.BaseEventType,
+        ua.NodeIds.BaseEventType,
         [("MyNumericProperty", ua.VariantType.Float), ("MyStringProperty", ua.VariantType.String)],
     )
     myevgen = await server.get_event_generator(etype, myobj)
