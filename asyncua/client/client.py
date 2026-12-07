@@ -1389,7 +1389,7 @@ class Client:
         return uries.index(uri)
 
     async def delete_nodes(
-        self, nodes: Iterable[Node], recursive: bool = False
+        self, nodes: Sequence[Node], recursive: bool = False
     ) -> tuple[list[Node], list[ua.StatusCode]]:
         return await delete_nodes(self.uaclient.session, nodes, recursive)
 
@@ -1469,7 +1469,7 @@ class Client:
         _logger.warning("Deprecated since spec 1.04, call load_data_type_definitions")
         return await load_enums(self)
 
-    async def register_nodes(self, nodes: Iterable[Node]) -> list[Node]:
+    async def register_nodes(self, nodes: Sequence[Node]) -> list[Node]:
         """
         Register nodes for faster read and write access (if supported by server)
         Rmw: This call modifies the nodeid of the nodes, the original nodeid is
@@ -1482,7 +1482,7 @@ class Client:
             node.nodeid = nodeid
         return list(nodes)
 
-    async def unregister_nodes(self, nodes: Iterable[Node]) -> None:
+    async def unregister_nodes(self, nodes: Sequence[Node]) -> None:
         """
         Unregister nodes
         """
@@ -1495,7 +1495,7 @@ class Client:
             node.basenodeid = None
 
     async def read_attributes(
-        self, nodes: Iterable[Node], attr: ua.AttributeIds = ua.AttributeIds.Value
+        self, nodes: Sequence[Node], attr: ua.AttributeIds = ua.AttributeIds.Value
     ) -> list[ua.DataValue]:
         """
         Read the attributes of multiple nodes.
@@ -1503,7 +1503,7 @@ class Client:
         nodeids = [node.nodeid for node in nodes]
         return await self.uaclient.read_attributes(nodeids, attr)
 
-    async def read_values(self, nodes: Iterable[Node]) -> list[Any]:
+    async def read_values(self, nodes: Sequence[Node]) -> list[Any]:
         """
         Read the value of multiple nodes in one ua call.
         An item is the value, or a `UaStatusCodeError` object where that read failed.
@@ -1529,7 +1529,7 @@ class Client:
     get_values = read_values  # legacy compatibility
     set_values = write_values  # legacy compatibility
 
-    async def browse_nodes(self, nodes: Iterable[Node]) -> list[tuple[Node, ua.BrowseResult]]:
+    async def browse_nodes(self, nodes: Sequence[Node]) -> list[tuple[Node, ua.BrowseResult]]:
         """
         Browses multiple nodes in one ua call
         returns a List of Tuples(Node, BrowseResult)

@@ -538,7 +538,7 @@ def _guess_datatype(variant: ua.Variant) -> ua.NodeId:
 
 async def delete_nodes(
     session: AbstractSession,
-    nodes: Iterable[asyncua.Node],
+    nodes: Sequence[asyncua.Node],
     recursive: bool = False,
     delete_target_references: bool = True,
 ) -> tuple[list[asyncua.Node], list[ua.StatusCode]]:

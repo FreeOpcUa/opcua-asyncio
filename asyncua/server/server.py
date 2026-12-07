@@ -8,7 +8,7 @@ import asyncio
 import logging
 import math
 import socket
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -816,7 +816,7 @@ class Server:
         await self.export_xml(nodes, path, export_values=export_values)
 
     async def delete_nodes(
-        self, nodes: Iterable[Node], recursive: bool = False
+        self, nodes: Sequence[Node], recursive: bool = False
     ) -> tuple[list[Node], list[ua.StatusCode]]:
         return await delete_nodes(self.iserver.isession, nodes, recursive)
 
@@ -945,7 +945,7 @@ class Server:
         return self.iserver.read_attribute_value(nodeid, attr)
 
     async def read_attributes(
-        self, nodes: Iterable[Node], attr: ua.AttributeIds = ua.AttributeIds.Value
+        self, nodes: Sequence[Node], attr: ua.AttributeIds = ua.AttributeIds.Value
     ) -> list[ua.DataValue]:
         """
         directly read the attributes of multiple nodes.
