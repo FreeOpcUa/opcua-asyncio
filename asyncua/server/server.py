@@ -25,7 +25,7 @@ from ..common.node import Node
 from ..common.shortcuts import Shortcuts
 from ..common.structures import load_enums, load_type_definitions
 from ..common.structures104 import load_data_type_definitions
-from ..common.subscription import Subscription
+from ..common.subscription import Subscription, SubscriptionHandler
 from ..common.ua_utils import get_nodes_of_namespace
 from ..common.xmlexporter import XmlExporter
 from ..common.xmlimporter import XmlImporter
@@ -590,10 +590,13 @@ class Server:
     async def create_subscription(
         self,
         period: float,
-        handler: Any = None,
+        handler: SubscriptionHandler | None = None,
         *,
         queue_maxsize: int = 1000,
     ) -> Subscription:
+        """
+        Create a subscription; without a handler, iterate the subscription to receive its notifications.
+        """
         params = ua.CreateSubscriptionParameters()
         params.RequestedPublishingInterval = period
         params.RequestedLifetimeCount = 3000
@@ -601,6 +604,15 @@ class Server:
         params.MaxNotificationsPerPublish = 0
         params.PublishingEnabled = True
         params.Priority = 0
+        return await self.create_subscription_with_params(params, handler, queue_maxsize=queue_maxsize)
+
+    async def create_subscription_with_params(
+        self,
+        params: ua.CreateSubscriptionParameters,
+        handler: SubscriptionHandler | None = None,
+        *,
+        queue_maxsize: int = 1000,
+    ) -> Subscription:
         subscription = Subscription(
             self.iserver.isession,
             params,

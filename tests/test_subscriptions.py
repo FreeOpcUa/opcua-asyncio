@@ -1396,7 +1396,7 @@ async def test_timeout_publish(opc, mocker):
 async def test_subscription_lifetime_count_is_clamped(opc):
     """Server must cap RequestedLifetimeCount so an orphaned subscription cannot live forever."""
     cap = opc.server.iserver.max_lifetime_count
-    sub = await opc.opc.create_subscription(
+    sub = await opc.opc.create_subscription_with_params(
         ua.CreateSubscriptionParameters(
             RequestedPublishingInterval=100,
             RequestedLifetimeCount=cap * 100,
@@ -1530,3 +1530,20 @@ async def test_recreate_does_not_adopt_items_of_a_failing_call():
 
     assert sub._monitored_items == {}
     assert session.recreated_with in ([], [[]])
+
+
+async def test_create_subscription_with_params(opc):
+    params = ua.CreateSubscriptionParameters(
+        RequestedPublishingInterval=100,
+        RequestedLifetimeCount=3000,
+        RequestedMaxKeepAliveCount=10,
+        MaxNotificationsPerPublish=0,
+        PublishingEnabled=True,
+        Priority=0,
+    )
+    sub = await opc.opc.create_subscription_with_params(params)
+    try:
+        assert sub.subscription_id is not None
+        assert sub.parameters is params
+    finally:
+        await sub.delete()

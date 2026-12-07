@@ -12,13 +12,14 @@ from sortedcontainers import SortedDict  # type: ignore
 
 from asyncua import Client, Node, ua
 from asyncua.client.ua_client import UaClientState
+from asyncua.common.subscription import SubscriptionHandler
 from asyncua.ua.uaerrors import BadSessionClosed, BadSessionNotActivated
 
 from ...crypto.security_policies import SecurityPolicy
 from ...crypto.uacrypto import CertProperties
 from .common import ClientNotFound, event_wait
 from .reconciliator import Reconciliator
-from .virtual_subscription import TypeSubHandler, VirtualSubscription
+from .virtual_subscription import VirtualSubscription
 
 _logger = logging.getLogger(__name__)
 
@@ -236,7 +237,7 @@ class HaClient:
     ) -> None:
         self.security_config = HaSecurityConfig(policy, certificate, private_key, server_certificate, mode)
 
-    async def create_subscription(self, period: int, handler: TypeSubHandler) -> str:
+    async def create_subscription(self, period: int, handler: SubscriptionHandler) -> str:
         async with self._ideal_map_lock:
             sub_name = next(self._gen_sub)
             for client in self.clients:

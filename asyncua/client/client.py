@@ -1262,7 +1262,7 @@ class Client:
 
     async def create_subscription(
         self,
-        period: ua.CreateSubscriptionParameters | float,
+        period: float,
         handler: SubscriptionHandler | None = None,
         publishing: bool = True,
         *,
@@ -1285,21 +1285,29 @@ class Client:
 
           `queue_maxsize` bounds the internal buffer.
 
-        :param period: Either a publishing interval in milliseconds or a
-            `CreateSubscriptionParameters` instance.
+        :param period: Publishing interval in milliseconds.
         :param handler: Optional callback handler. If None, iterator mode.
         :param queue_maxsize: Iterator-mode queue bound (default 1000).
         """
-        if isinstance(period, ua.CreateSubscriptionParameters):
-            params = period
-        else:
-            params = ua.CreateSubscriptionParameters()
-            params.RequestedPublishingInterval = period
-            params.RequestedLifetimeCount = 10000
-            params.RequestedMaxKeepAliveCount = self.get_keepalive_count(period)
-            params.MaxNotificationsPerPublish = 10000
-            params.PublishingEnabled = publishing
-            params.Priority = 0
+        params = ua.CreateSubscriptionParameters()
+        params.RequestedPublishingInterval = period
+        params.RequestedLifetimeCount = 10000
+        params.RequestedMaxKeepAliveCount = self.get_keepalive_count(period)
+        params.MaxNotificationsPerPublish = 10000
+        params.PublishingEnabled = publishing
+        params.Priority = 0
+        return await self.create_subscription_with_params(params, handler, queue_maxsize=queue_maxsize)
+
+    async def create_subscription_with_params(
+        self,
+        params: ua.CreateSubscriptionParameters,
+        handler: SubscriptionHandler | None = None,
+        *,
+        queue_maxsize: int = 1000,
+    ) -> Subscription:
+        """
+        Create a subscription with explicit parameters; see create_subscription for the handler and iterator modes.
+        """
         subscription = Subscription(
             self.uaclient.session,
             params,

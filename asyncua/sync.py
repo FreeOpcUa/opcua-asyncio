@@ -376,15 +376,16 @@ class Client:
     @syncmethod
     def load_enums(self) -> dict[str, type]: ...
 
-    def create_subscription(
-        self,
-        period: ua.CreateSubscriptionParameters | float,
-        handler: Any = None,
-        publishing: bool = True,
+    def create_subscription(self, period: float, handler: Any = None, publishing: bool = True) -> Subscription:
+        wrapped = _SubHandler(self.tloop, handler) if handler is not None else None
+        aio_sub = self.tloop.post(self.aio_obj.create_subscription(period, wrapped, publishing))
+        return Subscription(self.tloop, aio_sub)
+
+    def create_subscription_with_params(
+        self, params: ua.CreateSubscriptionParameters, handler: Any = None
     ) -> Subscription:
         wrapped = _SubHandler(self.tloop, handler) if handler is not None else None
-        coro = self.aio_obj.create_subscription(period, wrapped, publishing)
-        aio_sub = self.tloop.post(coro)
+        aio_sub = self.tloop.post(self.aio_obj.create_subscription_with_params(params, wrapped))
         return Subscription(self.tloop, aio_sub)
 
     def get_subscription_revised_params(
@@ -810,14 +811,16 @@ class Server:
     ) -> None:
         self.aio_obj.set_attribute_value_callback(nodeid, callback, attr)
 
-    def create_subscription(
-        self,
-        period: ua.CreateSubscriptionParameters | float,
-        handler: Any = None,
+    def create_subscription(self, period: float, handler: Any = None) -> Subscription:
+        wrapped = _SubHandler(self.tloop, handler) if handler is not None else None
+        aio_sub = self.tloop.post(self.aio_obj.create_subscription(period, wrapped))
+        return Subscription(self.tloop, aio_sub)
+
+    def create_subscription_with_params(
+        self, params: ua.CreateSubscriptionParameters, handler: Any = None
     ) -> Subscription:
         wrapped = _SubHandler(self.tloop, handler) if handler is not None else None
-        coro = self.aio_obj.create_subscription(period, wrapped)
-        aio_sub = self.tloop.post(coro)
+        aio_sub = self.tloop.post(self.aio_obj.create_subscription_with_params(params, wrapped))
         return Subscription(self.tloop, aio_sub)
 
 

@@ -520,7 +520,7 @@ async def test_stale_watchdog_recreates_subscription() -> None:
     client._stale_check_interval = 0.1
     await client.connect(auto_reconnect=True, reconnect_max_delay=0.5, reconnect_request_timeout=5.0)
     try:
-        sub = await client.create_subscription(_short_keepalive_params())
+        sub = await client.create_subscription_with_params(_short_keepalive_params())
         await sub.subscribe_data_change(client.get_node(variable.nodeid))
         # Wait for the first publish to arrive so last_publish_at is set.
         loop = asyncio.get_event_loop()
@@ -565,7 +565,7 @@ async def test_stale_watchdog_escalates_to_reconnect_on_recreate_failure() -> No
     client._stale_check_interval = 0.1
     await client.connect(auto_reconnect=True, reconnect_max_delay=0.5, reconnect_request_timeout=5.0)
     try:
-        sub = await client.create_subscription(_short_keepalive_params())
+        sub = await client.create_subscription_with_params(_short_keepalive_params())
         await sub.subscribe_data_change(client.get_node(variable.nodeid))
         loop = asyncio.get_event_loop()
         deadline = loop.time() + 2.0
