@@ -492,10 +492,10 @@ def test_sync_argument_and_result_conversion(server):
     node = server.nodes.objects
     primitives = [1, 2.5, "a", None, True, b"x"]
 
-    args, kwargs = _to_async((primitives, (1, 2), [node, 3], [[node], (4,)], (node,)), {"n": node})
+    args, kwargs = _to_async((primitives, (1, 2), [node, 3], [[node], (4,)], (node,)), {"nodes": [node], "n": node})
     assert args == [primitives, (1, 2), [node.aio_obj, 3], [[node.aio_obj], (4,)], (node.aio_obj,)]
     assert args[0] is not primitives
-    assert kwargs == {"n": node.aio_obj}
+    assert kwargs == {"nodes": [node.aio_obj], "n": node.aio_obj}
 
     assert _to_sync(server.tloop, (1, 2)) == (1, 2)
     assert _to_sync(server.tloop, primitives) is not primitives

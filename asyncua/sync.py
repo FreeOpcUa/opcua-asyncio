@@ -108,8 +108,7 @@ def _arg_to_async(arg: Any) -> Any:
 
 
 def _to_async(args: tuple[Any, ...] | list[Any], kwargs: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
-    aio_kwargs = {k: v.aio_obj if isinstance(v, SyncNode) else v for k, v in kwargs.items()}
-    return [_arg_to_async(arg) for arg in args], aio_kwargs
+    return [_arg_to_async(arg) for arg in args], {k: _arg_to_async(v) for k, v in kwargs.items()}
 
 
 def _to_sync(tloop: ThreadLoop, result: Any) -> Any:
