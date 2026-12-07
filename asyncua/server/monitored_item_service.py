@@ -45,7 +45,7 @@ def _snapshot_datavalue(dv: ua.DataValue) -> ua.DataValue:
 
 class MonitoredItemData:
     def __init__(self) -> None:
-        self.client_handle: int | None = None
+        self.client_handle: int = 0
         self.callback_handle: int | None = None
         self.monitored_item_id: int | None = None
         self.mode: ua.MonitoringMode | None = None

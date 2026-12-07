@@ -57,7 +57,7 @@ class InternalServer:
         self.allow_remote_admin = True
         self.bind_condition_methods: bool | int = False
         self.disabled_clock = False  # for debugging, we may want to disable clock that writes too much in log
-        self._known_servers: dict[str, ServerDesc] = {}  # used if we are a discovery server
+        self._known_servers: dict[str | None, ServerDesc] = {}  # used if we are a discovery server
         # auth_token -> InternalSession: lets a fresh UaProcessor reattach to an existing
         # session on ActivateSession (spec Part 4 §6.7 reconnect path).
         self._external_sessions: dict[ua.NodeId, "InternalSession"] = {}
@@ -295,7 +295,9 @@ class InternalServer:
         params_ep_url = params.EndpointUrl if params else None
         for edp in self.endpoints:
             edp = copy(edp)
-            edp.EndpointUrl = self._mangle_endpoint_url(edp.EndpointUrl, params_ep_url=params_ep_url, sockname=sockname)
+            edp.EndpointUrl = self._mangle_endpoint_url(
+                edp.EndpointUrl or "", params_ep_url=params_ep_url, sockname=sockname
+            )
             edp.Server = copy(edp.Server)
             edp.Server.DiscoveryUrls = [
                 self._mangle_endpoint_url(url, params_ep_url=params_ep_url, sockname=sockname)
@@ -457,7 +459,7 @@ class InternalServer:
         """
         self.user_manager = _checked_user_manager(user_manager)
 
-    def decrypt_user_token(self, isession: Any, token: ua.UserNameIdentityToken) -> tuple[str, str]:
+    def decrypt_user_token(self, isession: Any, token: ua.UserNameIdentityToken) -> tuple[str | None, str | None]:
         """
         unpack the username and password for the benefit of the user defined user manager
         """
@@ -466,30 +468,28 @@ class InternalServer:
 
         # TODO check if algorithm is allowed, throw BadSecurityPolicyRejected if not
 
-        # decrypt password if we can
-        if token.EncryptionAlgorithm:
-            if token.EncryptionAlgorithm == "http://www.w3.org/2001/04/xmlenc#rsa-1_5":
-                raw_pw = uacrypto.decrypt_rsa15(self.private_key, password)
-            elif token.EncryptionAlgorithm == "http://www.w3.org/2001/04/xmlenc#rsa-oaep":
-                raw_pw = uacrypto.decrypt_rsa_oaep(self.private_key, password)
-            elif token.EncryptionAlgorithm == "http://opcfoundation.org/UA/security/rsa-oaep-sha2-256":
-                raw_pw = uacrypto.decrypt_rsa_oaep_sha256(self.private_key, password)
-            else:
-                self.logger.warning("Unknown password encoding %s", token.EncryptionAlgorithm)
-                raise ValueError("Unknown password encoding")
-            length = unpack_from("<I", raw_pw)[0] - len(isession.nonce)
-            password = raw_pw[4 : 4 + length]
-            password = password.decode("utf-8")
-        elif isinstance(password, bytes):
-            password = password.decode("utf-8")
-
-        return user_name, password
+        if not token.EncryptionAlgorithm:
+            return user_name, None if password is None else password.decode("utf-8")
+        if password is None:
+            raise ValueError("No password to decrypt")
+        if token.EncryptionAlgorithm == "http://www.w3.org/2001/04/xmlenc#rsa-1_5":
+            raw_pw = uacrypto.decrypt_rsa15(self.private_key, password)
+        elif token.EncryptionAlgorithm == "http://www.w3.org/2001/04/xmlenc#rsa-oaep":
+            raw_pw = uacrypto.decrypt_rsa_oaep(self.private_key, password)
+        elif token.EncryptionAlgorithm == "http://opcfoundation.org/UA/security/rsa-oaep-sha2-256":
+            raw_pw = uacrypto.decrypt_rsa_oaep_sha256(self.private_key, password)
+        else:
+            self.logger.warning("Unknown password encoding %s", token.EncryptionAlgorithm)
+            raise ValueError("Unknown password encoding")
+        length = unpack_from("<I", raw_pw)[0] - len(isession.nonce)
+        return user_name, raw_pw[4 : 4 + length].decode("utf-8")
 
     def verify_x509_token(self, isession: Any, token: ua.X509IdentityToken, signature: ua.SignatureData) -> bytes:
         """
         verify certificate signature
         """
-        cert = uacrypto.x509_from_der(token.CertificateData)
+        certificate_data = token.CertificateData
+        cert = uacrypto.x509_from_der(certificate_data)
         alg = signature.Algorithm
         sig = signature.Signature
 
@@ -503,7 +503,7 @@ class InternalServer:
 
         if not (alg and sig):
             raise ValueError("No signature")
-        if cert is None:
+        if cert is None or certificate_data is None:
             raise ValueError("No certificate")
 
         if alg == "http://www.w3.org/2000/09/xmldsig#rsa-sha1":
@@ -516,4 +516,4 @@ class InternalServer:
             self.logger.warning("Unknown certificate signature algorithm %s", alg)
             raise ValueError("Unknown algorithm")
 
-        return token.CertificateData
+        return certificate_data

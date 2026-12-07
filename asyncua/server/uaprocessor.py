@@ -335,7 +335,7 @@ class UaProcessor:
             else:
                 activate_session_data = self._connection.security_policy.host_certificate + self.session.nonce
             self._connection.security_policy.asymmetric_cryptography.verify(
-                activate_session_data, activate_session_params.ClientSignature.Signature
+                activate_session_data, activate_session_params.ClientSignature.Signature or b""
             )
             activate_session_result = await self.session.activate_session(
                 activate_session_params, self._connection.security_policy.peer_certificate
