@@ -561,8 +561,8 @@ class Subscription:
         for idx, result in enumerate(results):
             mi = params.ItemsToCreate[idx]
             assert mi.RequestedParameters.ClientHandle is not None
-            item = self._monitored_items.get(mi.RequestedParameters.ClientHandle)
-            if item is None:
+            restored_item = self._monitored_items.get(mi.RequestedParameters.ClientHandle)
+            if restored_item is None:
                 continue
             if not result.StatusCode.is_good():
                 self.logger.warning(
@@ -572,7 +572,7 @@ class Subscription:
                 )
                 del self._monitored_items[mi.RequestedParameters.ClientHandle]
                 continue
-            item.server_handle = result.MonitoredItemId
+            restored_item.server_handle = result.MonitoredItemId
 
     async def subscribe_data_change(
         self,

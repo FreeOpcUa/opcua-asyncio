@@ -220,12 +220,12 @@ class StateMachine:
                 raise ValueError(
                     f"Statemachine: {self._name} -> event_msg: {event_msg} is not a instance of LocalizedText"
                 )
-            self._evgen.event.Message = event_msg  # type: ignore
-            self._evgen.event.Severity = severity  # type: ignore
-            self._evgen.event.ToState = ua.LocalizedText(state.name, self.locale)  # type: ignore
+            self._evgen.event.Message = event_msg
+            self._evgen.event.Severity = severity
+            self._evgen.event.ToState = ua.LocalizedText(state.name, self.locale)
             if transition:
-                self._evgen.event.Transition = ua.LocalizedText(transition.name, self.locale)  # type: ignore
-            self._evgen.event.FromState = ua.LocalizedText(self._current_state.name)  # type: ignore
+                self._evgen.event.Transition = ua.LocalizedText(transition.name, self.locale)
+            self._evgen.event.FromState = ua.LocalizedText(self._current_state.name)
             await self._evgen.trigger()
         self._current_state = state
 
