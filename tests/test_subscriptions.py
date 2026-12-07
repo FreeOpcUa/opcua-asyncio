@@ -651,6 +651,18 @@ async def test_modify_monitored_item(opc):
     await sub.delete()
 
 
+async def test_modify_monitored_item_keeps_the_requested_filter(opc):
+    myhandler = MySubHandler()
+    server_time_node = opc.opc.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
+    sub = await opc.opc.create_subscription(1000, myhandler)
+    handle = await sub.subscribe_data_change(server_time_node)
+    await sub.modify_monitored_item(handle, 2000, mod_filter_val=5)
+    [item] = sub._monitored_items.values()
+    assert isinstance(item.mfilter, ua.DataChangeFilter)
+    assert item.mfilter.DeadbandValue == 5
+    await sub.delete()
+
+
 async def test_modify_monitored_item_unknown_server_id(opc: Opc) -> None:
     sub = await opc.opc.create_subscription(1000, MySubHandler())
     modify = ua.MonitoredItemModifyRequest()

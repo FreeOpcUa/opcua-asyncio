@@ -39,7 +39,7 @@ class SubscriptionItemData:
         self.client_handle: int | None = None
         self.server_handle: int | None = None
         self.attribute: ua.AttributeIds | None = None
-        self.mfilter: ua.MonitoringFilter | ua.EventFilter | None = None
+        self.mfilter: ua.MonitoringFilter | ua.ExtensionObject | None = None
         self.queuesize: int = 0
         self.monitoring_mode: ua.MonitoringMode = ua.MonitoringMode.Reporting
         self.sampling_interval: ua.Duration = 0.0
@@ -843,7 +843,7 @@ class Subscription:
             raise ua.UaStatusCodeError(e.code)
         result = results[0]
         result.StatusCode.check()
-        item_to_change.mfilter = result.FilterResult
+        item_to_change.mfilter = mod_filter
         return result
 
     def _modify_monitored_item_request(
