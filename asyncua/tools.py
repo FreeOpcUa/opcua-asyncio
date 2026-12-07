@@ -945,6 +945,6 @@ async def _uageneratestructs() -> None:
     try:
         node = await get_node(client, args)
         generators, _ = await client.load_type_definitions([node])
-        generators[0].save_to_file(args.output_path, True)  # type: ignore[attr-defined]
+        generators[0].save_to_file(args.output_path, True)
     finally:
         await client.disconnect()
