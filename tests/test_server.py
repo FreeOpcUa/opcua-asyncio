@@ -810,6 +810,12 @@ async def test_server_read_write_attribute_value(server: Server):
     await server.delete_nodes([node])
 
 
+async def test_server_write_attribute_value_raises_on_unknown_node(server: Server):
+    dv = ua.DataValue(Value=ua.Variant(Value=5, VariantType=ua.VariantType.Int64))
+    with pytest.raises(ua.uaerrors.BadNodeIdUnknown):
+        await server.write_attribute_value(ua.NodeId.string("does-not-exist", 3), dv)
+
+
 async def test_server_read_set_attribute_value_callback(server: Server):
     node = await server.get_objects_node().add_variable(0, "TestVar", 0, varianttype=ua.VariantType.Int64)
     dv = server.read_attribute_value(node.nodeid, attr=ua.AttributeIds.Value)

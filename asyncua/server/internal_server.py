@@ -400,12 +400,12 @@ class InternalServer:
 
     async def write_attribute_value(
         self, nodeid: ua.NodeId, datavalue: ua.DataValue, attr: ua.AttributeIds = ua.AttributeIds.Value
-    ) -> None:
+    ) -> ua.StatusCode:
         """
         directly write datavalue to the Attribute, bypassing some checks and structure creation,
         so it is a little faster
         """
-        await self.aspace.write_attribute_value(nodeid, attr, datavalue)
+        return await self.aspace.write_attribute_value(nodeid, attr, datavalue)
 
     def set_attribute_value_callback(
         self,

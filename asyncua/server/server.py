@@ -913,9 +913,9 @@ class Server:
     ) -> None:
         """
         directly write datavalue to the Attribute, bypassing some checks and structure creation,
-        so it is a little faster
+        so it is a little faster; raise `UaStatusCodeError` if the write fails
         """
-        return await self.iserver.write_attribute_value(nodeid, datavalue, attr)
+        (await self.iserver.write_attribute_value(nodeid, datavalue, attr)).check()
 
     def set_attribute_value_callback(
         self,
