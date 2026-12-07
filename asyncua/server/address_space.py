@@ -372,6 +372,10 @@ class ViewService:
     def _translate_browsepath_to_nodeid(self, path: ua.BrowsePath) -> ua.BrowsePathResult:
         # self.logger.debug("looking at path: %s", path)
         res = ua.BrowsePathResult()
+        if not path.RelativePath.Elements:
+            # OPC UA Part 4, 5.8.4: BadNothingToDo when relativePath is empty
+            res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNothingToDo)
+            return res
         if not path.RelativePath.Elements[-1].TargetName:
             # OPC UA Part 4: Services, 5.8.4 TranslateBrowsePathsToNodeIds
             # it's unclear if this the check should also handle empty strings
