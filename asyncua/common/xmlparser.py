@@ -144,6 +144,8 @@ class XMLParser:
         self.root = ET.parse(xmlpath).getroot()
 
     def _get_root(self) -> ET.Element:
+        if self.root is None:
+            raise RuntimeError("No XML parsed yet, call parse, parse_string or parse_sync first")
         return self.root
 
     def _tag_name(self, tag: str) -> str:
