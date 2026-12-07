@@ -970,7 +970,7 @@ class Server:
         idx: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseDataType,
-        properties: list[tuple] | None = None,
+        properties: list[tuple[Any, ...]] | None = None,
         description: str | None = None,
     ) -> SyncNode: ...
 
@@ -980,7 +980,7 @@ class Server:
         idx: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseEventType,
-        properties: list[tuple] | None = None,
+        properties: list[tuple[Any, ...]] | None = None,
     ) -> SyncNode: ...
 
     @syncmethod
@@ -989,9 +989,9 @@ class Server:
         idx: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseObjectType,
-        properties: list[tuple] | None = None,
-        variables: list[tuple] | None = None,
-        methods: list[tuple] | None = None,
+        properties: list[tuple[Any, ...]] | None = None,
+        variables: list[tuple[Any, ...]] | None = None,
+        methods: list[tuple[Any, ...]] | None = None,
     ) -> SyncNode: ...
 
     @syncmethod
@@ -1000,9 +1000,9 @@ class Server:
         idx: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseVariableType,
-        properties: list[tuple] | None = None,
-        variables: list[tuple] | None = None,
-        methods: list[tuple] | None = None,
+        properties: list[tuple[Any, ...]] | None = None,
+        variables: list[tuple[Any, ...]] | None = None,
+        methods: list[tuple[Any, ...]] | None = None,
     ) -> SyncNode: ...
 
     @syncmethod
@@ -1105,13 +1105,13 @@ class SyncNode:
     def __hash__(self) -> int:
         return self.aio_obj.__hash__()
 
-    def __get_nodeid(self) -> ua.NodeId:
+    @property
+    def nodeid(self) -> ua.NodeId:
         return self.aio_obj.nodeid
 
-    def __set_nodeid(self, value: ua.NodeId) -> None:
+    @nodeid.setter
+    def nodeid(self, value: ua.NodeId) -> None:
         self.aio_obj.nodeid = value
-
-    nodeid: ua.NodeId = property(__get_nodeid, __set_nodeid)
 
     @syncmethod
     def read_type_definition(self) -> ua.NodeId | None: ...

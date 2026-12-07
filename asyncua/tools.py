@@ -532,11 +532,11 @@ def application_to_strings(app: Any) -> list[tuple[str, Any]]:
 
 
 def cert_to_string(der: bytes | None) -> str:
-    if not der:
-        return "[no certificate]"
     from .crypto import uacrypto
 
     cert = uacrypto.x509_from_der(der)
+    if cert is None:
+        return "[no certificate]"
     return uacrypto.x509_to_string(cert)
 
 
