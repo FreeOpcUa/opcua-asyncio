@@ -30,16 +30,18 @@ def create_meta_data() -> pubsub.DataSetMeta:
     return dataset
 
 
+async def field_target(metadata: pubsub.DataSetMeta, node: Node) -> pubsub.FieldTargets:
+    name = (await node.read_browse_name()).Name
+    field = metadata.get_field(name)
+    if field is None:
+        raise ValueError(f"DataSet has no field named {name}")
+    return pubsub.FieldTargets.createTarget(field, node.nodeid)
+
+
 async def init_pubsub_connection(server: Server, nodes: list[Node]) -> pubsub.PubSubConnection:
     metadata = create_meta_data()
     # link metafields with the nodes in the AddressSpace
-    subscribed_ds = pubsub.SubScribedTargetVariables(
-        server,
-        [
-            pubsub.FieldTargets.createTarget(metadata.get_field((await n.read_browse_name()).Name), n.nodeid)
-            for n in nodes
-        ],
-    )
+    subscribed_ds = pubsub.SubScribedTargetVariables(server, [await field_target(metadata, n) for n in nodes])
     # Configure ReaderGroup and DataSetReader this must match the WriterGroup/DataSetWriter configured on the publisher
     reader = pubsub.ReaderGroup.new(
         name="ReaderGroup1",
