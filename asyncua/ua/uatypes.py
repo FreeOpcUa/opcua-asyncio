@@ -138,76 +138,80 @@ class UaUnion:
     _union_types: ClassVar[list[Any]] = []
 
 
-class SByte(int):
-    pass
+if TYPE_CHECKING:
+    SByte = int
+    Byte = int
+    Bytes = bytes
+    ByteString = bytes
+    Int16 = int
+    Int32 = int
+    Int64 = int
+    UInt16 = int
+    UInt32 = int
+    UInt64 = int
+    Boolean = bool
+    Double = float
+    Float = float
+    Null = None
+    String = str
+    CharArray = str
+    DateTime = datetime
+    Guid = uuid.UUID
+else:
 
+    class SByte(int):
+        pass
 
-class Byte(int):
-    pass
+    class Byte(int):
+        pass
 
+    class Bytes(bytes):
+        pass
 
-class Bytes(bytes):
-    pass
+    class ByteString(bytes):  # what is the difference between Bytes and ByteString??
+        pass
 
+    class Int16(int):
+        pass
 
-class ByteString(bytes):  # what is the difference between Bytes and ByteString??
-    pass
+    class Int32(int):
+        pass
 
+    class Int64(int):
+        pass
 
-class Int16(int):
-    pass
+    class UInt16(int):
+        pass
 
+    class UInt32(int):
+        pass
 
-class Int32(int):
-    pass
+    class UInt64(int):
+        pass
 
+    class Boolean:  # Boolean(bool) is not supported in Python
+        pass
 
-class Int64(int):
-    pass
+    class Double(float):
+        pass
 
+    class Float(float):
+        pass
 
-class UInt16(int):
-    pass
+    class Null:  # Null(NoneType) is not supported in Python
+        pass
 
+    class String(str):
+        pass
 
-class UInt32(int):
-    pass
+    class CharArray(str):
+        pass
 
+    class DateTime(datetime):
+        pass
 
-class UInt64(int):
-    pass
-
-
-class Boolean:  # Boolean(bool) is not supported in Python
-    pass
-
-
-class Double(float):
-    pass
-
-
-class Float(float):
-    pass
-
-
-class Null:  # Null(NoneType) is not supported in Python
-    pass
-
-
-class String(str):
-    pass
-
-
-class CharArray(str):
-    pass
-
-
-class DateTime(datetime):
-    pass
-
-
-class Guid(uuid.UUID):
-    pass
+    class Guid(uuid.UUID):
+        pass
 
 
 class Enumeration(IntEnum):

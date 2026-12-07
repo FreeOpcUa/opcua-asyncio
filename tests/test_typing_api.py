@@ -4,6 +4,7 @@ Static checks of the public API types. mypy checks this file with no error code 
 
 from datetime import datetime, timedelta
 from typing import Any, assert_type
+from uuid import UUID
 
 from asyncua import Client, Node, Server, Subscription, sync, ua, uamethod
 from asyncua.common import events
@@ -238,6 +239,20 @@ def check_event_fields(event: BaseEvent, alarm: AlarmCondition) -> None:
     assert_type(alarm.server_handle, int | None)
 
 
+def _scaled(value: ua.Double, count: ua.UInt32, enabled: ua.Boolean, name: ua.String) -> float:
+    return value * count if enabled and name else 0.0
+
+
+def check_ua_scalars_accept_builtins() -> None:
+    assert_type(_scaled(1.5, 3, True, "name"), float)
+    assert_type(ua.Double(1.5), float)
+    assert_type(ua.UInt32(3), int)
+    assert_type(ua.NodeId(5, 2).Identifier, int | str | UUID | bytes)
+    assert_type(ua.StatusCode(0).value, int)
+    assert_type(ua.RelativePathElement(IsInverse=False).IsInverse, bool)
+    assert_type(ua.DataValue(ua.Variant.double(1.0), SourcePicoseconds=5).SourcePicoseconds, int | None)
+
+
 @uamethod
 def _double(parent: ua.NodeId, value: int) -> int:
     return value * 2
@@ -249,3 +264,4 @@ def check_uamethod_keeps_types() -> None:
 
 def test_typing_checks_are_importable() -> None:
     check_ua_constructors()
+    check_ua_scalars_accept_builtins()
