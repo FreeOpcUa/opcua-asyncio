@@ -1,7 +1,7 @@
 import asyncio
 import inspect
 import logging
-from collections.abc import Callable, Generator, Iterable, Sequence
+from collections.abc import Callable, Generator, Iterable
 from dataclasses import dataclass, field
 from enum import IntEnum
 from functools import partial
@@ -111,9 +111,9 @@ class HaClient:
 
     def __init__(self, config: HaConfig, security: HaSecurityConfig | None = None) -> None:
         self._config: HaConfig = config
-        self._keepalive_task: dict[KeepAlive, asyncio.Task] = {}
-        self._manager_task: dict[HaManager, asyncio.Task] = {}
-        self._reconciliator_task: dict[Reconciliator, asyncio.Task] = {}
+        self._keepalive_task: dict[KeepAlive, asyncio.Task[None]] = {}
+        self._manager_task: dict[HaManager, asyncio.Task[None]] = {}
+        self._reconciliator_task: dict[Reconciliator, asyncio.Task[None]] = {}
         self._gen_sub: Generator[str, None, None] = self.generate_sub_name()
 
         # An event loop must be set in the current thread
@@ -193,7 +193,7 @@ class HaClient:
         unsub = client.uaclient._add_state_listener(on_state_change)
         self._state_listener_unsubs.append(unsub)
 
-    async def stop(self):
+    async def stop(self) -> None:
         for unsub in self._state_listener_unsubs:
             try:
                 unsub()
@@ -201,9 +201,11 @@ class HaClient:
                 _logger.exception("state listener unsubscribe raised")
         self._state_listener_unsubs.clear()
 
-        to_stop: Sequence[KeepAlive | HaManager | Reconciliator] = chain(
-            self._keepalive_task, self._manager_task, self._reconciliator_task
-        )
+        to_stop: list[KeepAlive | HaManager | Reconciliator] = [
+            *self._keepalive_task,
+            *self._manager_task,
+            *self._reconciliator_task,
+        ]
         stop = [p.stop() for p in to_stop]
 
         await asyncio.gather(*stop)
@@ -263,12 +265,12 @@ class HaClient:
         self,
         sub_name: str,
         nodes: Iterable[Node] | Iterable[str],
-        attr=ua.AttributeIds.Value,
-        queuesize=0,
+        attr: ua.AttributeIds = ua.AttributeIds.Value,
+        queuesize: int = 0,
     ) -> None:
         async with self._ideal_map_lock:
             # FIXME: nodeid can be None
-            nodes = [n.nodeid.to_string() if isinstance(n, Node) else n for n in nodes]  # type: ignore[union-attr]
+            nodes = [n.nodeid.to_string() if isinstance(n, Node) else n for n in nodes]
             for url in self.urls:
                 vs = self.ideal_map[url].get(sub_name)
                 if not vs:
@@ -321,10 +323,7 @@ class HaClient:
             first_url = self.urls[0]
             for sub_name, vs in self.ideal_map[first_url].items():
                 # FIXME: nodeid can be None
-                node_set = {
-                    n.nodeid.to_string() if isinstance(n, Node) else n
-                    for n in nodes  # type: ignore[union-attr]
-                }
+                node_set = {n.nodeid.to_string() if isinstance(n, Node) else n for n in nodes}
                 to_del = node_set & vs.get_nodes()
                 if to_del:
                     sub_to_nodes[sub_name] = to_del
@@ -389,7 +388,7 @@ class HaClient:
                     max_slevel = c_slevel
             return serving_client if max_slevel >= self.HEALTHY_STATE else None
 
-    async def debug_status(self):
+    async def debug_status(self) -> None:
         """
         Return the class attribute for troubleshooting purposes
         """
@@ -409,7 +408,7 @@ class HaClient:
             active_clients = [active_clients]
         return active_clients
 
-    def get_client_by_url(self, url) -> Client:
+    def get_client_by_url(self, url: str) -> Client:
         for client, srv_info in self.clients.items():
             if srv_info.url == url:
                 return client
@@ -439,13 +438,13 @@ class HaClient:
                 self.sub_names.add(sub_name)
                 yield sub_name
 
-    async def hook_on_reconnect(self, **kwargs):
+    async def hook_on_reconnect(self, **kwargs: Any) -> None:
         pass
 
-    async def hook_on_subscribe(self, **kwargs):
+    async def hook_on_subscribe(self, **kwargs: Any) -> None:
         pass
 
-    async def hook_on_unsubscribe(self, **kwargs):
+    async def hook_on_unsubscribe(self, **kwargs: Any) -> None:
         pass
 
 
@@ -454,7 +453,7 @@ class KeepAlive:
     Ping the server status regularly to check its health
     """
 
-    def __init__(self, client, server, timer) -> None:
+    def __init__(self, client: Client, server: ServerInfo, timer: int) -> None:
         self.client: Client = client
         self.server: ServerInfo = server
         self.timer: int = timer
@@ -526,7 +525,7 @@ class HaManager:
         self.stop_event = asyncio.Event()
         self.is_running = False
 
-    def set_loop_timer(self, timer: int | None):
+    def set_loop_timer(self, timer: int | None) -> int:
         return timer if timer else int(self.ha_client.session_timeout)
 
     async def run(self) -> None:
@@ -567,7 +566,7 @@ class HaManager:
         """
         healthy, unhealthy = await self.ha_client.group_clients_by_health()
 
-        async def reco_resub(client: Client, force: bool):
+        async def reco_resub(client: Client, force: bool) -> None:
             # The Client's own auto-reconnect supervisor handles transport drops;
             # don't disturb it while it's in the middle of recovery.
             if client.uaclient.state in (
@@ -588,11 +587,11 @@ class HaManager:
                 _logger.info("Virtually reconnecting and resubscribing %s", client)
                 await self.ha_client.reconnect(client=client)
 
-        def log_exception(client: Client, fut: asyncio.Task):
+        def log_exception(client: Client, fut: asyncio.Task[None]) -> None:
             if fut.exception():
                 _logger.warning("Error when reconnecting %s: %s", client, fut.exception())
 
-        tasks = []
+        tasks: list[asyncio.Task[None]] = []
         for client in healthy:
             task = asyncio.create_task(reco_resub(client, force=False))
             task.add_done_callback(partial(log_exception, client))

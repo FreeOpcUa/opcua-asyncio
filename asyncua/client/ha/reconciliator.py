@@ -7,18 +7,15 @@ from dataclasses import astuple
 from enum import Enum
 from functools import partial
 from pickle import PicklingError
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sortedcontainers import SortedDict  # type: ignore
 
-from asyncua import Client, ua
+from asyncua import Client, Node, ua
+from asyncua.common.subscription import Subscription
 
 from .common import batch, event_wait, get_digest
-from .virtual_subscription import VirtualSubscription
-
-if TYPE_CHECKING:
-    from asyncua.sync import Subscription
-
+from .virtual_subscription import NodeAttr, VirtualSubscription
 
 _logger = logging.getLogger(__name__)
 
@@ -67,8 +64,8 @@ class Reconciliator:
             # full type: dict[str, Sorteddict[str, VirtualSubscription]]
             self.real_map[url] = SortedDict()
 
-        self.name_to_subscription = defaultdict(dict)
-        self.node_to_handle = defaultdict(dict)
+        self.name_to_subscription: defaultdict[str, dict[str, Subscription]] = defaultdict(dict)
+        self.node_to_handle: defaultdict[str, dict[str, int]] = defaultdict(dict)
         self.init_hooks()
 
     def init_hooks(self) -> None:
@@ -184,16 +181,16 @@ class Reconciliator:
         # look for missing options (publish/monitoring) for existing subs
         await self.update_subscription_modes(real_map, ideal_map, targets)
 
-    async def update_subscriptions(self, real_map, ideal_map, targets: set[str]) -> None:
+    async def update_subscriptions(self, real_map: SubMap, ideal_map: SubMap, targets: set[str]) -> None:
         _logger.debug("In update_subscriptions")
-        tasks = []
+        tasks: list[asyncio.Task[Subscription | None]] = []
         for url in targets:
             tasks.extend(self._subs_to_del(url, real_map, ideal_map))
             tasks.extend(self._subs_to_add(url, real_map, ideal_map))
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    def _subs_to_del(self, url: str, real_map: SubMap, ideal_map: SubMap) -> list[asyncio.Task]:
-        to_del: list[asyncio.Task] = []
+    def _subs_to_del(self, url: str, real_map: SubMap, ideal_map: SubMap) -> list[asyncio.Task[None]]:
+        to_del: list[asyncio.Task[None]] = []
         sub_to_del = set(real_map[url]) - set(ideal_map[url])
         if sub_to_del:
             _logger.info("Removing %d subscriptions", len(sub_to_del))
@@ -204,8 +201,8 @@ class Reconciliator:
             to_del.append(task)
         return to_del
 
-    def _subs_to_add(self, url: str, real_map: SubMap, ideal_map: SubMap) -> list[asyncio.Task]:
-        to_add: list[asyncio.Task] = []
+    def _subs_to_add(self, url: str, real_map: SubMap, ideal_map: SubMap) -> list[asyncio.Task[Subscription]]:
+        to_add: list[asyncio.Task[Subscription]] = []
         sub_to_add = set(ideal_map[url]) - set(real_map[url])
         if sub_to_add:
             _logger.info("Adding %d subscriptions", len(sub_to_add))
@@ -230,7 +227,7 @@ class Reconciliator:
 
     async def update_nodes(self, real_map: SubMap, ideal_map: SubMap, targets: set[str]) -> None:
         _logger.debug("In update_nodes")
-        tasks = []
+        tasks: list[asyncio.Task[list[int | ua.UaStatusCodeError]] | asyncio.Task[list[ua.StatusCode]]] = []
         for url in targets:
             client = self.ha_client.get_client_by_url(url)
             for sub_name in ideal_map[url]:
@@ -254,15 +251,15 @@ class Reconciliator:
         client: Client,
         vs_real: VirtualSubscription,
         vs_ideal: VirtualSubscription,
-    ) -> list[asyncio.Task]:
-        tasks: list[asyncio.Task] = []
-        real_sub: Subscription = self.name_to_subscription[url].get(sub_name)
+    ) -> list[asyncio.Task[list[int | ua.UaStatusCodeError]]]:
+        tasks: list[asyncio.Task[list[int | ua.UaStatusCodeError]]] = []
+        real_sub = self.name_to_subscription[url][sub_name]
         monitoring = vs_real.monitoring
         node_to_add = set(vs_ideal.nodes) - set(vs_real.nodes)
         if node_to_add:
             _logger.info("Adding %d Nodes", len(node_to_add))
         # hack to group subscription by NodeAttributes
-        attr_to_nodes = defaultdict(list)
+        attr_to_nodes: defaultdict[NodeAttr, list[Node]] = defaultdict(list)
         for node in node_to_add:
             node_attr = vs_ideal.nodes[node]
             node_obj = client.get_node_from_string(node)
@@ -273,7 +270,8 @@ class Reconciliator:
                 task = asyncio.create_task(
                     real_sub.subscribe_data_change_many(
                         batch_nodes_obj,
-                        *astuple(node_attr),
+                        node_attr.attr,
+                        node_attr.queuesize,
                         monitoring=monitoring,
                     )
                 )
@@ -299,10 +297,10 @@ class Reconciliator:
         sub_name: str,
         vs_real: VirtualSubscription,
         vs_ideal: VirtualSubscription,
-    ) -> list[asyncio.Task]:
-        to_del: list[asyncio.Task] = []
+    ) -> list[asyncio.Task[list[ua.StatusCode]]]:
+        to_del: list[asyncio.Task[list[ua.StatusCode]]] = []
         node_to_del = set(vs_real.nodes) - set(vs_ideal.nodes)
-        real_sub: Subscription = self.name_to_subscription[url].get(sub_name)
+        real_sub = self.name_to_subscription[url][sub_name]
         if node_to_del:
             _logger.info("Removing %d Nodes", len(node_to_del))
             for batch_nodes in batch(node_to_del, self.BATCH_MI_SIZE):
@@ -325,7 +323,7 @@ class Reconciliator:
         _logger.debug("In update_subscription_modes")
         modes = [Method.MONITORING, Method.PUBLISHING]
         methods = [n.value for n in modes]
-        tasks = []
+        tasks: list[asyncio.Task[Any]] = []
         for url in targets:
             for sub_name in real_map[url]:
                 real_sub = self.name_to_subscription[url].get(sub_name)
@@ -362,8 +360,8 @@ class Reconciliator:
         url: str,
         action: Method,
         val: bool | ua.MonitoringMode,
-        fut: asyncio.Task,
-        **kwargs,
+        fut: asyncio.Task[Any],
+        **kwargs: Any,
     ) -> None:
         if fut.exception():
             _logger.warning("Can't %s on %s: %s", action.value, url, fut.exception())
@@ -372,7 +370,7 @@ class Reconciliator:
         vs = self.real_map[url][sub_name]
         setattr(vs, action.name.lower(), val)
 
-    def add_to_map(self, url: str, action: Method, fut: asyncio.Task, **kwargs) -> None:
+    def add_to_map(self, url: str, action: Method, fut: asyncio.Task[Any], **kwargs: Any) -> None:
         if fut.exception():
             _logger.warning("Can't %s on %s: %s", action.value, url, fut.exception())
             self.hook_add_to_map_error(url=url, action=action, fut=fut, **kwargs)
@@ -400,7 +398,7 @@ class Reconciliator:
                 self.node_to_handle[url][node] = handle
         self.hook_add_to_map(fut=fut, url=url, action=action, **kwargs)
 
-    def del_from_map(self, url: str, action: Method, fut: asyncio.Task, **kwargs) -> None:
+    def del_from_map(self, url: str, action: Method, fut: asyncio.Task[Any], **kwargs: Any) -> None:
         if fut.exception():
             # log exception but continues to delete local resources
             _logger.warning("Can't %s on %s: %s", action.value, url, fut.exception())
@@ -427,14 +425,14 @@ class Reconciliator:
             if not a[0].startswith("__") and not inspect.ismethod(a[1]):
                 _logger.debug(a)
 
-    def hook_mi_request(self, url: str, sub_name: str, nodes: set[SortedDict], action: Method):
+    def hook_mi_request(self, url: str, sub_name: str, nodes: set[str], action: Method) -> None:
         """placeholder for easily superclass the HaClient and implement custom logic"""
 
-    def hook_add_to_map_error(self, url: str, action: Method, fut: asyncio.Task, **kwargs):
+    def hook_add_to_map_error(self, url: str, action: Method, fut: asyncio.Task[Any], **kwargs: Any) -> None:
         """placeholder for easily superclass the HaClient and implement custom logic"""
 
-    def hook_add_to_map(self, fut: asyncio.Task, url: str, action: Method, **kwargs):
+    def hook_add_to_map(self, fut: asyncio.Task[Any], url: str, action: Method, **kwargs: Any) -> None:
         """placeholder for easily superclass the HaClient and implement custom logic"""
 
-    def hook_del_from_map(self, fut: asyncio.Task, url: str, **kwargs):
+    def hook_del_from_map(self, fut: asyncio.Task[Any], url: str, **kwargs: Any) -> None:
         """placeholder for easily superclass the HaClient and implement custom logic"""

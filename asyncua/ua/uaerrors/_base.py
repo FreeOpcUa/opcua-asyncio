@@ -2,7 +2,7 @@
 Define exceptions to be raised at various places in the stack
 """
 
-from typing import ClassVar
+from typing import Any, ClassVar
 
 
 class UaError(RuntimeError):
@@ -23,14 +23,14 @@ class UaStatusCodeError(UaError):
     # Dict containing all subclasses keyed to their status code.
     # When instanciating UaStatusCodeError with given code, we will return the
     # appropriate subclass if it exists. See __new__.
-    _subclasses: ClassVar = {}
+    _subclasses: ClassVar[dict[object, type["UaStatusCodeError"]]] = {}
 
     @classmethod
-    def __init_subclass__(cls):
+    def __init_subclass__(cls) -> None:
         # Inplace modification of _subclasses
         cls._subclasses[cls.code] = cls
 
-    def __new__(cls, *args):
+    def __new__(cls, *args: Any) -> "UaStatusCodeError":
         """
         Creates a new UaStatusCodeError but returns a more specific subclass
         if possible, e.g.
@@ -39,13 +39,14 @@ class UaStatusCodeError(UaError):
         """
 
         if args:
-            code, *args = args
+            code = args[0]
+            args = args[1:]
             # Try to find the subclass with the given code.
             cls = cls._subclasses.get(code, cls)
 
         return UaError.__new__(cls, *args)
 
-    def __init__(self, code=None):
+    def __init__(self, code: int | None = None) -> None:
         """
         :param code: The code of the exception. Only needed when not instanciating
                      a concrete subclass such as BadInternalError.
@@ -55,14 +56,14 @@ class UaStatusCodeError(UaError):
                 raise TypeError("UaStatusCodeError(code) cannot be instantiated without a status code.")
         UaError.__init__(self, code)
 
-    def __str__(self):
+    def __str__(self) -> str:
         # import here to avoid circular import problems
         import asyncua.ua.status_codes as status_codes
 
         return "{1}({0})".format(*status_codes.get_name_and_doc(self.code))
 
     @property
-    def code(self):
+    def code(self) -> int:
         """
         The code of the status error.
         """
@@ -70,18 +71,18 @@ class UaStatusCodeError(UaError):
 
 
 class UaStatusCodeErrors(UaStatusCodeError):
-    def __new__(cls, *args):
+    def __new__(cls, *args: Any) -> "UaStatusCodeErrors":
         # use the default implementation
         self = UaError.__new__(cls, *args)
         return self
 
-    def __init__(self, codes):
+    def __init__(self, codes: list[int]) -> None:
         """
         :param codes: The codes of the results.
         """
         self.codes = codes
 
-    def __str__(self):
+    def __str__(self) -> str:
         # import here to avoid circular import problems
         import asyncua.ua.status_codes as status_codes
 
@@ -90,7 +91,7 @@ class UaStatusCodeErrors(UaStatusCodeError):
         )
 
     @property
-    def code(self):
+    def code(self) -> int | None:
         """
         The code of the status error.
         """

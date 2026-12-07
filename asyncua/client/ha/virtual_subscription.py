@@ -9,7 +9,7 @@ from asyncua.common.subscription import SubscriptionHandler
 
 @dataclass(frozen=True)
 class NodeAttr:
-    attr: ua.AttributeIds | None = None
+    attr: ua.AttributeIds
     queuesize: int = 0
 
 
