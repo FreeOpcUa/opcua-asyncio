@@ -732,10 +732,10 @@ async def _uadiscover() -> None:
         if args.network:
             print(f"Performing discovery at {args.url}\n")
             result = await client.connect_and_find_servers_on_network()
-            for i, server in enumerate(result.Servers, start=1):
+            for i, server_on_network in enumerate(result.Servers, start=1):
                 print(f"Server {i}:")
-                print(f"  Server Name: {server.ServerName}")
-                print(f"  Discovery URL: {server.DiscoveryUrl}")
+                print(f"  Server Name: {server_on_network.ServerName}")
+                print(f"  Discovery URL: {server_on_network.DiscoveryUrl}")
                 print("")
 
         print(f"Performing discovery at {args.url}\n")
