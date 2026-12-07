@@ -274,11 +274,11 @@ class PubSubConnection(PubSubInformationModel):
     async def _remove_group(self, parent: NodeId, nid: NodeId) -> None:
         for r in self._reader_groups:
             if r._node is not None and r._node.nodeid == nid:
-                await self.remove_reader_group(r)
+                await self.remove_reader_group(r.get_name())
                 return
         for w in self._writer_groups:
             if w._node is not None and w._node.nodeid == nid:
-                await self.remove_writer_group(w)
+                await self.remove_writer_group(w._cfg.Name)
                 return
         raise UaStatusCodeError(StatusCodes.BadNodeIdUnknown)
 

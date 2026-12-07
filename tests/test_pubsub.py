@@ -561,3 +561,21 @@ async def test_remove_reader_group_deletes_its_node(server: Server) -> None:
     with pytest.raises(UaStatusCodeError):
         await group._node.read_browse_name()
     await ps.remove_connection(String("Connection with a removed reader group"))
+
+
+async def test_remove_group_method_deletes_the_group_node(server: Server) -> None:
+    ps = pubsub.PubSub(server=server)
+    await ps.init_information_model()
+    con = _udp_connection("Connection with a remove group method call")
+    await ps.add_connection(con)
+    group = ReaderGroup.new(name="Reader group removed by method")
+    await con.add_reader_group(group)
+    assert con._node is not None
+    assert group._node is not None
+    method = await con._node.get_child(ua.QualifiedName("RemoveGroup", 0))
+
+    await con._node.call_method(method.nodeid, group._node.nodeid)
+
+    with pytest.raises(UaStatusCodeError):
+        await group._node.read_browse_name()
+    await ps.remove_connection(String("Connection with a remove group method call"))
