@@ -265,7 +265,10 @@ async def setup_self_signed_certificate(
         async with await anyio.open_file(str(key_file), "wb") as f:
             await f.write(key_bytes)
     else:
-        key = await load_private_key(key_file)
+        loaded_key = await load_private_key(key_file)
+        if not isinstance(loaded_key, RSAPrivateKey):
+            raise ValueError(f"{key_file} does not contain an RSA private key")
+        key = loaded_key
 
     if generate_cert is False:
         cert = await load_certificate(cert_file)

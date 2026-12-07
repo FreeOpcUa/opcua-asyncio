@@ -28,7 +28,7 @@ from asyncua.common.event_objects import BaseEvent
 from asyncua.common.structures import StructGenerator
 from asyncua.common.structures104 import clean_name, make_enum, make_structure
 from asyncua.common.ua_utils import string_to_val, string_to_variant, val_to_string
-from asyncua.crypto import cert_gen
+from asyncua.crypto import cert_gen, uacrypto
 from asyncua.crypto.security_policies import SecurityPolicyBasic256Sha256, SecurityPolicyNone
 from asyncua.server.monitored_item_service import (
     MonitoredItemData,
@@ -2290,3 +2290,12 @@ def test_rsa_security_policy_rejects_non_rsa_private_key() -> None:
     cert = _self_signed_certificate(key)
     with pytest.raises(ua.UaError, match="RSA private key"):
         SecurityPolicyBasic256Sha256(cert, cert, ec.generate_private_key(ec.SECP256R1()), ua.MessageSecurityMode.Sign)
+
+
+async def test_setup_self_signed_certificate_rejects_non_rsa_key(tmp_path: Path) -> None:
+    key_file = tmp_path / "key.pem"
+    key_file.write_bytes(uacrypto.pem_from_key(ec.generate_private_key(ec.SECP256R1())))
+    with pytest.raises(ValueError, match="RSA private key"):
+        await cert_gen.setup_self_signed_certificate(
+            key_file, tmp_path / "cert.der", "urn:test", "localhost", [ExtendedKeyUsageOID.CLIENT_AUTH], {}
+        )
