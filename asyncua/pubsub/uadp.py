@@ -209,7 +209,7 @@ class UadpChunk:
         chunk.MessageSequenceNo = Primitives.UInt16.unpack(data)
         chunk.ChunkOffset = Primitives.UInt32.unpack(data)
         chunk.TotalSize = Primitives.UInt32.unpack(data)
-        chunk.ChunkData = data.read()
+        chunk.ChunkData = data.read(len(data))
         return chunk
 
 

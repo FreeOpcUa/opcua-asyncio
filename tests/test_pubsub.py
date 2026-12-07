@@ -13,6 +13,7 @@ from asyncua.pubsub.connection import PubSubConnection
 from asyncua.pubsub.dataset import DataSetMeta, PublishedDataSet
 from asyncua.pubsub.reader import DataSetReader, ReaderGroup
 from asyncua.pubsub.uadp import (
+    UadpChunk,
     UadpDataSetDataValue,
     UadpDataSetMessageHeader,
     UadpDataSetRaw,
@@ -761,3 +762,9 @@ async def test_published_dataset_node_has_one_dataset_class_id(server: Server) -
     names = [await child.read_browse_name() for child in await pds._node.get_children()]
     assert names.count(ua.QualifiedName("DataSetClassId", 0)) == 1
     await ps.remove_published_dataset(String("Dataset with a class id"))
+
+
+def test_uadp_chunk_roundtrip() -> None:
+    chunk = UadpChunk(UInt16(1), UInt32(0), UInt32(3), b"abc")
+
+    assert UadpChunk.from_binary(Buffer(chunk.to_binary())) == chunk
