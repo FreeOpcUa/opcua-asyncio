@@ -276,16 +276,16 @@ class XmlExporter:
         Add a UA object element to the XML etree
         """
         obj_el = await self._add_node_common("UAObject", node)
-        var = await node.read_attribute(ua.AttributeIds.EventNotifier)
-        if var.Value.Value != 0:
-            obj_el.attrib["EventNotifier"] = str(var.Value.Value)
+        event_notifier = (await node.read_attribute(ua.AttributeIds.EventNotifier)).to_python()
+        if event_notifier != 0:
+            obj_el.attrib["EventNotifier"] = str(event_notifier)
 
     async def add_etree_object_type(self, node: Node) -> None:
         """
         Add a UA object type element to the XML etree
         """
         obj_el = await self._add_node_common("UAObjectType", node)
-        abstract = (await node.read_attribute(ua.AttributeIds.IsAbstract)).Value.Value
+        abstract = (await node.read_attribute(ua.AttributeIds.IsAbstract)).to_python()
         if abstract:
             obj_el.attrib["IsAbstract"] = "true"
 
@@ -303,9 +303,9 @@ class XmlExporter:
         except ua.uaerrors.BadAttributeIdInvalid:
             pass
 
-        dim = await node.read_attribute(ua.AttributeIds.ArrayDimensions, raise_on_bad_status=False)
-        if dim is not None and dim.Value.Value:
-            el.attrib["ArrayDimensions"] = ",".join([str(i) for i in dim.Value.Value])
+        dim = (await node.read_attribute(ua.AttributeIds.ArrayDimensions, raise_on_bad_status=False)).to_python()
+        if dim:
+            el.attrib["ArrayDimensions"] = ",".join([str(i) for i in dim])
         el.attrib["DataType"] = dtype_name
         if export_value:
             await self.value_to_etree(el, dtype_name, dtype, node)
@@ -317,8 +317,8 @@ class XmlExporter:
         var_el = await self._add_node_common("UAVariable", node)
         await self.add_variable_common(node, var_el, self._export_values)
 
-        accesslevel = (await node.read_attribute(ua.AttributeIds.AccessLevel)).Value.Value
-        useraccesslevel = (await node.read_attribute(ua.AttributeIds.UserAccessLevel)).Value.Value
+        accesslevel = (await node.read_attribute(ua.AttributeIds.AccessLevel)).to_python()
+        useraccesslevel = (await node.read_attribute(ua.AttributeIds.UserAccessLevel)).to_python()
 
         # We only write these values if they are different from defaults
         # Not sure where default is defined....
@@ -327,11 +327,12 @@ class XmlExporter:
         if useraccesslevel not in (0, ua.AccessLevel.CurrentRead.mask):
             var_el.attrib["UserAccessLevel"] = str(useraccesslevel)
 
-        var = await node.read_attribute(ua.AttributeIds.MinimumSamplingInterval, raise_on_bad_status=False)
-        if var.Value.Value:
-            var_el.attrib["MinimumSamplingInterval"] = str(var.Value.Value)
-        var = await node.read_attribute(ua.AttributeIds.Historizing)
-        if var.Value.Value:
+        min_sampling = (
+            await node.read_attribute(ua.AttributeIds.MinimumSamplingInterval, raise_on_bad_status=False)
+        ).to_python()
+        if min_sampling:
+            var_el.attrib["MinimumSamplingInterval"] = str(min_sampling)
+        if (await node.read_attribute(ua.AttributeIds.Historizing)).to_python():
             var_el.attrib["Historizing"] = "true"
 
     async def add_etree_variable_type(self, node: Node) -> None:
@@ -340,36 +341,31 @@ class XmlExporter:
         """
         var_el = await self._add_node_common("UAVariableType", node)
         await self.add_variable_common(node, var_el, True)
-        abstract = await node.read_attribute(ua.AttributeIds.IsAbstract)
-        if abstract.Value.Value:
+        if (await node.read_attribute(ua.AttributeIds.IsAbstract)).to_python():
             var_el.attrib["IsAbstract"] = "true"
 
     async def add_etree_method(self, node: Node) -> None:
         obj_el = await self._add_node_common("UAMethod", node)
-        var = await node.read_attribute(ua.AttributeIds.Executable)
-        if var.Value.Value is False:
+        if (await node.read_attribute(ua.AttributeIds.Executable)).to_python() is False:
             obj_el.attrib["Executable"] = "false"
-        var = await node.read_attribute(ua.AttributeIds.UserExecutable)
-        if var.Value.Value is False:
+        if (await node.read_attribute(ua.AttributeIds.UserExecutable)).to_python() is False:
             obj_el.attrib["UserExecutable"] = "false"
 
     async def add_etree_reference_type(self, obj: Node) -> None:
         obj_el = await self._add_node_common("UAReferenceType", obj)
-        var = await obj.read_attribute(ua.AttributeIds.InverseName, raise_on_bad_status=False)
-        if var is not None and var.Value.Value is not None and var.Value.Value.Text is not None:
-            self._add_sub_el(obj_el, "InverseName", var.Value.Value.Text)
+        inverse_name = (await obj.read_attribute(ua.AttributeIds.InverseName, raise_on_bad_status=False)).to_python()
+        if inverse_name is not None and inverse_name.Text is not None:
+            self._add_sub_el(obj_el, "InverseName", inverse_name.Text)
 
     async def add_etree_datatype(self, obj: Node) -> None:
         """
         Add a UA data type element to the XML etree
         """
         obj_el = await self._add_node_common("UADataType", obj)
-        dv = await obj.read_attribute(ua.AttributeIds.DataTypeDefinition, raise_on_bad_status=False)
-        if dv is not None and dv.Value.Value:
-            sdef = dv.Value.Value
+        sdef = (await obj.read_attribute(ua.AttributeIds.DataTypeDefinition, raise_on_bad_status=False)).to_python()
+        if sdef:
             # FIXME: can probably get that name somewhere else
-            bname = await obj.read_attribute(ua.AttributeIds.BrowseName)
-            bname = bname.Value.Value
+            bname = (await obj.read_attribute(ua.AttributeIds.BrowseName)).to_python()
             sdef_el = Et.SubElement(obj_el, "Definition")
             sdef_el.attrib["Name"] = bname.Name
             if isinstance(sdef, ua.StructureDefinition):
@@ -504,13 +500,13 @@ class XmlExporter:
             await self._all_fields_to_etree(el, val)
 
     async def value_to_etree(self, el: Et.Element, dtype_name: str, dtype: ua.NodeId, node: Node) -> None:
-        var = await node.read_data_value(raise_on_bad_status=False)
-        if var.Value.Value is not None:
-            if dtype in _ABSTRACT_DATATYPES and var.Value.VariantType != ua.VariantType.ExtensionObject:
-                dtype = ua.NodeId(var.Value.VariantType.value)
-                dtype_name = o_ids.ObjectIdNames[var.Value.VariantType.value]
+        variant = (await node.read_data_value(raise_on_bad_status=False)).Value
+        if variant is not None and variant.Value is not None:
+            if dtype in _ABSTRACT_DATATYPES and variant.VariantType != ua.VariantType.ExtensionObject:
+                dtype = ua.NodeId(variant.VariantType.value)
+                dtype_name = o_ids.ObjectIdNames[variant.VariantType.value]
             val_el = Et.SubElement(el, "Value")
-            await self._value_to_etree(val_el, dtype_name, dtype, var.Value.Value)
+            await self._value_to_etree(val_el, dtype_name, dtype, variant.Value)
 
     async def _value_to_etree(self, el: Et.Element, type_name: str, dtype: ua.NodeId, val: Any) -> None:
         if val is None:
