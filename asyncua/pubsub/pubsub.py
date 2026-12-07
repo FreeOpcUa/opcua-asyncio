@@ -7,7 +7,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from types import TracebackType
+from typing import TYPE_CHECKING, Self
 
 import anyio
 
@@ -32,7 +33,7 @@ class PubSub(PubSubInformationModel):
     Top Level PubSub Entry. Manages DataSets and Connections.
     """
 
-    def __init__(self, cfg: PubSubConfigurationDataType = None, server: Server = None) -> None:
+    def __init__(self, cfg: PubSubConfigurationDataType | None = None, server: Server | None = None) -> None:
         super().__init__()
         self._running = False
         self._pds: list[PublishedDataSet] = []
@@ -49,7 +50,7 @@ class PubSub(PubSubInformationModel):
         cls,
         connections: list[PubSubConnection] | None = None,
         datasets: list[PublishedDataSet] | None = None,
-    ):
+    ) -> Self:
         o = cls()
         if connections is not None:
             o._con = connections
@@ -87,13 +88,13 @@ class PubSub(PubSubInformationModel):
 
     async def add_published_dataset(self, pds: PublishedDataSet) -> None:
         self._pds.append(pds)
-        if self._node is not None:
+        if self._node is not None and self._server is not None:
             await pds._init_information_model(self._node, self._server)
 
     async def add_connection(self, con: PubSubConnection) -> None:
         con.set_if(self)
         self._con.append(con)
-        if self._node is not None:
+        if self._node is not None and self._server is not None:
             await con._init_information_model(self._server)
 
     def get_connection(self, name: String) -> PubSubConnection | None:
@@ -142,7 +143,9 @@ class PubSub(PubSubInformationModel):
     async def __aenter__(self) -> None:
         await self.start()
 
-    async def __aexit__(self, exc_type, exc, tb) -> None:
+    async def __aexit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
+    ) -> None:
         await self.stop()
 
     async def load_binary_file(self, file: str | Path) -> None:

@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 from ..common import instantiate_util
 from ..common.node import Node
@@ -74,7 +74,7 @@ class DataSetWriter(PubSubInformationModel):
 
     _node: Node | None = None
 
-    def __init__(self, cfg: DataSetWriterDataType | None):
+    def __init__(self, cfg: DataSetWriterDataType | None) -> None:
         if cfg is None:
             self._cfg = DataSetWriterDataType()
         else:
@@ -100,7 +100,7 @@ class DataSetWriter(PubSubInformationModel):
         *,
         message_timestamp: bool | None = None,
         message_status: bool | None = None,
-    ):
+    ) -> Self:
         """
         Create a DataSetWriter for UADP with sane defaults
         name: Name of the DataSetWriter
@@ -162,11 +162,11 @@ class DataSetWriter(PubSubInformationModel):
         if UadpDataSetMessageContentMask.SequenceNumber in msg_cfg.DataSetMessageContentMask:
             header.SequenceNo = UInt16(self._seq_no)
         if DataSetFieldContentMask.RawData in self._cfg.DataSetFieldContentMask:
-            data, status, dt = await pds.get_source().get_raw()
-            ds = UadpDataSetRaw(header, b"".join(data))
+            raw, status, dt = await pds.get_source().get_raw()
+            ds: UadpDataSetMessage = UadpDataSetRaw(header, b"".join(raw))
         elif self._cfg.DataSetFieldContentMask == DataSetFieldContentMask(0):
-            data, status, dt = await pds.get_source().get_variant()
-            ds = UadpDataSetVariant(header, data)
+            variants, status, dt = await pds.get_source().get_variant()
+            ds = UadpDataSetVariant(header, variants)
         else:
             status = DataSetFieldContentMask.StatusCode
             source = DataSetFieldContentMask.SourceTimestamp
@@ -252,7 +252,7 @@ class WriterGroup(PubSubInformationModel):
     Configures a group of datasets writer
     """
 
-    _app: Server | None = None
+    _app: IPubSub | None = None
 
     uadp = True  # Currently only uadp is supported
 
@@ -265,7 +265,7 @@ class WriterGroup(PubSubInformationModel):
             self._cfg = WriterGroupDataType()
             self._writer = []
         self._status = PubSubState.Disabled
-        self._ps = None
+        self._ps: IPubSub | None = None
         self._sequence_number = 0  # UInt16
 
     @classmethod
@@ -281,7 +281,7 @@ class WriterGroup(PubSubInformationModel):
         writer: list[DataSetWriter] | None = None,
         *,
         payload_header: bool | None = True,
-    ):
+    ) -> Self:
         """
         Create a WriterGroup for UADP with sane defaults
         name: Name of the WriterGroup
@@ -324,7 +324,7 @@ class WriterGroup(PubSubInformationModel):
     async def add_writer(self, writer: DataSetWriter) -> None:
         self._writer.append(writer)
         self._cfg.DataSetWriters.append(writer._cfg)
-        if self.model_is_init():
+        if self._node is not None and self._server is not None:
             await writer._init_information_model(self._node, self._server, self._app)
 
     def get_writer(self, name: String) -> DataSetWriter | None:
@@ -364,7 +364,7 @@ class WriterGroup(PubSubInformationModel):
         msg.Payload = []
         return msg, promoted_fields, payload_header
 
-    async def _generate_uadp(self, sender: PubSubSender, ps: IPubSub):
+    async def _generate_uadp(self, sender: PubSubSender, ps: IPubSub) -> None:
         msg_cfg = self.get_msg_cfg()
         # Narrow type to UadpWriterGroupMessageDataType to safely access DataSetOrdering
         if not isinstance(msg_cfg, UadpWriterGroupMessageDataType):
@@ -402,7 +402,7 @@ class WriterGroup(PubSubInformationModel):
             msgs.append(msg)
         sender.send_uadp(msgs)
 
-    async def run(self, sender: PubSubSender, ps: IPubSub):
+    async def run(self, sender: PubSubSender, ps: IPubSub) -> None:
         try:
             logging.info("WriterGroup %s running with %s ms", self._cfg.Name, self._cfg.PublishingInterval)
             await self._set_state(PubSubState.Operational)
@@ -503,7 +503,7 @@ class WriterGroup(PubSubInformationModel):
         )
 
         for writer in self._writer:
-            await writer._init_information_model(self._node, server, pubsub)
+            await writer._init_information_model(writer_gp_obj, server, pubsub)
         # @TODO add transport settings  DatagramWriterGroupTransportType
         # transport_settings = await wgrp.get_child("0:TransportSettings")
         # a = await wgrp.get_child("0:MessageSettings")

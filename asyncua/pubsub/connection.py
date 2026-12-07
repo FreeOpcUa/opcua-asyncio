@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 from ..common.instantiate_util import instantiate
 from ..common.methods import uamethod
+from ..common.node import Node
 from ..pubsub.information_model import PubSubInformationModel
 from ..ua import (
     Byte,
@@ -49,6 +50,8 @@ UDP_UADP_PROFILE = String("http://opcfoundation.org/UA-Profile/Transport/pubsub-
 
 
 class PubSubConnection(PubSubInformationModel):
+    _app: IPubSub
+
     def __init__(self, cfg: PubSubConnectionDataType) -> None:
         """
         Inits a PubSubConnection from opcua PubSubConnectionDataType
@@ -70,12 +73,12 @@ class PubSubConnection(PubSubInformationModel):
         self._network_settings = udp_cfg
         self._writer_groups = [WriterGroup(cfg) for cfg in self._cfg.WriterGroups]
         self._reader_groups = [ReaderGroup(cfg) for cfg in self._cfg.ReaderGroups]
-        self._receiver = self
-        self._transport = None
-        self._protocol = None
-        self._writer_tasks = None
+        self._receiver: PubSubReceiver = self
+        self._transport: asyncio.DatagramTransport | None = None
+        self._protocol: OpcUdp | None = None
+        self._writer_tasks: asyncio.Future[list[None]] | None = None
         self._reader_tasks = None
-        self._nodes = {}
+        self._nodes: dict[NodeId, Node] = {}
 
     @classmethod
     def udp_uadp(
@@ -85,7 +88,7 @@ class PubSubConnection(PubSubInformationModel):
         network_cfg: UdpSettings,
         reader_groups: list[ReaderGroup] | None = None,
         writer_groups: list[WriterGroup] | None = None,
-    ):
+    ) -> Self:
         """
         Creates UDP UADP Connection
         """
@@ -136,7 +139,7 @@ class PubSubConnection(PubSubInformationModel):
         """
         self._cfg.WriterGroups.append(writer_group._cfg)
         self._writer_groups.append(writer_group)
-        if self.model_is_init():
+        if self._node is not None and self._server is not None:
             await writer_group._init_information_model(self._node, self._server, self._app)
 
     async def add_reader_group(self, reader: ReaderGroup) -> None:
@@ -145,7 +148,7 @@ class PubSubConnection(PubSubInformationModel):
         """
         self._cfg.ReaderGroups.append(reader._cfg)
         self._reader_groups.append(reader)
-        if self.model_is_init():
+        if self._node is not None and self._server is not None:
             await reader._init_information_model(self._node, self._server)
 
     def get_config(self) -> PubSubConnectionDataType:
@@ -344,6 +347,6 @@ class PubSubConnection(PubSubInformationModel):
         )
         server.link_method(meth[0], self._remove_group)
         for wg in self._writer_groups:
-            await wg._init_information_model(self._node, self._server, self._app)
+            await wg._init_information_model(con_var, server, self._app)
         for rg in self._reader_groups:
-            await rg._init_information_model(self._node, self._server)
+            await rg._init_information_model(con_var, server)

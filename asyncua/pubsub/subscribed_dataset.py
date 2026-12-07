@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 from ..common.node import Node
 from ..ua import SubscribedDataSetMirrorDataType, TargetVariablesDataType
@@ -19,6 +19,7 @@ from ..ua.uaprotocol_auto import (
 )
 from ..ua.uatypes import (
     DataValue,
+    Guid,
     Int16,
     NodeId,
     QualifiedName,
@@ -35,13 +36,13 @@ logger = logging.getLogger(__name__)
 class SubscribedDataSetMirror:
     """Mirrors DataSet Variables in the AddressSpace, needs a parent node where the variables are inserts"""
 
-    def __init__(self, cfg: SubscribedDataSetMirrorDataType, node: Node):
+    def __init__(self, cfg: SubscribedDataSetMirrorDataType, node: Node) -> None:
         self._cfg = cfg
         self._parent = node
-        self._node = None
-        self._nodes = {}
+        self._node: Node | None = None
+        self._nodes: dict[Guid, Node] = {}
 
-    async def _create_and_set_node(self, f: FieldMetaData):
+    async def _create_and_set_node(self, f: FieldMetaData) -> Node:
         if self._node is None:
             raise RuntimeError(
                 "SubscribedDataSetMirror._node is not initialized. Did you forget to call on_state_change?"
@@ -69,11 +70,11 @@ class SubscribedDataSetMirror:
 
 
 class FieldTargets:
-    def __init__(self, cfg: FieldTargetDataType):
+    def __init__(self, cfg: FieldTargetDataType) -> None:
         self._cfg = cfg
 
     @classmethod
-    def createTarget(cls, field: DataSetField, nodeid: NodeId):
+    def createTarget(cls, field: DataSetField, nodeid: NodeId) -> Self:
         """
         Helper to create a target from a DataSetField and an NodeId
         """
@@ -88,7 +89,7 @@ class FieldTargets:
 class SubScribedTargetVariables:
     """Maps the values to targeted variables in the AddressSpace"""
 
-    def __init__(self, server: Server, cfg: TargetVariablesDataType | list[FieldTargets]):
+    def __init__(self, server: Server, cfg: TargetVariablesDataType | list[FieldTargets]) -> None:
         if isinstance(cfg, TargetVariablesDataType):
             self._cfg = cfg
             self._fields = [FieldTargets(f) for f in cfg.TargetVariables]
@@ -96,7 +97,7 @@ class SubScribedTargetVariables:
             self._cfg = TargetVariablesDataType([f._cfg for f in cfg])
             self._fields = cfg
         self.server = server
-        self.nodes = {}
+        self.nodes: dict[Guid, tuple[Node, FieldTargets]] = {}
 
     async def on_dataset_received(self, meta: DataSetMeta, fields: list[DataSetValue]) -> None:
         """Called when a published dataset received an update"""

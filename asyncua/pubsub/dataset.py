@@ -7,7 +7,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 from ..common import instantiate_util
 from ..common.methods import uamethod
@@ -82,7 +82,7 @@ class DataSetField:
             self._meta = meta
 
     @classmethod
-    def CreateScalar(cls, name: String, datatype: NodeId | VariantType):
+    def CreateScalar(cls, name: String, datatype: NodeId | VariantType) -> Self:
         """
         Creates a scalar Field with datatype and name
         """
@@ -98,7 +98,7 @@ class DataSetField:
         return cls(meta)
 
     @classmethod
-    def CreateArray(cls, name: String, datatype: NodeId | VariantType):
+    def CreateArray(cls, name: String, datatype: NodeId | VariantType) -> Self:
         """
         Creates a scalar Field with datatype and name
         """
@@ -189,7 +189,7 @@ class DataSetMeta:
         name: String,
         description: LocalizedText | None = None,
         dataset_fields: list[DataSetField] | None = None,
-    ):
+    ) -> Self:
         """creates a datasetmeta"""
         meta = DataSetMetaDataType()
         if description is not None:
@@ -214,13 +214,13 @@ class DataSetMeta:
         self._fields.append(ds_field)
         self._meta.Fields.append(ds_field._meta)
 
-    def add_scalar(self, name: String, datatype: NodeId | VariantType):
+    def add_scalar(self, name: String, datatype: NodeId | VariantType) -> None:
         self.add_field(DataSetField.CreateScalar(name, datatype))
 
-    def add_array(self, name: String, datatype: NodeId | VariantType):
+    def add_array(self, name: String, datatype: NodeId | VariantType) -> None:
         self.add_field(DataSetField.CreateArray(name, datatype))
 
-    def get_field(self, name) -> DataSetField | None:
+    def get_field(self, name: String) -> DataSetField | None:
         return next((f for f in self._fields if f.Name == name), None)
 
     def remove_field(self, field_name: str) -> None:
@@ -348,7 +348,7 @@ class PubSubDataSourceServer(PubSubDataSource):
             ret.append(dv)
         return ret
 
-    async def add_variable(self, published_variable: PublishedVariableDataType):
+    async def add_variable(self, published_variable: PublishedVariableDataType) -> None:
         self.data_items.PublishedData.append(published_variable)
 
 
@@ -413,12 +413,12 @@ class PublishedDataSet(PubSubInformationModel):
         name: String,
         dataset: DataSetMeta,
         source: PubSubDataSource | None = None,
-    ):
+    ) -> Self:
         """Allows to construct a PublishDataSet without using the ua structures."""
         s = cls(PublishedDataSetDataType(Name=name), source, dataset)
         return s
 
-    def set_source_custom(self, source: PubSubDataSource):
+    def set_source_custom(self, source: PubSubDataSource) -> None:
         """Set the source as custom user defined one"""
         self._source = source
 
@@ -454,8 +454,8 @@ class TargetVariable:
     :vartype Promoted: Bool
     """
 
-    Name: String = None
-    SourceNode: NodeId = None
+    Name: String | None = None
+    SourceNode: NodeId | None = None
     ValueRank: ValueRank = ValueRank.Scalar
     DataType: NodeId | None = None
     SubstituteValue: Variant = field(default_factory=Variant)
@@ -549,7 +549,7 @@ class PublishedDataItems(PubSubInformationModel):
             # If no source then no variables can be added
             raise UaStatusCodeError(StatusCodes.BadNotWritable)
         self._source
-        self._results = []
+        self._results: list[StatusCode] = []
         if len(field_name_aliases) != len(promoted_fields) or len(promoted_fields) != len(published_variable_data_type):
             raise UaStatusCodeError(StatusCodes.BadInvalidArgument)
         raise UaStatusCodeError(StatusCodes.BadNotImplemented)
@@ -571,7 +571,7 @@ class PublishedDataItems(PubSubInformationModel):
         raise UaStatusCodeError(StatusCodes.BadNotImplemented)
 
     @classmethod
-    async def Create(cls, name: String, server: Server, variables: list[TargetVariable]):
+    async def Create(cls, name: String, server: Server, variables: list[TargetVariable]) -> Self:
         """Allows to construct a PublishedDataItems without using the ua structures."""
         items = PublishedDataItemsDataType()
         fields = []
@@ -592,9 +592,9 @@ class PublishedDataItems(PubSubInformationModel):
                 datatype = await server.get_node(v.SourceNode).read_data_type()
             meta.DataType, meta.BuiltInType = _get_datatype_or_built_in(datatype)
             fields.append(DataSetField(meta))
-        meta = DataSetMetaDataType(Name=name, Fields=fields, DataSetClassId=uuid.uuid4())
+        dataset_meta = DataSetMetaDataType(Name=name, Fields=fields, DataSetClassId=uuid.uuid4())
         s = cls(
-            PublishedDataSetDataType(Name=name, DataSetSource=items, DataSetMetaData=meta),
+            PublishedDataSetDataType(Name=name, DataSetSource=items, DataSetMetaData=dataset_meta),
             server,
         )
         return s

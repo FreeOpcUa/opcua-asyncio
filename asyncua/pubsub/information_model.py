@@ -20,9 +20,11 @@ class PubSubInformationModel:
     Also the class handles the state of the  pubsub component (PubSubState)
     """
 
+    _server: Server | None
+
     def __init__(self, has_state: bool = True) -> None:
-        self._node = None
-        self._state_node = None
+        self._node: Node | None = None
+        self._state_node: Node | None = None
         self.__state_fallback = PubSubState.Disabled
         self._has_state = has_state
 

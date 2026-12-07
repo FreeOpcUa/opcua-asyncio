@@ -8,6 +8,7 @@ import socket
 import struct
 from dataclasses import InitVar, dataclass
 from ipaddress import ip_address
+from typing import Self
 from urllib.parse import urlparse
 
 from ..common.utils import Buffer
@@ -32,7 +33,7 @@ from .uadp import UadpNetworkMessage
 logger = logging.getLogger(__name__)
 
 
-def _get_address_adapter(address: NetworkAddressUrlDataType):
+def _get_address_adapter(address: NetworkAddressUrlDataType) -> tuple[tuple[str | None, int | None], str | None]:
     addr = None
     if address.NetworkInterface is not None:
         addr = address.NetworkInterface
@@ -51,9 +52,9 @@ class UdpSettings:
     TTL: int | None = None  # Sets the time to live for UDP
     Loopback: bool = True  # Sends Messages to loopback
     Adapter: tuple[str | None, int] = None  # Listening address
-    Url: InitVar[str] = None  # Url to generate the addr
+    Url: InitVar[str | None] = None  # Url to generate the addr
 
-    def __post_init__(self, Url: str):
+    def __post_init__(self, Url: str | None) -> None:
         if Url is not None:
             url = urlparse(Url)
             port = url.port if url.port is not None else 4840
@@ -62,7 +63,7 @@ class UdpSettings:
             self.Adapter = (None, self.Addr[1])
 
     @classmethod
-    def from_cfg(cls, cfg: PubSubConnectionDataType):
+    def from_cfg(cls, cfg: PubSubConnectionDataType) -> Self:
         addr, adpater = _get_address_adapter(cfg.Address)
         s = cls(addr, Adapter=(adpater, addr[1]))
         s.set_key_value(cfg.ConnectionProperties)
@@ -100,33 +101,29 @@ class UdpSettings:
         if self.Reuse:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         if sock.family == socket.AF_INET:
-            if self.Adapter[0] is None:
-                local = ("0.0.0.0", self.Adapter[1])
-            else:
-                local = self.Adapter
+            host, port = self.Adapter
+            local = ("0.0.0.0", port) if host is None else (host, port)
             if self.Loopback:
                 sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, self.Loopback)
             if self.TTL is not None:
                 sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, self.TTL)
             try:
                 if ip_address(addr[0]).is_multicast:
-                    req = struct.pack("=4sl", socket.inet_aton(addr[0]), socket.INADDR_ANY)
+                    req = struct.pack("=4sl", socket.inet_aton(str(addr[0])), socket.INADDR_ANY)
                     sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, req)
             except ValueError:
                 # Invalid IPAddress => no multicast
                 pass
         elif sock.family == socket.AF_INET6:
-            if self.Adapter[0] is None:
-                local = ("::", self.Adapter[1])
-            else:
-                local = self.Adapter
+            host, port = self.Adapter
+            local = ("::", port) if host is None else (host, port)
             if self.Loopback:
                 sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_LOOP, int(self.Loopback))
             if self.TTL is not None:
                 sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, self.TTL)
             try:
                 if ip_address(addr[0]).is_multicast:
-                    req = struct.pack("=16si", socket.inet_pton(socket.AF_INET6, addr[0]), 0)
+                    req = struct.pack("=16si", socket.inet_pton(socket.AF_INET6, str(addr[0])), 0)
                     sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, req)
             except ValueError:
                 # Invalid IPAddress => no multicast

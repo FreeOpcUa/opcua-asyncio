@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 from ..common import instantiate_util
 from ..common.node import Node
@@ -108,13 +108,13 @@ class DataSetReader(PubSubInformationModel):
         else:
             self._cfg = cfg
         self._meta = DataSetMeta(self._cfg.DataSetMetaData)
-        self._subscribed = None
+        self._subscribed: SubscribedDataSet | None = None
         if subscribed is not None:
             self._subscribed = subscribed
             get_subscribed_dataset = getattr(self._subscribed, "get_subscribed_dataset", None)
             if callable(get_subscribed_dataset):
                 self._cfg.SubscribedDataSet = self._subscribed.get_subscribed_dataset()
-        self._task = None
+        self._task: asyncio.Task[None] | None = None
 
     @classmethod
     def new(
@@ -126,7 +126,7 @@ class DataSetReader(PubSubInformationModel):
         name: str | None = None,
         enabled: bool | None = False,
         subscribed: SubscribedDataSet | None = None,
-    ):
+    ) -> Self:
         if name is None:
             name = f"Reader{cls.__reader_cnt}"
             cls.__reader_cnt += 1
@@ -277,13 +277,13 @@ class DataSetReader(PubSubInformationModel):
         """
         if self._subscribed is not None:
             if self._cfg.SubscribedDataSet.data_type == SubscribedDataSetMirrorDataType.data_type:
-                self._subscribed = SubscribedDataSetMirror(self._cfg.SubscribedDataSet, self._node)
+                self._subscribed = SubscribedDataSetMirror(self._cfg.SubscribedDataSet, reader_obj)
             elif self._cfg.SubscribedDataSet.data_type == TargetVariablesDataType.data_type:
-                self._subscribed = SubScribedTargetVariables(self._server, self._cfg.SubscribedDataSet)
+                self._subscribed = SubScribedTargetVariables(server, self._cfg.SubscribedDataSet)
         if self._subscribed is not None:
             if isinstance(self._subscribed, SubScribedTargetVariables):
                 nodes = await instantiate_util.instantiate(
-                    self._node,
+                    reader_obj,
                     server.get_node(NodeIds.TargetVariablesType),
                     bname=QualifiedName("SubscribedDataSet", 0),
                     dname=LocalizedText("SubscribedDataSet"),
@@ -296,7 +296,7 @@ class DataSetReader(PubSubInformationModel):
                 )
             elif isinstance(self._subscribed, SubscribedDataSetMirror):
                 nodes = await instantiate_util.instantiate(
-                    self._node,
+                    reader_obj,
                     server.get_node(NodeIds.SubscribedDataSetMirrorType),
                     bname=QualifiedName("SubscribedDataSet", 0),
                     dname=LocalizedText("SubscribedDataSet"),
@@ -326,8 +326,8 @@ class ReaderGroup(PubSubInformationModel):
         cls,
         name: str | None = None,
         reader: list[DataSetReader] | None = None,
-        enable=False,
-    ):
+        enable: bool = False,
+    ) -> Self:
         obj = cls(ReaderGroupDataType())
         obj._reader = reader if reader is not None else []
         if name is not None:
@@ -347,7 +347,7 @@ class ReaderGroup(PubSubInformationModel):
     async def add_dataset_reader(self, reader: DataSetReader) -> None:
         self._reader.append(reader)
         self._cfg.DataSetReaders.append(reader._cfg)
-        if self.model_is_init():
+        if self._node is not None and self._server is not None:
             await reader._init_information_model(self._node, self._server)
 
     async def handle_msg(self, msg: UadpNetworkMessage) -> None:
@@ -385,7 +385,7 @@ class ReaderGroup(PubSubInformationModel):
         if not found_reader:
             logger.info("Got Message with no matching reader: %s %s!", msg.Header.PublisherId, msg)
 
-    async def start(self):
+    async def start(self) -> None:
         await self._set_state(PubSubState.Operational)
         try:
             for reader in self._reader:
@@ -394,7 +394,7 @@ class ReaderGroup(PubSubInformationModel):
             await self._set_state(PubSubState.Error)
             raise
 
-    async def stop(self):
+    async def stop(self) -> None:
         await self._set_state(PubSubState.Disabled)
         for reader in self._reader:
             await reader.stop()
@@ -439,4 +439,4 @@ class ReaderGroup(PubSubInformationModel):
         # remove_r = await self._node.get_child("0:RemoveDataSetReader")
 
         for reader in self._reader:
-            await reader._init_information_model(self._node, self._server)
+            await reader._init_information_model(reader_gp_obj, server)

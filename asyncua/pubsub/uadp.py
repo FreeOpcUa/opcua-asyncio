@@ -165,7 +165,7 @@ class UadpHeader:
         return b"".join(b)
 
     @staticmethod
-    def from_binary(data) -> tuple[MessageHeaderFlags, UadpHeader]:
+    def from_binary(data: Buffer) -> tuple[MessageHeaderFlags, UadpHeader]:
         header = UadpHeader()
         flags = MessageHeaderFlags(Primitives.Byte.unpack(data))
         if MessageHeaderFlags.EXTENDED_FLAGS_1 in flags:
@@ -204,7 +204,7 @@ class UadpChunk:
         return b"".join(b)
 
     @staticmethod
-    def from_binary(data) -> UadpChunk:
+    def from_binary(data: Buffer) -> UadpChunk:
         chunk = UadpChunk()
         chunk.MessageSequenceNo = Primitives.UInt16.unpack(data)
         chunk.ChunkOffset = Primitives.UInt32.unpack(data)
@@ -247,7 +247,7 @@ class UadpGroupHeader:
         return b"".join(b)
 
     @staticmethod
-    def from_binary(data) -> UadpGroupHeader:
+    def from_binary(data: Buffer) -> UadpGroupHeader:
         gp = UadpGroupHeader()
         flags = MessageGroupHeaderFlags(Primitives.Byte.unpack(data))
         if MessageGroupHeaderFlags.WRITER_GROUP_ID in flags:
@@ -307,7 +307,7 @@ class UadpDataSetMessageHeader:
         return b"".join(b)
 
     @staticmethod
-    def from_binary(data) -> tuple[MessageDataSetFlags, UadpDataSetMessageHeader]:
+    def from_binary(data: Buffer) -> tuple[MessageDataSetFlags, UadpDataSetMessageHeader]:
         header = UadpDataSetMessageHeader()
         flags = MessageDataSetFlags(Primitives.Byte.unpack(data))
         if MessageDataSetFlags.FLAGS2 in flags:
@@ -513,6 +513,8 @@ class UadpDataSetKeepAlive:
 
 # @dataclass
 class UadpDataSetMessage(Protocol):
+    Header: UadpDataSetMessageHeader
+
     def message_to_binary(self) -> bytes:
         raise NotImplementedError("UadpDataSetMessage is a abstract class")
 
@@ -585,7 +587,7 @@ class UadpNetworkMessage:
     Timestamp: DateTime | None = None
     PicoSeconds: UInt16 | None = None
     PromotedFields: list[Variant] = field(default_factory=list)
-    Payload: list[UadpDataSetMessage] | UadpDiscoveryRequest | UadpDiscoveryResponse | UadpChunk = None
+    Payload: list[UadpDataSetMessage] | UadpDiscoveryRequest | UadpDiscoveryResponse | UadpChunk | None = None
 
     def to_binary(self) -> bytes:
         flags = MessageHeaderFlags.NONE
