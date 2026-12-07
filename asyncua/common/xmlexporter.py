@@ -445,9 +445,9 @@ class XmlExporter:
                 if dtype.NamespaceIndex != 0 and is_dataclass(v):
                     await self._all_fields_to_etree(Et.SubElement(member_el, "uax:" + type(v).__name__), v)
                     continue
-                try:
+                if isinstance(dtype.Identifier, int) and dtype.Identifier in ua.ObjectIdNames:
                     type_name = ua.ObjectIdNames[dtype.Identifier]
-                except KeyError:
+                else:
                     dtype_node = self.server.get_node(dtype)
                     enc_node = (
                         await dtype_node.get_referenced_nodes(ua.NodeIds.HasEncoding, ua.BrowseDirection.Forward)
