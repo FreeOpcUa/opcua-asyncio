@@ -92,7 +92,7 @@ class Field:
         self.valuerank = int(data.get("ValueRank", -1))
         self.arraydim = data.get("ArrayDimensions", None)  # FIXME: check type
         self.value = int(data.get("Value", 0))
-        self.desc = data.get("Description", "")
+        self.desc: str | None = data.get("Description", "")
         self.max_str_len = int(data.get("MaxStringLength", 0))
 
 
@@ -238,7 +238,7 @@ class XMLParser:
         else:
             self.logger.info("Attribute not implemented: %s:%s", key, val)
 
-    def _parse_attr(self, el: ET.Element, obj: NodeData | Field) -> None:
+    def _parse_attr(self, el: ET.Element, obj: NodeData) -> None:
         tag = self._tag_name(el.tag)
 
         if tag == "DisplayName":
@@ -268,8 +268,17 @@ class XMLParser:
     def _parse_field(self, el: ET.Element) -> Field:
         field = Field(el)
         for child in el:
-            self._parse_attr(child, field)
+            self._parse_field_attr(child, field)
         return field
+
+    def _parse_field_attr(self, el: ET.Element, field: Field) -> None:
+        tag = self._tag_name(el.tag)
+        if tag == "DisplayName":
+            field.displayname = el.text
+        elif tag == "Description":
+            field.desc = el.text
+        else:
+            self.logger.info("Not implemented field tag: %s", el)
 
     def _parse_contained_value(self, el: ET.Element, obj: NodeData) -> None:
         """

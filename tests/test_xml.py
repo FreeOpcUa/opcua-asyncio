@@ -1228,3 +1228,30 @@ async def test_xml_parser_rejects_elements_without_namespace():
     parser.parse_string("<UANodeSet><UAObject NodeId='i=1' BrowseName='Foo'/></UANodeSet>")
     with pytest.raises(ValueError):
         parser.get_node_datas()
+
+
+async def test_xml_parser_reads_field_children_only_as_field_attributes():
+    from asyncua.common.xmlparser import XMLParser
+
+    parser = XMLParser()
+    parser.parse_string(
+        """
+        <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+          <UADataType NodeId="ns=1;i=3001" BrowseName="1:MyFieldStruct">
+            <DisplayName>MyFieldStruct</DisplayName>
+            <Definition Name="1:MyFieldStruct">
+              <Field Name="Speed" DataType="i=11">
+                <DisplayName>Speed</DisplayName>
+                <Description>Speed in m/s</Description>
+                <References>
+                  <Reference ReferenceType="HasComponent">i=85</Reference>
+                </References>
+              </Field>
+            </Definition>
+          </UADataType>
+        </UANodeSet>
+        """
+    )
+    field = parser.get_node_datas()[0].definitions[0]
+    assert field.displayname == "Speed"
+    assert field.desc == "Speed in m/s"
