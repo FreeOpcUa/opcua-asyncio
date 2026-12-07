@@ -63,7 +63,7 @@ class XmlImporter:
         self.namespaces: dict[int, int] = {}  # dict[IndexInXml, IndexInServer]
         self.aliases: dict[str, ua.NodeId] = {}
         self._unmigrated_aliases: dict[str, str] = {}  # dict[name, nodeId string]
-        self.refs: list[ua.AddReferencesItem] | None = None
+        self.refs: list[ua.AddReferencesItem] = []
         self.strict_mode = strict_mode
         self.auto_load_definitions = auto_load_definitions
 

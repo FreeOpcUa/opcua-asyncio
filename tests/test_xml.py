@@ -1198,3 +1198,17 @@ async def test_xml_exporter_build_etree_chunked_on_server(server):
 
     browse_names = [el.attrib["BrowseName"] for el in exporter.etree.getroot() if "BrowseName" in el.attrib]
     assert browse_names == ["0:Objects", "0:Server", "0:Types"]
+
+
+async def test_xml_importer_keeps_failed_references_outside_import(opc):
+    from asyncua.common.xmlimporter import XmlImporter
+
+    importer = XmlImporter(opc.opc)
+    broken_ref = ua.AddReferencesItem(
+        SourceNodeId=ua.NodeId(999999, 1),
+        ReferenceTypeId=ua.NodeId(ua.ObjectIds.Organizes),
+        IsForward=True,
+        TargetNodeId=ua.NodeId(999998, 1),
+    )
+    await importer._add_references([broken_ref])
+    assert importer.refs == [broken_ref]
