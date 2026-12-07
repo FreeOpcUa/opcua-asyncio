@@ -126,7 +126,7 @@ class Client:
         self.application_uri = "urn:example.org:FreeOpcUa:opcua-asyncio"
         self.product_uri = "urn:freeopcua.github.io:client"
         self.server_uri: str | None = None
-        self.security_policy = security_policies.SecurityPolicyNone()
+        self.security_policy: security_policies.SecurityPolicy = security_policies.SecurityPolicyNone()
         self.secure_channel_id = None
         self.secure_channel_timeout = 3600000  # 1 hour
         self.session_timeout = 3600000  # 1 hour

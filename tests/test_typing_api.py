@@ -10,6 +10,7 @@ from asyncua.common import events
 from asyncua.common.event_objects import AlarmCondition, BaseEvent
 from asyncua.common.events import Event
 from asyncua.crypto.permission_rules import User, UserRole
+from asyncua.crypto.security_policies import SecurityPolicyBasic256Sha256
 from asyncua.server.event_generator import EventGenerator
 from asyncua.server.internal_server import InternalServer
 
@@ -186,6 +187,15 @@ class _AsyncUserManager:
 class _Ruleset:
     def check_validity(self, user: User, action_type_id: ua.NodeId, body: Any) -> bool:
         return user.role == UserRole.Admin
+
+
+class _Policy(SecurityPolicyBasic256Sha256):
+    URI = "http://example.org/UA/SecurityPolicy#Custom"
+
+
+async def check_security_policy(client: Client) -> None:
+    await client.set_security(_Policy, "cert.der", "key.pem")
+    await client.set_security(SecurityPolicyBasic256Sha256, "cert.der", "key.pem")
 
 
 def check_plugin_implementations() -> None:

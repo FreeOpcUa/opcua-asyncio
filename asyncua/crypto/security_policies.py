@@ -3,12 +3,16 @@ from __future__ import annotations
 import logging
 import struct
 import time
-from abc import ABCMeta, abstractmethod
+from abc import ABC, ABCMeta, abstractmethod
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from ..ua import MessageSecurityMode, SecurityPolicyType, UaError
 
 if TYPE_CHECKING:
+    from cryptography import x509
+    from cryptography.hazmat.primitives.asymmetric.types import PrivateKeyTypes
+
     from ..crypto.permission_rules import PermissionRuleset
 
 from ..crypto import uacrypto
@@ -469,12 +473,10 @@ class VerifierPssSha256(Verifier):
         uacrypto.verify_pss_sha256(self.peer_cert, data, signature)
 
 
-class SecurityPolicy:
+class SecurityPolicy(ABC):
     """
     Abstract base class for security policy
     """
-
-    __metaclass__ = ABCMeta
 
     URI: str
     AsymmetricEncryptionURI: str
@@ -489,16 +491,21 @@ class SecurityPolicy:
     host_certificate_chain: list[bytes]
 
     @abstractmethod
-    def __init__(self, peer_cert, host_cert, host_privkey, mode, permission_ruleset=None, host_cert_chain=None):
-        pass
+    def __init__(
+        self,
+        peer_cert: bytes | x509.Certificate | None,
+        host_cert: x509.Certificate | None,
+        host_privkey: PrivateKeyTypes | None,
+        mode: MessageSecurityMode,
+        permission_ruleset: PermissionRuleset | None = None,
+        host_cert_chain: Sequence[x509.Certificate] | None = None,
+    ) -> None: ...
 
     @abstractmethod
-    def make_local_symmetric_key(self, secret, seed):
-        pass
+    def make_local_symmetric_key(self, secret: bytes, seed: bytes) -> None: ...
 
     @abstractmethod
-    def make_remote_symmetric_key(self, secret, seed, lifetime):
-        pass
+    def make_remote_symmetric_key(self, secret: bytes, seed: bytes, lifetime: int) -> None: ...
 
 
 class SecurityPolicyNone(SecurityPolicy):
@@ -509,13 +516,13 @@ class SecurityPolicyNone(SecurityPolicy):
 
     def __init__(
         self,
-        peer_cert=None,
-        host_cert=None,
-        host_privkey=None,
-        mode=MessageSecurityMode.None_,
-        permission_ruleset=None,
-        host_cert_chain=None,
-    ):
+        peer_cert: bytes | x509.Certificate | None = None,
+        host_cert: x509.Certificate | None = None,
+        host_privkey: PrivateKeyTypes | None = None,
+        mode: MessageSecurityMode = MessageSecurityMode.None_,
+        permission_ruleset: PermissionRuleset | None = None,
+        host_cert_chain: Sequence[x509.Certificate] | None = None,
+    ) -> None:
         if isinstance(peer_cert, bytes):
             peer_cert = uacrypto.x509_from_der(peer_cert)
         self.asymmetric_cryptography = CryptographyNone()
@@ -575,7 +582,15 @@ class SecurityPolicyAes128Sha256RsaOaep(SecurityPolicy):
     def sign_asymmetric(privkey, data):
         return uacrypto.sign_sha256(privkey, data)
 
-    def __init__(self, peer_cert, host_cert, host_privkey, mode, permission_ruleset=None, host_cert_chain=None):
+    def __init__(
+        self,
+        peer_cert: bytes | x509.Certificate | None,
+        host_cert: x509.Certificate | None,
+        host_privkey: PrivateKeyTypes | None,
+        mode: MessageSecurityMode,
+        permission_ruleset: PermissionRuleset | None = None,
+        host_cert_chain: Sequence[x509.Certificate] | None = None,
+    ) -> None:
         if isinstance(peer_cert, bytes):
             peer_cert = uacrypto.x509_from_der(peer_cert)
         # even in Sign mode we need to asymmetrically encrypt secrets
@@ -655,7 +670,15 @@ class SecurityPolicyAes256Sha256RsaPss(SecurityPolicy):
     def sign_asymmetric(privkey, data):
         return uacrypto.sign_pss_sha256(privkey, data)
 
-    def __init__(self, peer_cert, host_cert, host_privkey, mode, permission_ruleset=None, host_cert_chain=None):
+    def __init__(
+        self,
+        peer_cert: bytes | x509.Certificate | None,
+        host_cert: x509.Certificate | None,
+        host_privkey: PrivateKeyTypes | None,
+        mode: MessageSecurityMode,
+        permission_ruleset: PermissionRuleset | None = None,
+        host_cert_chain: Sequence[x509.Certificate] | None = None,
+    ) -> None:
         if isinstance(peer_cert, bytes):
             peer_cert = uacrypto.x509_from_der(peer_cert)
         # even in Sign mode we need to asymmetrically encrypt secrets
@@ -741,7 +764,15 @@ class SecurityPolicyBasic128Rsa15(SecurityPolicy):
     def sign_asymmetric(privkey, data):
         return uacrypto.sign_sha1(privkey, data)
 
-    def __init__(self, peer_cert, host_cert, host_privkey, mode, permission_ruleset=None, host_cert_chain=None):
+    def __init__(
+        self,
+        peer_cert: bytes | x509.Certificate | None,
+        host_cert: x509.Certificate | None,
+        host_privkey: PrivateKeyTypes | None,
+        mode: MessageSecurityMode,
+        permission_ruleset: PermissionRuleset | None = None,
+        host_cert_chain: Sequence[x509.Certificate] | None = None,
+    ) -> None:
         _logger.warning("DEPRECATED! Do not use SecurityPolicyBasic128Rsa15 anymore!")
 
         if isinstance(peer_cert, bytes):
@@ -827,7 +858,15 @@ class SecurityPolicyBasic256(SecurityPolicy):
     def sign_asymmetric(privkey, data):
         return uacrypto.sign_sha1(privkey, data)
 
-    def __init__(self, peer_cert, host_cert, host_privkey, mode, permission_ruleset=None, host_cert_chain=None):
+    def __init__(
+        self,
+        peer_cert: bytes | x509.Certificate | None,
+        host_cert: x509.Certificate | None,
+        host_privkey: PrivateKeyTypes | None,
+        mode: MessageSecurityMode,
+        permission_ruleset: PermissionRuleset | None = None,
+        host_cert_chain: Sequence[x509.Certificate] | None = None,
+    ) -> None:
         _logger.warning("DEPRECATED! Do not use SecurityPolicyBasic256 anymore!")
 
         if isinstance(peer_cert, bytes):
@@ -913,7 +952,15 @@ class SecurityPolicyBasic256Sha256(SecurityPolicy):
     def sign_asymmetric(privkey, data):
         return uacrypto.sign_sha256(privkey, data)
 
-    def __init__(self, peer_cert, host_cert, host_privkey, mode, permission_ruleset=None, host_cert_chain=None):
+    def __init__(
+        self,
+        peer_cert: bytes | x509.Certificate | None,
+        host_cert: x509.Certificate | None,
+        host_privkey: PrivateKeyTypes | None,
+        mode: MessageSecurityMode,
+        permission_ruleset: PermissionRuleset | None = None,
+        host_cert_chain: Sequence[x509.Certificate] | None = None,
+    ) -> None:
         if isinstance(peer_cert, bytes):
             peer_cert = uacrypto.x509_from_der(peer_cert)
         # even in Sign mode we need to asymmetrically encrypt secrets
@@ -982,7 +1029,15 @@ class SecurityPolicyFactory:
     SecurityPolicy for every client and client's certificate
     """
 
-    def __init__(self, cls, mode, certificate=None, private_key=None, permission_ruleset=None, certificate_chain=None):
+    def __init__(
+        self,
+        cls: type[SecurityPolicy],
+        mode: MessageSecurityMode,
+        certificate: x509.Certificate | None = None,
+        private_key: PrivateKeyTypes | None = None,
+        permission_ruleset: PermissionRuleset | None = None,
+        certificate_chain: Sequence[x509.Certificate] | None = None,
+    ) -> None:
         self.cls = cls
         self.mode = mode
         self.certificate = certificate
@@ -990,10 +1045,10 @@ class SecurityPolicyFactory:
         self.certificate_chain = certificate_chain
         self.permission_ruleset = permission_ruleset
 
-    def matches(self, uri, mode=None):
+    def matches(self, uri: str, mode: MessageSecurityMode | None = None) -> bool:
         return self.cls.URI == uri and (mode is None or self.mode == mode)
 
-    def create(self, peer_certificate):
+    def create(self, peer_certificate: bytes | None) -> SecurityPolicy:
         return self.cls(
             peer_certificate,
             self.certificate,

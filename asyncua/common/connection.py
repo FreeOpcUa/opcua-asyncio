@@ -14,7 +14,7 @@ from ..crypto.uacrypto import InvalidSignature
 from ..ua.ua_binary import header_from_binary, header_to_binary, struct_from_binary, struct_to_binary
 
 if TYPE_CHECKING:
-    from ..crypto.security_policies import CryptographyNone, SecurityPolicy
+    from ..crypto.security_policies import CryptographyNone, SecurityPolicy, SecurityPolicyFactory
     from .utils import Buffer
 
 _logger = logging.getLogger("asyncua.uaprotocol")
@@ -255,7 +255,7 @@ class SecureConnection:
         self._incoming_parts: list[MessageChunk] = []
         self._incoming_size = 0
         self.security_policy = security_policy
-        self._policies: list[Any] = []
+        self._policies: list[SecurityPolicyFactory] = []
         self._open = False
         self.security_token = ua.ChannelSecurityToken()
         self.next_security_token = ua.ChannelSecurityToken()
@@ -324,7 +324,7 @@ class SecureConnection:
     def is_open(self) -> bool:
         return self._open
 
-    def set_policy_factories(self, policies: list[Any]) -> None:
+    def set_policy_factories(self, policies: list[SecurityPolicyFactory]) -> None:
         """
         Set a list of available security policies.
         Use this in servers with multiple endpoints with different security.
@@ -332,7 +332,7 @@ class SecureConnection:
         self._policies = policies
 
     @staticmethod
-    def _policy_matches(policy: Any, uri: str, mode: ua.MessageSecurityMode | None = None) -> bool:
+    def _policy_matches(policy: SecurityPolicy, uri: str, mode: ua.MessageSecurityMode | None = None) -> bool:
         return policy.URI == uri and (mode is None or policy.Mode == mode)
 
     def select_policy(
