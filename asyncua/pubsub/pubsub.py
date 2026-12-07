@@ -19,7 +19,7 @@ from ..ua.uaerrors import BadInvalidArgument, UaError
 from ..ua.uaprotocol_auto import PubSubState, UABinaryFileDataType
 from ..ua.uatypes import QualifiedName, Variant
 from .connection import PubSubConnection
-from .dataset import PublishedDataSet
+from .dataset import PublishedDataItems, PublishedDataSet
 from .information_model import PubSubInformationModel
 
 if TYPE_CHECKING:
@@ -36,7 +36,7 @@ class PubSub(PubSubInformationModel):
     def __init__(self, cfg: PubSubConfigurationDataType | None = None, server: Server | None = None) -> None:
         super().__init__()
         self._running = False
-        self._pds: list[PublishedDataSet] = []
+        self._pds: list[PublishedDataSet | PublishedDataItems] = []
         self._con: list[PubSubConnection] = []
         self._enabled = False
         self._server = server
@@ -51,7 +51,7 @@ class PubSub(PubSubInformationModel):
     def new(
         cls,
         connections: list[PubSubConnection] | None = None,
-        datasets: list[PublishedDataSet] | None = None,
+        datasets: list[PublishedDataSet | PublishedDataItems] | None = None,
     ) -> Self:
         o = cls()
         if connections is not None:
@@ -90,7 +90,7 @@ class PubSub(PubSubInformationModel):
             self._enabled,
         )
 
-    async def add_published_dataset(self, pds: PublishedDataSet) -> None:
+    async def add_published_dataset(self, pds: PublishedDataSet | PublishedDataItems) -> None:
         self._pds.append(pds)
         if self._node is not None and self._server is not None:
             await pds._init_information_model(self._node, self._server)
@@ -105,7 +105,7 @@ class PubSub(PubSubInformationModel):
         print([c._cfg.Name for c in self._con])
         return next((c for c in self._con if c._cfg.Name == name), None)
 
-    def get_published_dataset(self, name: String) -> PublishedDataSet | None:
+    def get_published_dataset(self, name: String) -> PublishedDataSet | PublishedDataItems | None:
         return next((pds for pds in self._pds if pds.get_name() == name), None)
 
     async def remove_published_dataset(self, name: String) -> None:

@@ -48,7 +48,7 @@ from ..ua.uatypes import (
     UInt32,
     VariantType,
 )
-from .dataset import PublishedDataSet
+from .dataset import PublishedDataItems, PublishedDataSet
 from .information_model import PubSubInformationModel
 from .protocols import IPubSub, PubSubSender
 from .uadp import (
@@ -149,7 +149,7 @@ class DataSetWriter(PubSubInformationModel):
         # @TODO
         pass
 
-    async def generate_uadp_dataset(self, pds: PublishedDataSet) -> UadpDataSetMessage:
+    async def generate_uadp_dataset(self, pds: PublishedDataSet | PublishedDataItems) -> UadpDataSetMessage:
         msg_cfg: UadpDataSetWriterMessageDataType = self._cfg.MessageSettings
         header = UadpDataSetMessageHeader(Valid=True)
         self._seq_no = (self._seq_no % 65535) + 1

@@ -6,7 +6,7 @@ from typing import Protocol
 
 from ..ua.uaprotocol_auto import PubSubState
 from ..ua.uatypes import Byte, String, UInt16, UInt32, UInt64
-from .dataset import DataSetMeta, DataSetValue, PublishedDataSet
+from .dataset import DataSetMeta, DataSetValue, PublishedDataItems, PublishedDataSet
 from .uadp import UadpNetworkMessage
 
 
@@ -33,7 +33,7 @@ class IPubSub(Protocol):
     Interface to glue PublishedDataSet and Connection together
     """
 
-    def get_published_dataset(self, name: String) -> PublishedDataSet | None:
+    def get_published_dataset(self, name: String) -> PublishedDataSet | PublishedDataItems | None:
         raise NotImplementedError
 
 
