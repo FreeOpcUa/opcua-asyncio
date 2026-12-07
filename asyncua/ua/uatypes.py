@@ -9,13 +9,14 @@ import itertools
 import logging
 import re
 import types
+import typing
 import uuid
 from base64 import b64decode, b64encode
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import IntEnum
-from typing import TYPE_CHECKING, Any, ClassVar, Self, Union, get_args, get_origin
+from typing import TYPE_CHECKING, Any, ClassVar, Self, get_args, get_origin
 
 from asyncua.ua.object_ids import ObjectIds
 
@@ -43,7 +44,7 @@ MAX_INT64 = 2**63 - 1
 
 def type_is_optional(uatype: Any) -> bool:
     origin = get_origin(uatype)
-    union_types = (Union,)
+    union_types = (typing.Union,)
     if hasattr(types, "UnionType"):
         union_types += (types.UnionType,)  # type: ignore[attr-defined]
     return origin in union_types and type(None) in get_args(uatype)
@@ -51,7 +52,7 @@ def type_is_optional(uatype: Any) -> bool:
 
 def type_is_union(uatype: Any) -> bool:
     origin = get_origin(uatype)
-    union_types = (Union,)
+    union_types = (typing.Union,)
     if hasattr(types, "UnionType"):
         union_types += (types.UnionType,)  # type: ignore[attr-defined]
     return origin in union_types
@@ -62,7 +63,7 @@ def type_is_list(uatype: Any) -> bool:
 
 
 def type_allow_subclass(uatype: Any) -> bool:
-    return get_origin(uatype) not in [types.UnionType, Union, list, None]
+    return get_origin(uatype) not in [types.UnionType, typing.Union, list, None]
 
 
 def types_or_list_from_union(uatype: Any) -> tuple[bool, Any]:
@@ -88,7 +89,7 @@ def types_or_list_from_union(uatype: Any) -> tuple[bool, Any]:
 def types_from_union(uatype: Any, origin: Any = None) -> list[Any]:
     if origin is None:
         origin = get_origin(uatype)
-    if origin != Union:
+    if origin != typing.Union:
         raise ValueError(f"{uatype} is not an Union")
     # need to find out what real type is
     types = list(filter(lambda subtype: not isinstance(None, subtype), get_args(uatype)))

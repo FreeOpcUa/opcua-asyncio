@@ -2249,3 +2249,7 @@ def test_datavalue_needs_a_variant() -> None:
     assert ua.DataValue().Value == ua.Variant()
     with pytest.raises(ua.UaError):
         ua.DataValue(3)
+
+
+def test_ua_union_is_the_union_structure() -> None:
+    assert ua.Union.data_type == ua.NodeId(ua.ObjectIds.Union)
