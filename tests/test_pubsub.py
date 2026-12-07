@@ -737,3 +737,14 @@ async def test_published_data_items_flags_only_promoted_variables(server: Server
     promoted, plain = items.dataset._fields
     assert promoted.get_promoted()
     assert not plain.get_promoted()
+
+
+async def test_published_dataset_node_holds_its_metadata(server: Server) -> None:
+    ps = pubsub.PubSub(server=server)
+    await ps.init_information_model()
+    pds = PublishedDataSet.Create(String("Dataset with metadata"), DataSetMeta.Create(String("Node meta")))
+
+    await ps.add_published_dataset(pds)
+
+    assert await pds.get_node_value("0:DataSetMetaData") == pds.dataset.get_config()
+    await ps.remove_published_dataset(String("Dataset with metadata"))
