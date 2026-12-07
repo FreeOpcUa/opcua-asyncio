@@ -1307,12 +1307,22 @@ class Subscription:
     @syncmethod
     def deadband_monitor(
         self,
-        var: SyncNode | Iterable[SyncNode],
+        var: SyncNode,
         deadband_val: ua.Double,
         deadbandtype: ua.UInt32 = 1,
         queuesize: int = 0,
         attr: ua.AttributeIds = ua.AttributeIds.Value,
-    ) -> int | list[int | ua.StatusCode]: ...
+    ) -> int: ...
+
+    @syncmethod
+    def deadband_monitor_many(
+        self,
+        variables: Sequence[SyncNode],
+        deadband_val: ua.Double,
+        deadbandtype: ua.UInt32 = 1,
+        queuesize: int = 0,
+        attr: ua.AttributeIds = ua.AttributeIds.Value,
+    ) -> list[int | ua.UaStatusCodeError]: ...
 
     @syncmethod
     def set_monitoring_mode(self, monitoring: ua.MonitoringMode) -> list[ua.StatusCode]: ...

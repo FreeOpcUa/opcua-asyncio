@@ -544,7 +544,6 @@ async def test_subscription_data_change_many(opc):
     await opc.opc.delete_nodes([v1, v2])
 
 
-
 async def test_subscription_data_change_many_reports_failed_item(opc):
     o = opc.opc.nodes.objects
     v1 = await o.add_variable(3, "SubscriptionVariableManyFailed1", 1)
@@ -565,6 +564,20 @@ async def test_subscription_data_change_unknown_node_raises(opc):
     with pytest.raises(ua.uaerrors.BadNodeIdUnknown):
         await sub.subscribe_data_change(opc.opc.get_node(ua.NodeId.numeric(987654, 3)))
     await sub.delete()
+
+
+async def test_deadband_monitor_many_reports_failed_item(opc):
+    var = await opc.opc.nodes.objects.add_variable(3, "DeadbandVariableMany", 1.0)
+    missing = opc.opc.get_node(ua.NodeId.numeric(987654, 3))
+    sub = await opc.opc.create_subscription(100, MySubHandler2())
+    handle, failed = await sub.deadband_monitor_many([var, missing], 10.0)
+    assert isinstance(handle, int)
+    assert isinstance(failed, ua.UaStatusCodeError)
+    with pytest.raises(ua.uaerrors.BadNodeIdUnknown):
+        await sub.deadband_monitor(missing, 10.0)
+    await sub.delete()
+    await opc.opc.delete_nodes([var])
+
 
 def test_get_keepalive_count(mocker):
     """

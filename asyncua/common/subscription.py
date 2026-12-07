@@ -10,7 +10,7 @@ import logging
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol, overload
+from typing import TYPE_CHECKING, Any, Protocol
 
 from asyncua import ua
 from asyncua.client.ua_session import UaSession
@@ -867,7 +867,6 @@ class Subscription:
         req_params.SamplingInterval = new_samp_time
         return req_params
 
-    @overload
     async def deadband_monitor(
         self,
         var: Node,
@@ -875,43 +874,29 @@ class Subscription:
         deadbandtype: ua.UInt32 = 1,
         queuesize: int = 0,
         attr: ua.AttributeIds = ua.AttributeIds.Value,
-    ) -> int: ...
+    ) -> int:
+        """
+        Subscribe to data changes of a variable that exceed a deadband.
+        Return the handle to modify or cancel the monitored item; raise `UaStatusCodeError` if the server refuses it.
 
-    @overload
-    async def deadband_monitor(
+        :param deadband_val: absolute value, or 0 to 100 for a percentage deadband
+        :param deadbandtype: 1 for an absolute deadband, 2 for a percentage deadband
+        """
+        return await self._subscribe(var, attr, _deadband_filter(deadband_val, deadbandtype), queuesize)
+
+    async def deadband_monitor_many(
         self,
-        var: Iterable[Node],
+        variables: Sequence[Node],
         deadband_val: ua.Double,
         deadbandtype: ua.UInt32 = 1,
         queuesize: int = 0,
         attr: ua.AttributeIds = ua.AttributeIds.Value,
-    ) -> list[int | ua.StatusCode]: ...
-
-    async def deadband_monitor(
-        self,
-        var: Node | Iterable[Node],
-        deadband_val: ua.Double,
-        deadbandtype: ua.UInt32 = 1,
-        queuesize: int = 0,
-        attr: ua.AttributeIds = ua.AttributeIds.Value,
-    ) -> int | list[int | ua.StatusCode]:
+    ) -> list[int | ua.UaStatusCodeError]:
         """
-        Method to create a subscription with a Deadband Value.
-        Default deadband value type is absolute.
-        Return a handle which can be used to unsubscribe
-        :param var: Variable to which you want to subscribe
-        :param deadband_val: Absolute float value
-        :param deadbandtype: Default value is 1 (absolute), change to 2 for percentage deadband
-        :param queuesize: Wanted queue size, default is 1
-        :param attr: Attribute ID
+        Subscribe to data changes of several variables that exceed a deadband, in one request.
+        Return one handle per variable, or a `UaStatusCodeError` object for a variable the server refused.
         """
-        deadband_filter = ua.DataChangeFilter()
-        # send notification when status or value change
-        deadband_filter.Trigger = ua.DataChangeTrigger(1)
-        deadband_filter.DeadbandType = deadbandtype
-        # absolute float value or from 0 to 100 for percentage deadband
-        deadband_filter.DeadbandValue = deadband_val
-        return await self._subscribe(var, attr, deadband_filter, queuesize)
+        return await self._subscribe_many(variables, attr, _deadband_filter(deadband_val, deadbandtype), queuesize)
 
     async def set_monitoring_mode(self, monitoring: ua.MonitoringMode) -> list[ua.uatypes.StatusCode]:
         """
@@ -955,3 +940,9 @@ class Subscription:
         if result[0].is_good():
             self.parameters.PublishingEnabled = publishing
         return result
+
+
+def _deadband_filter(deadband_val: ua.Double, deadbandtype: ua.UInt32) -> ua.DataChangeFilter:
+    return ua.DataChangeFilter(
+        Trigger=ua.DataChangeTrigger.StatusValue, DeadbandType=deadbandtype, DeadbandValue=deadband_val
+    )
