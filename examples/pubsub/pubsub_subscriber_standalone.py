@@ -67,11 +67,11 @@ class OnDataReceived:
 async def main():
     handler = OnDataReceived()
     logging.basicConfig(level=logging.INFO)
-    app = pubsub.PubSubApplication()
+    app = pubsub.PubSub()
     con = create_connection()
     reader = await create_reader(handler)
     await con.add_reader_group(reader)
-    app.add_connection(con)
+    await app.add_connection(con)
     async with app:
         while 1:
             await asyncio.sleep(5)
