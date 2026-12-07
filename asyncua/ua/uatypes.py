@@ -1043,9 +1043,6 @@ class VariantTypeCustom:
         return self.value.__hash__()
 
 
-_VariantTypeUnion = VariantType | VariantTypeCustom
-
-
 @dataclass(slots=True)
 class Variant:
     """
@@ -1229,7 +1226,7 @@ class Variant:
         return cls(list(values), varianttype, dimensions, is_array=True)
 
     @staticmethod
-    def _guess_type(val: Any) -> _VariantTypeUnion:
+    def _guess_type(val: Any) -> "ua.VariantType":
         error_val = None
         if isinstance(val, (list, tuple)):
             error_val = val
@@ -1409,14 +1406,13 @@ def datatype_to_varianttype(int_type: int | NodeId) -> VariantType | VariantType
     At low level we do not have access to address space thus decoding is limited
     a better version of this method can be find in ua_utils.py
     """
-    if isinstance(int_type, NodeId):
-        int_type = int_type.Identifier
-    if not isinstance(int_type, int):
-        raise UaError(f"Expected int type for VariantType, got {type(int_type)}")
+    type_id = int_type.Identifier if isinstance(int_type, NodeId) else int_type
+    if not isinstance(type_id, int):
+        raise UaError(f"Expected int type for VariantType, got {type(type_id)}")
 
-    if int_type <= 25:
-        return VariantType(int_type)
-    return VariantTypeCustom(int_type)
+    if type_id <= 25:
+        return VariantType(type_id)
+    return VariantTypeCustom(type_id)
 
 
 def get_default_value(vtype: VariantType) -> Any:

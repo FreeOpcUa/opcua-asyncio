@@ -83,7 +83,7 @@ class _DateTime:
         return Primitives.Int64.pack(epch)
 
     @staticmethod
-    def unpack(data: Buffer | IO) -> Any:
+    def unpack(data: Buffer | IO[bytes]) -> Any:
         epch = Primitives.Int64.unpack(data)
         return ua.win_epoch_to_datetime(epch)
 
@@ -97,7 +97,7 @@ class _Bytes:
         return Primitives.Int32.pack(length) + data
 
     @staticmethod
-    def unpack(data: Buffer | IO) -> bytes | None:
+    def unpack(data: Buffer | IO[bytes]) -> bytes | None:
         length = Primitives.Int32.unpack(data)
         if length == -1:
             return None
@@ -112,7 +112,7 @@ class _String:
         return _Bytes.pack(string)
 
     @staticmethod
-    def unpack(data: Buffer | IO) -> str | None:
+    def unpack(data: Buffer | IO[bytes]) -> str | None:
         b = _Bytes.unpack(data)
         if b is None:
             return b
@@ -148,7 +148,7 @@ class _Guid:
         return b
 
     @staticmethod
-    def unpack(data: Buffer | IO) -> uuid.UUID:
+    def unpack(data: Buffer | IO[bytes]) -> uuid.UUID:
         # convert OPC UA 4 field format to python UUID bytes
         f1 = struct.pack(">I", Primitives.UInt32.unpack(data))
         f2 = struct.pack(">H", Primitives.UInt16.unpack(data))
@@ -170,10 +170,10 @@ class _Primitive1:
         size = st.size
         unpack = st.unpack
 
-        def unpack_one(data: Buffer | IO) -> Any:
+        def unpack_one(data: Buffer | IO[bytes]) -> Any:
             return unpack(data.read(size))[0]
 
-        self.unpack: Callable[[Buffer | IO], Any] = unpack_one
+        self.unpack: Callable[[Buffer | IO[bytes]], Any] = unpack_one
 
     def pack_array(self, data: Sequence[Any] | None) -> bytes:
         if data is None:
@@ -184,7 +184,7 @@ class _Primitive1:
         size_data = Primitives.Int32.pack(len(data))
         return size_data + struct.pack(self._fmt.format(len(data)), *data)
 
-    def unpack_array(self, data: Buffer | IO, length: int) -> tuple[Any, ...] | None:
+    def unpack_array(self, data: Buffer | IO[bytes], length: int) -> tuple[Any, ...] | None:
         if length == -1:
             return None
         if length == 0:
@@ -256,7 +256,7 @@ def _create_uatype_deserializer(vtype: ua.VariantType) -> Callable[[Any], Any]:
     raise UaError(f"Cannot unpack unknown variant type {vtype}")
 
 
-def unpack_uatype(vtype: ua.VariantType, data: Buffer | IO) -> Any:
+def unpack_uatype(vtype: ua.VariantType, data: Buffer | IO[bytes]) -> Any:
     return _create_uatype_deserializer(vtype)(data)
 
 
@@ -280,7 +280,7 @@ def pack_uatype_array(vtype: ua.VariantType, array: Sequence[Any] | None) -> byt
     return create_uatype_array_serializer(vtype)(array)
 
 
-def unpack_uatype_array(vtype: ua.VariantType, data: Buffer | IO) -> list[Any] | None:
+def unpack_uatype_array(vtype: ua.VariantType, data: Buffer | IO[bytes]) -> list[Any] | None:
     return _create_uatype_array_deserializer(vtype)(data)
 
 
@@ -291,14 +291,14 @@ def _create_uatype_array_deserializer(vtype: ua.VariantType) -> Callable[[Any], 
     else:  # Revert to slow serial unpacking.
         deserialize_element = _create_uatype_deserializer(vtype)
 
-        def unpack_array(data: Buffer | IO, length: int) -> Iterable[Any]:
+        def unpack_array(data: Buffer | IO[bytes], length: int) -> Iterable[Any]:
             if vtype is ua.VariantType.Null and length > MAX_RESHAPE_ELEMENTS:
                 raise UaError(
                     f"Null array declares {length} elements, exceeds MAX_RESHAPE_ELEMENTS={MAX_RESHAPE_ELEMENTS}"
                 )
             return (deserialize_element(data) for _ in range(length))
 
-    def deserialize(data: Buffer | IO) -> list[Any] | None:
+    def deserialize(data: Buffer | IO[bytes]) -> list[Any] | None:
         length = Primitives.Int32.unpack(data)
         if length == -1:
             return None
@@ -329,7 +329,7 @@ def resolve_uatype(ftype: Any) -> tuple[Any, bool]:
                         "Optional": typing.Optional,
                         "Dict": dict,
                     },
-                )  # type: ignore[arg-type]
+                )
             except Exception:
                 _logger.exception("Failed to resolve type hint: %s", ftype)
     is_optional = type_is_optional(ftype)
@@ -398,7 +398,7 @@ def create_dataclass_serializer(dataclazz: type) -> Callable[[Any], bytes]:
         resolved_fieldtypes = {f.name: f.type for f in data_fields}
 
     if issubclass(dataclazz, ua.UaUnion):
-        union_clazz: type[ua.UaUnion] = dataclazz  # type: ignore[assignment]
+        union_clazz: type[ua.UaUnion] = dataclazz
         encoding_funcs = [field_serializer(*resolve_uatype(t), dataclazz) for t in union_clazz._union_types]
 
         def union_serialize(obj: Any) -> bytes:
@@ -604,6 +604,7 @@ def nodeid_from_binary(data: BytesIO | Buffer) -> ua.NodeId | ua.ExpandedNodeId:
     nidtype = _NODEID_TYPES[type_bits] if type_bits < 6 else ua.NodeIdType(type_bits)
     uri = None
     server_idx = None
+    identifier: int | str | bytes | uuid.UUID | None
 
     if nidtype == ua.NodeIdType.TwoByte:
         identifier = ord(data.read(1))
@@ -708,7 +709,7 @@ def _nested_decode(deserialize: Callable[..., T], *args: Any) -> T:
         _decode_depth.value = depth
 
 
-def variant_from_binary(data: Buffer | IO) -> ua.Variant:
+def variant_from_binary(data: Buffer | IO[bytes]) -> ua.Variant:
     dimensions = None
     array = False
     encoding = ord(data.read(1))
@@ -837,12 +838,12 @@ def extensionobject_to_binary(obj: Any) -> bytes:
 
 
 @functools.cache
-def _create_list_deserializer(uatype: Any) -> Callable[[Buffer | IO], list[Any]]:
+def _create_list_deserializer(uatype: Any) -> Callable[[Buffer | IO[bytes]], list[Any]]:
     # Resolve the element deserializer lazily so mutually-recursive dataclass
     # lists don't infinitely re-enter during codec construction.
     element_deserializer: Callable[[Any], Any] | None = None
 
-    def _deserialize(data: Buffer | IO) -> list[Any]:
+    def _deserialize(data: Buffer | IO[bytes]) -> list[Any]:
         nonlocal element_deserializer
         size = Primitives.Int32.unpack(data)
         if element_deserializer is None:
@@ -853,7 +854,7 @@ def _create_list_deserializer(uatype: Any) -> Callable[[Buffer | IO], list[Any]]
 
 
 @functools.cache
-def _create_type_deserializer(uatype: Any, dataclazz: type) -> Callable[[Buffer | IO], Any]:
+def _create_type_deserializer(uatype: Any, dataclazz: type) -> Callable[[Buffer | IO[bytes]], Any]:
     uatype, is_optional = resolve_uatype(uatype)
 
     if not is_optional and type_is_union(uatype):
@@ -892,7 +893,7 @@ def create_enum_deserializer(uatype: type[IntFlag] | type[Enum]) -> Callable[[An
     return lambda val: uatype(Primitives.Int32.unpack(val))
 
 
-def from_binary(uatype: type[T] | str, data: Buffer | IO) -> T:
+def from_binary(uatype: type[T] | str, data: Buffer | IO[bytes]) -> T:
     """
     unpack data given an uatype as a string or a python dataclass using ua types
     """
@@ -900,7 +901,7 @@ def from_binary(uatype: type[T] | str, data: Buffer | IO) -> T:
 
 
 @functools.cache
-def _create_dataclass_deserializer(objtype: type | str) -> Callable[[Buffer | IO], Any]:
+def _create_dataclass_deserializer(objtype: type | str) -> Callable[[Buffer | IO[bytes]], Any]:
     if isinstance(objtype, str):
         objtype = getattr(ua, objtype)
     assert isinstance(objtype, type)
@@ -912,7 +913,7 @@ def _create_dataclass_deserializer(objtype: type | str) -> Callable[[Buffer | IO
         union_field_deserializers = [_create_type_deserializer(t, union_type) for t in union_type._union_types]
         byte_decode = next(_create_type_deserializer(f.type, type(None)) for f in typefields if f.name == "Encoding")
 
-        def decode_union(data: Buffer | IO) -> Any:
+        def decode_union(data: Buffer | IO[bytes]) -> Any:
             enc = byte_decode(data)
             obj: Any = objtype()
             obj.Encoding = enc
@@ -947,12 +948,12 @@ def _create_dataclass_deserializer(objtype: type | str) -> Callable[[Buffer | IO
     return _generate_struct_deserializer(objtype, dc_field_deserializers, has_encoding_mask)
 
 
-_FieldDeserializers = list[tuple[Field[Any], int, Callable[[Buffer | IO], Any]]]
+_FieldDeserializers = list[tuple[Field[Any], int, Callable[[Buffer | IO[bytes]], Any]]]
 
 
 def _generate_struct_deserializer(
     objtype: type, dc_field_deserializers: _FieldDeserializers, has_encoding_mask: bool
-) -> Callable[[Buffer | IO], Any]:
+) -> Callable[[Buffer | IO[bytes]], Any]:
     """
     Build a deserializer that reads each field in order, with one statement per field instead of a loop.
     """
@@ -997,7 +998,7 @@ def _decode_lines_with_optional_fields(
     return lines
 
 
-def struct_from_binary(objtype: type[T] | str, data: IO | Buffer) -> T:
+def struct_from_binary(objtype: type[T] | str, data: IO[bytes] | Buffer) -> T:
     """
     unpack an ua struct. Arguments are an objtype as Python dataclass or string
     """
@@ -1015,7 +1016,7 @@ def header_to_binary(hdr: ua.Header) -> bytes:
     return b"".join(b)
 
 
-def header_from_binary(data: Buffer | IO) -> ua.Header:
+def header_from_binary(data: Buffer | IO[bytes]) -> ua.Header:
     hdr = ua.Header()
     msg_type, hdr.ChunkType, hdr.packet_size = struct.unpack("<3scI", data.read(8))
     hdr.MessageType = ua.MessageType(msg_type)
