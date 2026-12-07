@@ -20,7 +20,7 @@ class CertChain(Enum):
 CLIENT_PRIVATE_KEY = CERT_BASE / "client.key.pem"
 
 
-async def main():
+async def main() -> None:
     print(f"Connecting to {url} ...")
     client = Client(url=url)
     client.application_uri = "urn:example.org:FreeOpcUa:python-opcua-client"

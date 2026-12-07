@@ -5,7 +5,7 @@ from asyncua import Client, ua
 from asyncua.common.structures104 import load_custom_struct
 
 
-async def main():
+async def main() -> None:
     url = "opc.tcp://localhost:4840/freeopcua/server/"
     # url = 'opc.tcp://commsvr.com:51234/UA/CAS_UA_Server'
     async with Client(url=url) as client:

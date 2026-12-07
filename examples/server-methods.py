@@ -5,7 +5,7 @@ from asyncua import Server, ua, uamethod
 
 
 # method to be exposed through server
-def func(parent, variant):
+def func(parent: ua.NodeId, variant: ua.Variant) -> list[ua.Variant]:
     print("func method call with parameters: ", variant.Value)
     ret = False
     if variant.Value % 2 == 0:
@@ -14,7 +14,7 @@ def func(parent, variant):
 
 
 # method to be exposed through server
-async def func_async(parent, variant):
+async def func_async(parent: ua.NodeId, variant: ua.Variant) -> None:
     if variant.Value % 2 == 0:
         print("Sleeping asynchronously for 1 second")
         await asyncio.sleep(1)
@@ -27,19 +27,19 @@ async def func_async(parent, variant):
 
 
 @uamethod
-def multiply(parent, x, y):
+def multiply(parent: ua.NodeId, x: int, y: int) -> int:
     print("multiply method call with parameters: ", x, y)
     return x * y
 
 
 @uamethod
-async def multiply_async(parent, x, y):
+async def multiply_async(parent: ua.NodeId, x: int, y: int) -> None:
     sleep_time = x * y
     print(f"Sleeping asynchronously for {x * y} seconds")
     await asyncio.sleep(sleep_time)
 
 
-async def main():
+async def main() -> None:
     # optional: setup logging
     logging.basicConfig(level=logging.WARN)
     # logger = logging.getLogger("asyncua.address_space")

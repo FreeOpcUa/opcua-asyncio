@@ -1,9 +1,11 @@
 import asyncio
 import sys
+from typing import Any
 
 sys.path.insert(0, "..")
 
-from asyncua import Server, ua
+from asyncua import Node, Server, ua
+from asyncua.common.subscription import DataChangeNotif
 
 # INFO: The concept in this example is that the software model is first built in OPC UA via XML. After that, matching
 # python objects are created based on the UA address space design. Do not use this example to build a UA address space
@@ -23,10 +25,10 @@ class SubHandler:
     The handler forwards updates to it's referenced python object
     """
 
-    def __init__(self, obj):
+    def __init__(self, obj: "UaObject") -> None:
         self.obj = obj
 
-    async def datachange_notification(self, node, val, data):
+    async def datachange_notification(self, node: Node, val: Any, data: DataChangeNotif) -> None:
         # print("Python: New data change event", node, val, data)
 
         _node_name = await node.read_browse_name()
@@ -40,12 +42,12 @@ class UaObject:
     Python can write to children via write method, which will trigger an update for UA clients
     """
 
-    def __init__(self, asyncua_server):
+    def __init__(self, asyncua_server: Server) -> None:
         self.asyncua_server = asyncua_server
-        self.nodes = {}
-        self.b_name = None
+        self.nodes: dict[str, Node] = {}
+        self.b_name: str | None = None
 
-    async def mirror(self, ua_node):
+    async def mirror(self, ua_node: Node) -> None:
         self.b_name = (await ua_node.read_browse_name()).Name
 
         # keep track of the children of this object (in case python needs to write, or get more info from UA server)
@@ -62,7 +64,7 @@ class UaObject:
         sub = await self.asyncua_server.create_subscription(500, handler)
         handle = await sub.subscribe_data_change_many(sub_children)
 
-    async def write_value(self, attr=None):
+    async def write_value(self, attr: str | None = None) -> None:
         # if a specific attr isn't passed to write, write all OPC UA children
         if attr is None:
             for k, node in self.nodes.items():
@@ -80,9 +82,9 @@ class MyObj(UaObject):
     This class mirrors it's UA counterpart and semi-configures itself according to the UA model (generally from XML)
     """
 
-    def __init__(self, asyncua_server):
+    def __init__(self, asyncua_server: Server) -> None:
         # properties and variables; must mirror UA model (based on browsename!)
-        self.MyVariable = 0
+        self.MyVariable: float = 0
         self.MyProperty = 0
         self.MyClientWrite = 0
 
@@ -100,7 +102,7 @@ class MyObj(UaObject):
         # NOT PART OF THIS EXAMPLE
 
 
-async def main():
+async def main() -> None:
     # setup our server
     server = Server()
     await server.init()

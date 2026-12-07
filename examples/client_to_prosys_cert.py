@@ -7,7 +7,7 @@ sys.path.insert(0, "..")
 from asyncua import Client
 
 
-async def main():
+async def main() -> None:
     client = Client("opc.tcp://localhost:53530/OPCUA/SimulationServer/")
     await client.load_client_certificate("server_cert.pem")
     await client.load_private_key("mykey.pem")

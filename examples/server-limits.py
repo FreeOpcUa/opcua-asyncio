@@ -1,16 +1,16 @@
 import asyncio
 import logging
 
-from asyncua import Server
+from asyncua import Server, ua
 from asyncua.common.methods import uamethod
 
 
 @uamethod
-def func(parent, value):
+def func(parent: ua.NodeId, value: int) -> int:
     return value * 2
 
 
-async def main():
+async def main() -> None:
     _logger = logging.getLogger("asyncua")
     # setup our server
     server = Server()

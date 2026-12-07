@@ -8,7 +8,7 @@ logging.basicConfig(level=logging.INFO)
 _logger = logging.getLogger(__name__)
 
 
-async def main():
+async def main() -> None:
     url = "opc.tcp://localhost:4840/freeopcua/server/"
     # url = "opc.tcp://admin@localhost:4840/freeopcua/server/"  #connect using a user
     async with Client(url=url) as client:
@@ -33,7 +33,7 @@ async def main():
         async with await client.create_subscription(100) as sub:
             await sub.subscribe_events(obj.nodeid, [myevent.nodeid])
 
-            async def consume():
+            async def consume() -> None:
                 async for event in sub:
                     if isinstance(event, OpcEvent):
                         _logger.info("New event received: %r", event.event)

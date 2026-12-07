@@ -15,7 +15,7 @@ import logging
 from asyncua import Server, new_struct, new_struct_field, ua
 
 
-async def main():
+async def main() -> None:
     server = Server()
     await server.init()
     server.set_endpoint("opc.tcp://0.0.0.0:4840/freeopcua/server/")

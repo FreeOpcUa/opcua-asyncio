@@ -7,7 +7,7 @@ import logging
 from asyncua import Client, ua
 
 
-async def main():
+async def main() -> None:
     client = Client("opc.tcp://admin@localhost:4840/freeopcua/server/")  # connect using a user
     try:
         await client.connect()

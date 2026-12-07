@@ -5,7 +5,7 @@ from asyncua import Server, ua
 from asyncua.common.type_dictionary_builder import DataTypeDictionaryBuilder
 
 
-async def main():
+async def main() -> None:
     server = Server()
     await server.init()
     server.set_endpoint("opc.tcp://0.0.0.0:4840/UA/SampleServer")

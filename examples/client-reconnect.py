@@ -7,7 +7,7 @@ from asyncua.common.subscription import DataChangeEvent, StatusChangeEvent
 _logger = logging.getLogger(__name__)
 
 
-async def main():
+async def main() -> None:
     """
     Demonstrates auto_reconnect=True: the client recovers transport drops
     transparently, and the supervisor re-creates subscriptions for us. We

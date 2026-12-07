@@ -10,7 +10,7 @@ from asyncua import Client, ua
 from asyncua.common.structures104 import load_enums
 
 
-async def main():
+async def main() -> None:
     url = "opc.tcp://localhost:53530/OPCUA/SimulationServer/"
     # url = "opc.tcp://olivier:olivierpass@localhost:53530/OPCUA/SimulationServer/"
     client = Client(url=url)

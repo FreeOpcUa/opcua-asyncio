@@ -4,7 +4,7 @@ from asyncua.client import Client
 from asyncua.client.ua_file import UaFile
 
 
-async def read_file():
+async def read_file() -> None:
     """read file example"""
 
     url = "opc.tcp://10.0.0.199:4840"

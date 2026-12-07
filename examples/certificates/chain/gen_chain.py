@@ -64,7 +64,7 @@ def generate_private_rsa_key() -> rsa.RSAPrivateKey:
     return private_key
 
 
-def create_subject_name(common_name) -> x509.Name:
+def create_subject_name(common_name: str) -> x509.Name:
     return x509.Name(
         [
             x509.NameAttribute(NameOID.COUNTRY_NAME, COUNTRY),
@@ -217,7 +217,7 @@ def generate_leaf_certificate(
     return certificate, private_key
 
 
-def main():
+def main() -> None:
     root, root_key = generate_root_certificate()
     server, server_key = generate_leaf_certificate(
         root, root_key, "python-opcua-server.example.com", ["urn:example.org:FreeOpcUa:python-opcua-server"]

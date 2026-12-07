@@ -12,7 +12,7 @@ import asyncio
 from asyncua import Server, ua
 
 
-async def main():
+async def main() -> None:
     # setup our server
     server = Server()
     await server.init()

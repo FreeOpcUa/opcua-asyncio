@@ -8,7 +8,7 @@ from asyncua import Server, ua
 from asyncua.server.history_sql import HistorySQLite
 
 
-async def main():
+async def main() -> None:
     # setup our server
     server = Server()
 
@@ -40,7 +40,7 @@ async def main():
     await server.historize_node_data_change(myvar, period=None, count=100)
 
     try:
-        count = 0
+        count: float = 0
         while True:
             await asyncio.sleep(1)
             count += 0.1

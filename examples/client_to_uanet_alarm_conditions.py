@@ -2,13 +2,13 @@ import asyncio
 import logging
 
 from asyncua import Client, ua
-from asyncua.common.subscription import OpcEvent
+from asyncua.common.subscription import OpcEvent, Subscription
 
 logging.basicConfig(level=logging.INFO)
 _logger = logging.getLogger(__name__)
 
 
-async def consume_conditions(sub) -> None:
+async def consume_conditions(sub: Subscription) -> None:
     current_conditions: dict[str, object] = {}
     async for event in sub:
         if not isinstance(event, OpcEvent):

@@ -10,7 +10,7 @@ logging.basicConfig(level=logging.INFO)
 _logger = logging.getLogger("asyncua")
 
 
-async def main():
+async def main() -> None:
     url = "opc.tcp://localhost:4840/freeopcua/server/"
     async with Client(url=url) as client:
         uri = "http://examples.freeopcua.github.io"

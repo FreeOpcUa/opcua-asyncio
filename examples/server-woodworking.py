@@ -4,19 +4,20 @@ import asyncio
 import logging
 import os.path
 import random
+from types import TracebackType
 
 from asyncua import Server, instantiate, ua
 
 
 class HelloServer:
-    def __init__(self, endpoint, name, model_filepath):
+    def __init__(self, endpoint: str, name: str, model_filepath: str) -> None:
         self.server = Server()
 
         self.model_filepath = model_filepath
         self.server.set_server_name(name)
         self.server.set_endpoint(endpoint)
 
-    async def init(self):
+    async def init(self) -> None:
         await self.server.init()
 
         #  This need to be imported at the start or else it will overwrite the data
@@ -52,16 +53,21 @@ class HelloServer:
             1972, ua.VariantType.UInt16
         )  # YearOfConstruction
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Server:
         await self.init()
         await self.server.start()
         return self.server
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         await self.server.stop()
 
 
-async def main():
+async def main() -> None:
     script_dir = os.path.dirname(__file__)
     async with HelloServer(
         "opc.tcp://0.0.0.0:4840",

@@ -21,7 +21,7 @@ class PubSubCFG:
 CFG = PubSubCFG()
 
 
-def create_meta_data():
+def create_meta_data() -> pubsub.DataSetMeta:
     dataset = pubsub.DataSetMeta.Create("Simple")
     dataset.add_scalar("Int32", ua.VariantType.Int32)
     dataset.add_scalar("String", ua.VariantType.String)
@@ -86,7 +86,7 @@ async def create_variables(node: Node, ns: ua.UInt16) -> list[Node]:
     ]
 
 
-async def main():
+async def main() -> None:
     logging.basicConfig(level=logging.INFO)
     # setup our server
     server = Server()

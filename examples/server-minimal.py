@@ -6,11 +6,11 @@ from asyncua.common.methods import uamethod
 
 
 @uamethod
-def func(parent, value):
+def func(parent: ua.NodeId, value: int) -> int:
     return value * 2
 
 
-async def main():
+async def main() -> None:
     _logger = logging.getLogger(__name__)
     # setup our server
     server = Server()

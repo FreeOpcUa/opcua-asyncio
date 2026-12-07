@@ -1,22 +1,28 @@
 import asyncio
 import logging
+from types import TracebackType
 
 from asyncua import Client, ua
 
 
 class HelloClient:
-    def __init__(self, endpoint):
+    def __init__(self, endpoint: str) -> None:
         self.client = Client(endpoint)
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Client:
         await self.client.connect()
         return self.client
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         await self.client.disconnect()
 
 
-async def main():
+async def main() -> None:
     async with HelloClient("opc.tcp://localhost:4840/freeopcua/server/") as client:
         root = client.nodes.root
         print("Root node is: ", root)

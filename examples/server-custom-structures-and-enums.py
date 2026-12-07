@@ -7,7 +7,7 @@ logging.basicConfig(level=logging.INFO)
 _logger = logging.getLogger("asyncua")
 
 
-async def main():
+async def main() -> None:
     # setup our server
     server = Server()
     await server.init()

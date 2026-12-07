@@ -24,7 +24,7 @@ cert = Path(cert_base / f"certificates/peer-certificate-example-{cert_idx}.der")
 private_key = Path(cert_base / f"certificates/peer-private-key-example-{cert_idx}.pem")
 
 
-async def task():
+async def task() -> None:
     host_name = socket.gethostname()
     client_app_uri = f"urn:{host_name}:foobar:myselfsignedclient"
     url = "opc.tcp://127.0.0.1:4840/freeopcua/server/"
@@ -73,7 +73,7 @@ async def task():
         _logger.error(exp)
 
 
-def main():
+def main() -> None:
     asyncio.run(task(), debug=True)
 
 

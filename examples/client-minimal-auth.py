@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from typing import Any
 
 from asyncua import Client, Node, ua
 
@@ -7,7 +8,7 @@ logging.basicConfig(level=logging.INFO)
 _logger = logging.getLogger("asyncua")
 
 
-async def browse_nodes(node: Node):
+async def browse_nodes(node: Node) -> dict[str, Any]:
     """
     Build a nested node tree dict by recursion (filtered by OPC UA objects and variables).
     """
@@ -33,7 +34,7 @@ async def browse_nodes(node: Node):
     }
 
 
-async def task():
+async def task() -> None:
     url = "opc.tcp://192.168.2.64:4840"
     # url = "opc.tcp://localhost:4840/freeopcua/server/"
     try:
@@ -57,7 +58,7 @@ async def task():
         await client.disconnect()
 
 
-def main():
+def main() -> None:
     asyncio.run(task(), debug=True)
 
 

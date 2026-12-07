@@ -1,12 +1,13 @@
 import asyncio
 import logging
 from pathlib import Path
+from types import TracebackType
 
 from asyncua import Server, ua, uamethod
 
 
 @uamethod
-def say_hello_xml(parent, happy):
+def say_hello_xml(parent: ua.NodeId, happy: bool) -> str:
     print("Calling say_hello_xml")
     if happy:
         result = "I'm happy"
@@ -17,7 +18,7 @@ def say_hello_xml(parent, happy):
 
 
 @uamethod
-def say_hello(parent, happy):
+def say_hello(parent: ua.NodeId, happy: bool) -> str:
     if happy:
         result = "I'm happy"
     else:
@@ -27,7 +28,7 @@ def say_hello(parent, happy):
 
 
 @uamethod
-def say_hello_array(parent, happy):
+def say_hello_array(parent: ua.NodeId, happy: bool) -> list[str]:
     if happy:
         result = "I'm happy"
     else:
@@ -37,13 +38,13 @@ def say_hello_array(parent, happy):
 
 
 class HelloServer:
-    def __init__(self, endpoint, name, model_filepath):
+    def __init__(self, endpoint: str, name: str, model_filepath: Path) -> None:
         self.server = Server()
         self.model_filepath = model_filepath
         self.server.set_server_name(name)
         self.server.set_endpoint(endpoint)
 
-    async def init(self):
+    async def init(self) -> None:
         await self.server.init()
 
         #  This need to be imported at the start or else it will overwrite the data
@@ -73,16 +74,21 @@ class HelloServer:
             [ua.Argument.scalar(ua.NodeIds.String)],
         )
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Server:
         await self.init()
         await self.server.start()
         return self.server
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         await self.server.stop()
 
 
-async def main():
+async def main() -> None:
     script_dir = Path(__file__).parent
     async with HelloServer(
         "opc.tcp://0.0.0.0:4840/freeopcua/server/",

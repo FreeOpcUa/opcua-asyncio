@@ -4,20 +4,25 @@ Example creating a standalone publisher that receives an Int32, String, Bool and
 
 import asyncio
 import logging
+from dataclasses import dataclass, field
 
 from asyncua import pubsub, ua
 from asyncua.pubsub.udp import UdpSettings
 
+
 # This Parameter must match the Publisher Settings!
-CFG = {
-    "PublisherID": ua.Variant.from_python(ua.UInt16(1)),
-    "WriterId": ua.UInt16(1),
-    "DataSetWriterId": ua.UInt16(32),
-    "url": "opc.udp://239.0.0.1:4840",
-}
+@dataclass
+class PubSubCFG:
+    PublisherID: ua.Variant = field(default_factory=lambda: ua.Variant.from_python(ua.UInt16(1)))
+    WriterId: ua.UInt16 = field(default_factory=lambda: ua.UInt16(1))
+    DataSetWriterId: ua.UInt16 = field(default_factory=lambda: ua.UInt16(32))
+    Url: str = "opc.udp://239.0.0.1:4840"
 
 
-def create_meta_data():
+CFG = PubSubCFG()
+
+
+def create_meta_data() -> pubsub.DataSetMeta:
     # This is the description of the incoming data
     dataset = pubsub.DataSetMeta.Create("Simple")
     dataset.add_field(pubsub.DataSetField.CreateScalar("Int32", ua.VariantType.Int32))
@@ -27,14 +32,14 @@ def create_meta_data():
     return dataset
 
 
-async def create_reader(handler: pubsub.SubscribedDataSet):
+async def create_reader(handler: pubsub.SubscribedDataSet) -> pubsub.ReaderGroup:
     # Register Handler to get the DataSetResults
-    cfg = pubsub.ReaderGroupDataType("ReaderGroup1", True)
-    reader = pubsub.ReaderGroup(cfg)
-    cfg = pubsub.DataSetReaderDataType(
-        "SimpleDataSetReader", True, CFG["PublisherID"], CFG["WriterId"], CFG["DataSetWriterId"]
+    group_cfg = pubsub.ReaderGroupDataType("ReaderGroup1", True)
+    reader = pubsub.ReaderGroup(group_cfg)
+    reader_cfg = pubsub.DataSetReaderDataType(
+        "SimpleDataSetReader", True, CFG.PublisherID, CFG.WriterId, CFG.DataSetWriterId
     )
-    dsr = pubsub.DataSetReader(cfg)
+    dsr = pubsub.DataSetReader(reader_cfg)
     dsr.set_subscribed(handler)
     meatadata = create_meta_data()
     await dsr.set_meta_data(meatadata)
@@ -44,9 +49,7 @@ async def create_reader(handler: pubsub.SubscribedDataSet):
 
 def create_connection() -> pubsub.PubSubConnection:
     # The PublisherId here is 2 but could be any number because we are just subscribing
-    return pubsub.PubSubConnection.udp_uadp(
-        "Subscriber Connection1 UDP UADP", ua.UInt16(2), UdpSettings(Url=CFG["url"])
-    )
+    return pubsub.PubSubConnection.udp_uadp("Subscriber Connection1 UDP UADP", ua.UInt16(2), UdpSettings(Url=CFG.Url))
 
 
 class OnDataReceived:
@@ -54,17 +57,17 @@ class OnDataReceived:
     This is called when a dataset is received
     """
 
-    async def on_dataset_received(self, meta: pubsub.DataSetMeta, fields: list[pubsub.DataSetValue]):
+    async def on_dataset_received(self, meta: pubsub.DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
         print("Got Msg:")
         for f in fields:
             print(f"{f.Name} -> {f.Value}")
 
-    async def on_state_change(self, meta: pubsub.DataSetMeta, state: ua.PubSubState):
+    async def on_state_change(self, meta: pubsub.DataSetMeta, state: ua.PubSubState) -> None:
         """Called when a DataSet state changes"""
         print(f"State changed {meta.Name} - {state.name}")
 
 
-async def main():
+async def main() -> None:
     handler = OnDataReceived()
     logging.basicConfig(level=logging.INFO)
     app = pubsub.PubSub()

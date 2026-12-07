@@ -26,7 +26,7 @@ from asyncua.ua import OpenFileMode, uaerrors
 _logger = logging.getLogger("asyncua")
 
 
-async def task():
+async def task() -> None:
     """All communication takes place within this task.
     For the sake of simplicity, all (OPC UA) calls are executed purely sequentially.
     """

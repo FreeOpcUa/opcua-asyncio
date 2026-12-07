@@ -43,7 +43,7 @@ async def _callback(c: RCClient) -> None:
 
 async def multiple_clients_per_server() -> None:
     """Creating a single RC server and creating new RC clients as connections come."""
-    tasks: list[asyncio.Task] = []  # for python>=3.11 use asyncio.TaskGroup
+    tasks: list[asyncio.Task[None]] = []  # for python>=3.11 use asyncio.TaskGroup
     # use exit stack for dynamic context management
     async with AsyncExitStack() as stack, RCServer("127.0.0.1", 60555) as server:
         while True:

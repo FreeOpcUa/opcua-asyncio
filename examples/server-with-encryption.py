@@ -19,7 +19,7 @@ logging.basicConfig(level=logging.INFO)
 USE_TRUST_STORE = False
 
 
-async def main():
+async def main() -> None:
     cert_base = Path(__file__).parent
     server_cert = Path(cert_base / "certificates/server-certificate-example.der")
     server_private_key = Path(cert_base / "certificates/server-private-key-example.pem")

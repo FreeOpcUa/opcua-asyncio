@@ -11,7 +11,7 @@ from asyncua.common.subscription import DataChangeEvent, OpcEvent
 _logger = logging.getLogger(__name__)
 
 
-def func(parent, variant):
+def func(parent: ua.NodeId, variant: ua.Variant) -> list[ua.Variant]:
     ret = False
     if variant.Value % 2 == 0:
         ret = True
@@ -19,12 +19,12 @@ def func(parent, variant):
 
 
 @uamethod
-def multiply(parent, x, y):
+def multiply(parent: ua.NodeId, x: int, y: int) -> int:
     _logger.warning("multiply method call with parameters: %s %s", x, y)
     return x * y
 
 
-async def main():
+async def main() -> None:
     server = Server()
     await server.init()
     server.set_endpoint("opc.tcp://0.0.0.0:4840/freeopcua/server/")
@@ -84,7 +84,7 @@ async def main():
         async with await server.create_subscription(500) as sub:
             await sub.subscribe_data_change(myvar)
 
-            async def consume_subscription():
+            async def consume_subscription() -> None:
                 async for event in sub:
                     match event:
                         case DataChangeEvent(node=node, value=value):

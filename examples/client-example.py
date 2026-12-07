@@ -7,7 +7,7 @@ from asyncua.common.subscription import DataChangeEvent, OpcEvent
 _logger = logging.getLogger(__name__)
 
 
-async def main():
+async def main() -> None:
     url = "opc.tcp://localhost:4840/freeopcua/server/"
     async with Client(url=url) as client:
         _logger.info("Root node is: %r", client.nodes.root)

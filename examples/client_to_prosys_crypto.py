@@ -7,7 +7,7 @@ import logging
 from asyncua import Client
 
 
-async def main():
+async def main() -> None:
     client = Client("opc.tcp://localhost:53530/OPCUA/SimulationServer/")
     await client.set_security_string("Basic256Sha256,Sign,my_cert.der,my_private_key.pem")
     client.session_timeout = 2000

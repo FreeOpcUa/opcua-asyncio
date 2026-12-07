@@ -23,7 +23,7 @@ if __name__ == "__main__":
     server.start()
 
     try:
-        count = 0
+        count: float = 0
         while True:
             time.sleep(1)
             count += 0.1

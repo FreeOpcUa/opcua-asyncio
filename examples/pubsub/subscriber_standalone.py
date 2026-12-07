@@ -22,7 +22,7 @@ class PubSubCFG:
 CFG = PubSubCFG()
 
 
-def create_meta_data():
+def create_meta_data() -> pubsub.DataSetMeta:
     # This is the description of the incoming data
     dataset = pubsub.DataSetMeta.Create("Simple")
     dataset.add_scalar("Int32", ua.VariantType.Int32)
@@ -37,17 +37,17 @@ class OnDataReceived:
     This is called when a dataset is received
     """
 
-    async def on_dataset_received(self, _meta: pubsub.DataSetMeta, fields: list[pubsub.DataSetValue]):
+    async def on_dataset_received(self, _meta: pubsub.DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
         print("Got Msg:")
         for f in fields:
             print(f"{f.Name} -> {f.Value}")
 
-    async def on_state_change(self, meta: pubsub.DataSetMeta, state: ua.PubSubState):
+    async def on_state_change(self, meta: pubsub.DataSetMeta, state: ua.PubSubState) -> None:
         """Called when a DataSet state changes"""
         print(f"State changed {meta.Name} - {state.name}")
 
 
-async def main():
+async def main() -> None:
     handler = OnDataReceived()
     logging.basicConfig(level=logging.INFO)
     metadata = create_meta_data()

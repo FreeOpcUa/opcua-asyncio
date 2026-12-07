@@ -3,9 +3,9 @@ import asyncio
 from asyncua import Server, ua, uamethod
 
 
-async def main():
+async def main() -> None:
     @uamethod
-    async def callback(parent, in_extobj):
+    async def callback(parent: ua.NodeId, in_extobj: ua.AxisInformation) -> tuple[ua.Variant, ua.Variant]:
         out_extobj = ua.uaprotocol_auto.AxisInformation()  # get new instanace of AxisInformation
         out_extobj.EngineeringUnits = in_extobj.EngineeringUnits
         out_extobj.EURange.Low = in_extobj.EURange.Low

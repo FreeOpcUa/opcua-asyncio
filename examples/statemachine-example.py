@@ -9,7 +9,7 @@ _logger = logging.getLogger("asyncua")
 
 if __name__ == "__main__":
 
-    async def main():
+    async def main() -> None:
         server = Server()
         await server.init()
         server.set_endpoint("opc.tcp://0.0.0.0:4840/freeopcua/server/")

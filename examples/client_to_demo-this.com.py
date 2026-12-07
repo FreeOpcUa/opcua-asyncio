@@ -9,7 +9,7 @@ from IPython import embed
 from asyncua import Client
 
 
-async def main():
+async def main() -> None:
     logging.basicConfig(level=logging.INFO)
 
     # client = Client("opc.tcp://opcua.demo-this.com:51210/UA/SampleServer")

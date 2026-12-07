@@ -8,7 +8,7 @@ sys.path.insert(0, "..")
 from asyncua import Server, ua
 
 
-async def mymain():
+async def mymain() -> None:
     # setup our server
     server = Server()
     await server.init()

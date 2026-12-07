@@ -41,13 +41,13 @@ base_private.mkdir(parents=True, exist_ok=True)
 base_certs.mkdir(parents=True, exist_ok=True)
 
 
-def generate_private_key_for_myserver():
+def generate_private_key_for_myserver() -> None:
     key: RSAPrivateKey = generate_private_key()
     key_file = base_private / "myserver.pem"
     key_file.write_bytes(dump_private_key_as_pem(key))
 
 
-async def generate_self_signed_certificate():
+async def generate_self_signed_certificate() -> None:
     subject_alt_names: list[x509.GeneralName] = [
         x509.UniformResourceIdentifier(f"urn:{HOSTNAME}:foobar:myselfsignedserver"),
         x509.DNSName(f"{HOSTNAME}"),
@@ -64,7 +64,7 @@ async def generate_self_signed_certificate():
     cert_file.write_bytes(cert.public_bytes(encoding=Encoding.DER))
 
 
-def generate_applicationgroup_ca():
+def generate_applicationgroup_ca() -> None:
     subject_alt_names: list[x509.GeneralName] = [
         x509.UniformResourceIdentifier(f"urn:{HOSTNAME}:foobar:myserver"),
         x509.DNSName(f"{HOSTNAME}"),
@@ -82,7 +82,7 @@ def generate_applicationgroup_ca():
     cert_file.write_bytes(cert.public_bytes(encoding=Encoding.DER))
 
 
-async def generate_csr():
+async def generate_csr() -> None:
     subject_alt_names: list[x509.GeneralName] = [
         x509.UniformResourceIdentifier(f"urn:{HOSTNAME}:foobar:myserver"),
         x509.DNSName(f"{HOSTNAME}"),
@@ -98,7 +98,7 @@ async def generate_csr():
         await f.write(csr.public_bytes(encoding=Encoding.PEM))
 
 
-async def sign_csr():
+async def sign_csr() -> None:
     issuer = await load_certificate(base_certs / "ca_application.der")
     key_ca = await load_private_key(base_private / "ca_application.pem")
     csr_file: Path = base_csr / "myserver.csr"
@@ -113,7 +113,7 @@ async def sign_csr():
         await f.write(cert.public_bytes(encoding=Encoding.DER))
 
 
-async def main():
+async def main() -> None:
     # create key and reuse it for self_signed and generate_csr
     generate_private_key_for_myserver()
 

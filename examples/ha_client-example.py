@@ -2,12 +2,14 @@ import asyncio
 import logging
 import sys
 import time
+from typing import Any
 
 # import asyncua
 sys.path.insert(0, "..")
 
-from asyncua import Server, ua
+from asyncua import Node, Server, ua
 from asyncua.client.ha.ha_client import HaClient, HaConfig, HaMode
+from asyncua.common.subscription import DataChangeNotif
 
 # set up logging
 root = logging.getLogger()
@@ -28,14 +30,14 @@ class SubHandler:
     HA_CLIENT only supports datachange for now.
     """
 
-    def datachange_notification(self, node, val, data):
+    def datachange_notification(self, node: Node, val: Any, data: DataChangeNotif) -> None:
         """
         called for every datachange notification from server
         """
         print(f"Node: {node} has value: {val}\n")
 
 
-async def start_servers():
+async def start_servers() -> tuple[list[str], Node, list[asyncio.Task[None]]]:
     """Spin up two servers with identical configurations"""
     ports = [4840, 4841]
     urls = []
@@ -59,7 +61,7 @@ async def start_servers():
     return urls, myvar, tasks
 
 
-async def server_var_update(server, myvar):
+async def server_var_update(server: Server, myvar: Node) -> None:
     """
     Constantly increment the variable with epoch time
     to simulate data notifications.
@@ -69,7 +71,7 @@ async def server_var_update(server, myvar):
         await server.write_attribute_value(myvar.nodeid, ua.DataValue.from_python(time.time()))
 
 
-async def main():
+async def main() -> None:
     # start the servers
     urls, node, _tasks = await start_servers()
 

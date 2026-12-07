@@ -24,7 +24,7 @@ def create_published_dataset() -> pubsub.PublishedDataSet:
     return pubsub.PublishedDataSet.Create(PDSNAME, dataset)
 
 
-def init_data_source(source: pubsub.PubSubDataSource):
+def init_data_source(source: pubsub.PubSubDataSource) -> None:
     source.datasources["Simple"] = {}
     # Create the values for the Dataset
     source.datasources["Simple"]["Int32"] = ua.DataValue(
@@ -53,7 +53,7 @@ def init_data_source(source: pubsub.PubSubDataSource):
     )
 
 
-async def main():
+async def main() -> None:
     logging.basicConfig(level=logging.INFO)
     pds = create_published_dataset()
     source = pds.get_source()

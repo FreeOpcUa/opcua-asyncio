@@ -21,10 +21,10 @@ except ImportError:
 
 
 from asyncua import ua, uamethod
-from asyncua.sync import Server, ThreadLoop
+from asyncua.sync import Server, SyncNode, ThreadLoop
 
 
-def func(parent, variant):
+def func(parent: ua.NodeId, variant: ua.Variant) -> list[ua.Variant]:
     ret = False
     if variant.Value % 2 == 0:
         ret = True
@@ -32,13 +32,13 @@ def func(parent, variant):
 
 
 @uamethod
-def multiply(parent, x, y):
+def multiply(parent: ua.NodeId, x: int, y: int) -> int:
     print("multiply method call with parameters: ", x, y)
     return x * y
 
 
 class VarUpdater(Thread):
-    def __init__(self, var) -> None:
+    def __init__(self, var: SyncNode) -> None:
         Thread.__init__(self)
         self._stopev = False
         self.var = var

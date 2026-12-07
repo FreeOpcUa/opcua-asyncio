@@ -50,7 +50,7 @@ async def create_variables(node: Node, ns: ua.UInt16) -> list[Node]:
     return nodes
 
 
-async def main():
+async def main() -> None:
     logging.basicConfig(level=logging.INFO)
     # setup our server
     server = Server()

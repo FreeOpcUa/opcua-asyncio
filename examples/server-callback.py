@@ -6,7 +6,7 @@ try:
 except ImportError:
     import code
 
-    def embed():
+    def embed() -> None:
         vars = globals()
         vars.update(locals())
         shell = code.InteractiveConsole(vars)
@@ -14,10 +14,10 @@ except ImportError:
 
 
 from asyncua import Server
-from asyncua.common.callback import CallbackType
+from asyncua.common.callback import CallbackService, CallbackType, ServerItemCallback
 
 
-def create_monitored_items(event, dispatcher):
+def create_monitored_items(event: ServerItemCallback, dispatcher: CallbackService) -> None:
     print("Monitored Item")
 
     for idx in range(len(event.response_params)):
@@ -26,15 +26,15 @@ def create_monitored_items(event, dispatcher):
             print(f"Node {nodeId} was created")
 
 
-def modify_monitored_items(event, dispatcher):
+def modify_monitored_items(event: ServerItemCallback, dispatcher: CallbackService) -> None:
     print("modify_monitored_items")
 
 
-def delete_monitored_items(event, dispatcher):
+def delete_monitored_items(event: ServerItemCallback, dispatcher: CallbackService) -> None:
     print("delete_monitored_items")
 
 
-async def main():
+async def main() -> None:
     # optional: setup logging
     logging.basicConfig(level=logging.WARN)
     # logger = logging.getLogger("asyncua.address_space")
