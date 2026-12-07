@@ -138,9 +138,9 @@ class RelativePathElementFormatter:
             reference_type_id = NodeId(ObjectIds.HierarchicalReferences)
         elif self._element_type == RelativePathElementType.AnyComponent:
             reference_type_id = NodeId(ObjectIds.Aggregates)
-        elif self._element_type == RelativePathElementType.ForwardReference:
+        elif self._element_type == RelativePathElementType.ForwardReference and self._reference_type_name:
             reference_type_id = _find_reference_type(self._reference_type_name)
-        elif self._element_type == RelativePathElementType.InverseReference:
+        elif self._element_type == RelativePathElementType.InverseReference and self._reference_type_name:
             reference_type_id = _find_reference_type(self._reference_type_name)
             is_inverse = True
 
@@ -238,10 +238,10 @@ def _find_reference_type(reference_type_name: QualifiedName) -> NodeId:
 
 
 def _find_reference_type_name(reference_type_id: NodeId) -> QualifiedName:
-    if reference_type_id.Identifier in ObjectIdNames.keys():
+    type_id = reference_type_id.Identifier
+    if isinstance(type_id, int) and type_id in ObjectIdNames:
         id_type = reference_type_id.NodeIdType
         if id_type == NodeIdType.TwoByte or id_type == NodeIdType.FourByte or id_type == NodeIdType.Numeric:
-            type_id: int = reference_type_id.Identifier
             return QualifiedName.from_string(ObjectIdNames[type_id])
         raise ValueError("Non-integer NodeIds are not supported.")
     raise ValueError("Non-standard ReferenceTypes are not supported.")
