@@ -1461,7 +1461,7 @@ class Client:
 
     async def load_data_type_definitions(
         self, node: Node | None = None, overwrite_existing: bool = False
-    ) -> dict[str, type]:
+    ) -> dict[str, type[Any]]:
         """
         Load custom structures, enums and option sets from the server.
 
@@ -1477,7 +1477,7 @@ class Client:
         """
         return await load_data_type_definitions(self, node, overwrite_existing=overwrite_existing)
 
-    async def load_enums(self) -> dict[str, type]:
+    async def load_enums(self) -> dict[str, type[Any]]:
         """
         generate Python enums for custom enums on server.
         This enums will be available in ua module

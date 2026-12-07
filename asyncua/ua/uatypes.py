@@ -1540,7 +1540,7 @@ def register_extension_object(
     _set_ua_attribute(name, class_type, datatype_nodeid)
 
 
-def get_type(node_id: NodeId) -> type:
+def get_type(node_id: NodeId) -> type[Any]:
     """
     Resolve a DataType NodeId to its registered Python class.
 
