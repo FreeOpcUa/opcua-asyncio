@@ -151,7 +151,7 @@ async def main() -> None:
             # write directly to the OPC UA node of the object
             dv = ua.DataValue(ua.Variant.double(5.5))
             await my_python_obj.nodes["MyVariable"].write_data_value(dv)
-            dv = ua.DataValue(ua.Variant.uint64(4))
+            dv = ua.DataValue(ua.Variant.double(4.0))
             await my_python_obj.nodes["MyVariable"].write_data_value(dv)
 
             await asyncio.sleep(3)
