@@ -240,13 +240,13 @@ class PubSubDataSource:
     Baseclass for all DataSources
     """
 
-    async def get_variant(self) -> tuple[list[Variant | None], StatusCode, DateTime]:
+    async def get_variant(self) -> tuple[list[Variant], StatusCode, DateTime]:
         """
         return all variants for a dataset as Variant
         """
         dt = DateTime.now(UTC)
         vars = await self.on_get_value()
-        ret = [v.Value for v in vars]
+        ret = [Variant(None, VariantType.Null) if v.Value is None else v.Value for v in vars]
         st = StatusCode(UInt32(StatusCodes.Good))
         for v in vars:
             if v.StatusCode is not None and not v.StatusCode.is_good():

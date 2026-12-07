@@ -832,3 +832,12 @@ async def test_pubsub_config_includes_published_data_items(server: Server) -> No
     await ps.add_published_dataset(items)
 
     assert ps.get_config().PublishedDataSets == [items.get_config()]
+
+
+async def test_dict_source_publishes_a_null_variant_for_a_missing_value():
+    meta = DataSetMeta.Create("Missing", dataset_fields=[pubsub.DataSetField.CreateScalar("Value", VariantType.Int32)])
+    source = pubsub.PubSubDataSourceDict(meta)
+    source.datasources["Missing"] = {}
+    variants, status, _ = await source.get_variant()
+    assert variants == [Variant(None, VariantType.Null)]
+    assert status.value == StatusCodes.BadNoDataAvailable
