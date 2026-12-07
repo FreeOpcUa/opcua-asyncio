@@ -382,7 +382,7 @@ class XmlExporter:
     def _structure_fields_to_etree(self, sdef_el: Et.Element, sdef: ua.StructureDefinition) -> None:
         for field in sdef.Fields:
             field_el = Et.SubElement(sdef_el, "Field")
-            field_el.attrib["Name"] = field.Name
+            field_el.attrib["Name"] = field.Name or ""
             field_el.attrib["DataType"] = self._node_to_string(field.DataType)
             if field.ValueRank != -1:
                 field_el.attrib["ValueRank"] = str(int(field.ValueRank))
@@ -396,7 +396,7 @@ class XmlExporter:
     def _enum_fields_to_etree(self, sdef_el: Et.Element, sdef: ua.EnumDefinition) -> None:
         for field in sdef.Fields:
             field_el = Et.SubElement(sdef_el, "Field")
-            field_el.attrib["Name"] = field.Name
+            field_el.attrib["Name"] = field.Name or ""
             field_el.attrib["Value"] = str(field.Value)
             if field.Description and field.Description.Text not in (None, ""):
                 self._add_sub_el(field_el, "Description", field.Description.Text)
