@@ -32,6 +32,8 @@ from asyncua.common.utils import Buffer
 from asyncua.server.uaprocessor import UaProcessor
 from asyncua.ua.ua_binary import struct_from_binary, uatcp_to_binary
 
+from .conftest import find_free_port
+
 pytestmark = pytest.mark.asyncio
 _logger = logging.getLogger(__name__)
 
@@ -1250,3 +1252,22 @@ async def test_statemachine_change_state(server: Server) -> None:
     assert await current_state_id.read_value() == state.node.nodeid
     assert await last_transition_id.read_value() == transition.node.nodeid
     await server.delete_nodes([statemachine_node], recursive=True)
+
+
+async def test_late_configuration_setter_raises():
+    server = Server()
+    server.set_endpoint(f"opc.tcp://127.0.0.1:{find_free_port()}")
+    await server.init()
+    server.set_server_name("Configured after init")
+    await server.start()
+    try:
+        with pytest.raises(ua.UaError):
+            server.set_endpoint("opc.tcp://127.0.0.1:4841")
+        with pytest.raises(ua.UaError):
+            server.set_server_name("Too late")
+        with pytest.raises(ua.UaError):
+            server.set_security_policy([ua.SecurityPolicyType.NoSecurity])
+        with pytest.raises(ua.UaError):
+            server.disable_clock()
+    finally:
+        await server.stop()

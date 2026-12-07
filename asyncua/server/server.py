@@ -121,6 +121,7 @@ class Server:
             max_message_size=max_msg_sz,
         )
         self._pubsub: PubSub | None = None
+        self._started: bool = False
 
     async def init(self, shelf_file: Path | None = None) -> None:
         await self.iserver.init(shelf_file)
@@ -247,6 +248,7 @@ class Server:
         for debugging you may want to disable clock that write every second
         to address space
         """
+        self._check_not_started("disable_clock")
         self.iserver.disabled_clock = val
 
     def get_application_uri(self) -> str:
@@ -351,6 +353,7 @@ class Server:
         self.iserver.allow_remote_admin = allow
 
     def set_endpoint(self, url: str) -> None:
+        self._check_not_started("set_endpoint")
         self.endpoint = urlparse(url)
 
     async def get_endpoints(self) -> list[ua.EndpointDescription]:
@@ -378,6 +381,7 @@ class Server:
                             ua.SecurityPolicyType.Basic256Sha256_SignAndEncrypt])
 
         """
+        self._check_not_started("set_security_policy")
         self._security_policy = security_policy
         if permission_ruleset is not None:
             self._permission_ruleset = permission_ruleset
@@ -507,7 +511,12 @@ class Server:
         self.iserver.add_endpoint(edp)
 
     def set_server_name(self, name: str) -> None:
+        self._check_not_started("set_server_name")
         self.name = name
+
+    def _check_not_started(self, setter: str) -> None:
+        if self._started:
+            raise ua.UaError(f"{setter} has no effect on a started server; call it before start()")
 
     async def start(self) -> None:
         """
@@ -528,6 +537,7 @@ class Server:
             await self.iserver.stop()
             raise exp
         else:
+            self._started = True
             _logger.debug("%s server started", self)
 
         if self.reverse_connect is not None:
@@ -551,6 +561,7 @@ class Server:
         """
         Stop server
         """
+        self._started = False
         if self._discovery_handle:
             self._discovery_handle.cancel()
             self._discovery_handle = None
