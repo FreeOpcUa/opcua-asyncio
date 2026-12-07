@@ -82,7 +82,7 @@ class DataSetField:
             self._meta = meta
 
     @classmethod
-    def CreateScalar(cls, name: String, datatype: NodeId | VariantType) -> Self:
+    def CreateScalar(cls, name: String, datatype: NodeId | VariantType | int) -> Self:
         """
         Creates a scalar Field with datatype and name
         """
@@ -98,7 +98,7 @@ class DataSetField:
         return cls(meta)
 
     @classmethod
-    def CreateArray(cls, name: String, datatype: NodeId | VariantType) -> Self:
+    def CreateArray(cls, name: String, datatype: NodeId | VariantType | int) -> Self:
         """
         Creates a scalar Field with datatype and name
         """
@@ -214,10 +214,10 @@ class DataSetMeta:
         self._fields.append(ds_field)
         self._meta.Fields.append(ds_field._meta)
 
-    def add_scalar(self, name: String, datatype: NodeId | VariantType) -> None:
+    def add_scalar(self, name: String, datatype: NodeId | VariantType | int) -> None:
         self.add_field(DataSetField.CreateScalar(name, datatype))
 
-    def add_array(self, name: String, datatype: NodeId | VariantType) -> None:
+    def add_array(self, name: String, datatype: NodeId | VariantType | int) -> None:
         self.add_field(DataSetField.CreateArray(name, datatype))
 
     def get_field(self, name: String) -> DataSetField | None:
