@@ -841,6 +841,28 @@ async def test_server_read_set_attribute_value_callback(server: Server):
     await server.delete_nodes([node])
 
 
+async def test_attribute_callbacks_receive_attribute_ids_for_wire_reads_and_writes(server: Server):
+    node = await server.get_objects_node().add_variable(0, "TestVar", 0, varianttype=ua.VariantType.Int64)
+    received = []
+
+    def callback(nodeid, attr):
+        received.append(attr)
+        return ua.DataValue(Value=ua.Variant(Value=5, VariantType=ua.VariantType.Int64))
+
+    def setter(node_data, attr, value):
+        received.append(attr)
+
+    server.set_attribute_value_callback(node.nodeid, callback, attr=ua.AttributeIds.Value)
+    server.set_attribute_value_setter(node.nodeid, setter, attr=ua.AttributeIds.Value)
+    service = server.iserver.attribute_service
+    service.read(ua.ReadParameters(NodesToRead=[ua.ReadValueId(NodeId=node.nodeid, AttributeId=13)]))
+    dv = ua.DataValue(Value=ua.Variant(Value=10, VariantType=ua.VariantType.Int64))
+    await service.write(ua.WriteParameters(NodesToWrite=[ua.WriteValue(NodeId=node.nodeid, AttributeId=13, Value=dv)]))
+    assert [type(attr) for attr in received] == [ua.AttributeIds, ua.AttributeIds]
+
+    await server.delete_nodes([node])
+
+
 async def test_server_read_set_attribute_value_setter(server: Server):
     node = await server.get_objects_node().add_variable(0, "TestVar", 0, varianttype=ua.VariantType.Int64)
     dv = server.read_attribute_value(node.nodeid, attr=ua.AttributeIds.Value)

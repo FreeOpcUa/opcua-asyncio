@@ -161,7 +161,7 @@ class NodeData:
 
     def __init__(self, nodeid: ua.NodeId) -> None:
         self.nodeid: "ua.NodeId" = nodeid
-        self.attributes: "dict[ua.AttributeIds, AttributeValue]" = {}
+        self.attributes: "dict[int, AttributeValue]" = {}
         self.references: "list[ua.ReferenceDescription]" = []
         self.call: "Callable[..., Any] | None" = None
 
@@ -866,7 +866,7 @@ class AddressSpace:
         self.force_server_timestamp: bool = True
         self._nodes: collections.abc.MutableMapping[ua.NodeId, NodeData] = {}
         self._datachange_callback_counter = 200
-        self._handle_to_attribute_map: dict[int, tuple[ua.NodeId, ua.AttributeIds]] = {}
+        self._handle_to_attribute_map: dict[int, tuple[ua.NodeId, int]] = {}
         self._default_idx = 2
         self._nodeid_counter = {0: 20000, 1: 2000}
         self._reference_subtypes: dict[tuple[int, Any], frozenset[ua.NodeId]] = {}
@@ -1038,7 +1038,7 @@ class AddressSpace:
         self._nodes = LazyLoadingDict(shelve.open(str(path), "r"))
         self._forget_reference_subtypes()
 
-    def read_attribute_value(self, nodeid: ua.NodeId, attr: ua.AttributeIds) -> ua.DataValue:
+    def read_attribute_value(self, nodeid: ua.NodeId, attr: int) -> ua.DataValue:
         node = self._nodes.get(nodeid)
         if node is None:
             dv = ua.DataValue(StatusCode=ua.StatusCode(ua.StatusCodes.BadNodeIdUnknown))
@@ -1049,13 +1049,13 @@ class AddressSpace:
         attval = node.attributes[attr]
         # TODO: async support by using inspect.iscoroutinefunction()
         if attval.value_callback:
-            return attval.value_callback(nodeid, attr)
+            return attval.value_callback(nodeid, ua.AttributeIds(attr))
         if attval.value is None:
             return ua.DataValue(StatusCode=ua.StatusCode(ua.StatusCodes.BadAttributeIdInvalid))
         return attval.value
 
     async def write_attribute_value(
-        self, nodeid: ua.NodeId, attr: ua.AttributeIds, value: ua.DataValue
+        self, nodeid: ua.NodeId, attr: int, value: ua.DataValue
     ) -> ua.StatusCode:
         # self.logger.debug("set attr val: %s %s %s", nodeid, attr, value)
         node = self._nodes.get(nodeid, None)
@@ -1073,7 +1073,7 @@ class AddressSpace:
             return ua.StatusCode(ua.StatusCodes.BadTypeMismatch)
 
         if attval.value_setter is not None:
-            attval.value_setter(node, attr, value)
+            attval.value_setter(node, ua.AttributeIds(attr), value)
         else:
             attval.value = value
             attval.value_callback = None
@@ -1091,7 +1091,7 @@ class AddressSpace:
         return ua.StatusCode()
 
     def _sync_reference_names(
-        self, nodeid: ua.NodeId, node: NodeData, attr: ua.AttributeIds, value: ua.DataValue
+        self, nodeid: ua.NodeId, node: NodeData, attr: int, value: ua.DataValue
     ) -> None:
         # ReferenceDescriptions hold a name snapshot taken at creation time; keep the
         # copies stored on referencing nodes in sync so Browse returns the new name
@@ -1109,7 +1109,7 @@ class AddressSpace:
                     neighbor._forget_reference_index()
 
     def _is_expected_variant_type(
-        self, attr: ua.AttributeIds, value: ua.DataValue, attval: AttributeValue, node: NodeData
+        self, attr: int, value: ua.DataValue, attval: AttributeValue, node: NodeData
     ) -> bool:
         if attval.value is None or attval.value.Value is None:
             return True  # None data value can be overwritten anytime.
@@ -1204,7 +1204,7 @@ class AddressSpace:
         return ua.StatusCode()
 
     def add_datachange_callback(
-        self, nodeid: ua.NodeId, attr: ua.AttributeIds, callback: Callable[..., Any]
+        self, nodeid: ua.NodeId, attr: int, callback: Callable[..., Any]
     ) -> tuple[ua.StatusCode, int]:
         # self.logger.debug("set attr callback: %s %s %s", nodeid, attr, callback)
         if nodeid not in self._nodes:

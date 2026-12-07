@@ -115,7 +115,7 @@ class MonitoredItemService:
             results.append(self._modify_monitored_item(item))
         return results
 
-    async def trigger_datachange(self, handle: int, nodeid: ua.NodeId, attr: ua.AttributeIds) -> None:
+    async def trigger_datachange(self, handle: int, nodeid: ua.NodeId, attr: int) -> None:
         self.logger.debug("triggering datachange for handle %s, nodeid %s, and attribute %s", handle, nodeid, attr)
         dv = self.aspace.read_attribute_value(nodeid, attr)
         await self.datachange_callback(handle, dv)
@@ -443,7 +443,7 @@ class WhereClauseEvaluator:
         self.logger.warning("Where clause element % is not of a known type", op)
         raise NotImplementedError
 
-    def _read_attribute_value(self, node_id: ua.NodeId, attr_id: ua.AttributeIds) -> Any:
+    def _read_attribute_value(self, node_id: ua.NodeId, attr_id: int) -> Any:
         dv = self._aspace.read_attribute_value(node_id, attr_id)
         if dv.Value is None:
             return None
