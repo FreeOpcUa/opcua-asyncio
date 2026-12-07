@@ -1214,14 +1214,14 @@ async def test_xml_importer_keeps_failed_references_outside_import(opc):
     assert importer.refs == [broken_ref]
 
 
-def test_xml_parser_requires_parsed_xml():
+async def test_xml_parser_requires_parsed_xml():
     from asyncua.common.xmlparser import XMLParser
 
     with pytest.raises(RuntimeError):
         XMLParser().get_node_datas()
 
 
-def test_xml_parser_rejects_elements_without_namespace():
+async def test_xml_parser_rejects_elements_without_namespace():
     from asyncua.common.xmlparser import XMLParser
 
     parser = XMLParser()
