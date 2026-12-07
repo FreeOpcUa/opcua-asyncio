@@ -289,6 +289,15 @@ async def test_translate_browsepaths(server, client: Client):
         await client.translate_browsepaths(server_node.nodeid, ["/1:<Boiler"])
 
 
+async def test_translate_browsepaths_empty_relative_path(server, client: Client):
+    server_node = await client.nodes.objects.get_child("Server")
+    empty = ua.RelativePath(Elements=[])
+    results = await client.translate_browsepaths(server_node.nodeid, [empty, "/0:ServiceLevel"])
+    assert len(results) == 2
+    assert results[0].StatusCode.value == ua.StatusCodes.BadNothingToDo
+    assert results[1].StatusCode.value == ua.StatusCodes.Good
+
+
 async def test_strip_credentials_in_url():
     """Check that the credentials are correctly stripped in the server url"""
 
