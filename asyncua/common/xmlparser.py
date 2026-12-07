@@ -7,6 +7,7 @@ import base64
 import logging
 import re
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 from pytz import utc
 
@@ -127,19 +128,15 @@ class XMLParser:
             "xsi": "http://www.w3.org/2001/XMLSchema-instance",
         }
 
-    async def parse(self, xmlpath=None, xmlstring=None):
-        if xmlstring:
-            self.root = ET.fromstring(xmlstring)
-        else:
-            tree = await asyncio.get_running_loop().run_in_executor(None, ET.parse, xmlpath)
-            self.root = tree.getroot()
+    async def parse(self, xmlpath: str | Path) -> None:
+        tree = await asyncio.get_running_loop().run_in_executor(None, ET.parse, xmlpath)
+        self.root = tree.getroot()
 
-    def parse_sync(self, xmlpath=None, xmlstring=None):
-        if xmlstring:
-            self.root = ET.fromstring(xmlstring)
-        else:
-            tree = ET.parse(xmlpath)
-            self.root = tree.getroot()
+    def parse_string(self, xml: str) -> None:
+        self.root = ET.fromstring(xml)
+
+    def parse_sync(self, xmlpath: str | Path) -> None:
+        self.root = ET.parse(xmlpath).getroot()
 
     def get_used_namespaces(self):
         """
@@ -432,22 +429,8 @@ class XMLParser:
         if not obj.parent:
             self.logger.info("Could not find parent for node '%s'", obj.nodeid)
 
-    @staticmethod
-    def list_required_models(xmlpath, xmlstring):
-        """
-        Try getting required XML Models, before parsing NodeSet
-        """
-        if xmlpath:
-            tree = ET.parse(xmlpath)
-        else:
-            tree = ET.fromstring(xmlstring)
-        required_models = []
-
-        for child in tree.iter():
-            if child.tag.endswith("RequiredModel"):
-                # check if ModelUri X, in Version Y from time Z was already imported
-                required_models.append(child.attrib)
-        return required_models
+    def list_required_models(self) -> list[dict[str, str]]:
+        return [child.attrib for child in self.root.iter() if child.tag.endswith("RequiredModel")]
 
     def get_nodeset_namespaces(self) -> list[tuple[str, ua.String, ua.DateTime]]:
         """

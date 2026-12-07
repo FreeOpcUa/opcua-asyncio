@@ -484,7 +484,12 @@ class Client:
 
     @syncmethod
     def import_xml(
-        self, path: str | None = None, xmlstring: str | None = None, strict_mode: bool = True
+        self, path: str | Path, strict_mode: bool = True, auto_load_definitions: bool = True
+    ) -> list[ua.NodeId]: ...
+
+    @syncmethod
+    def import_xml_string(
+        self, xml: str, strict_mode: bool = True, auto_load_definitions: bool = True
     ) -> list[ua.NodeId]: ...
 
     @syncmethod
@@ -772,7 +777,12 @@ class Server:
 
     @syncmethod
     def import_xml(
-        self, path: str | None = None, xmlstring: str | None = None, strict_mode: bool = True
+        self, path: str | Path, strict_mode: bool = True, auto_load_definitions: bool = True
+    ) -> list[ua.NodeId]: ...
+
+    @syncmethod
+    def import_xml_string(
+        self, xml: str, strict_mode: bool = True, auto_load_definitions: bool = True
     ) -> list[ua.NodeId]: ...
 
     @syncmethod

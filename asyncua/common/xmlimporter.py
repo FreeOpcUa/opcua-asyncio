@@ -9,6 +9,7 @@ import base64
 import logging
 import uuid
 from dataclasses import fields, is_dataclass
+from pathlib import Path
 from typing import Any, get_type_hints
 
 import asyncua
@@ -51,7 +52,7 @@ class XmlImporter:
                      but the import continues
         auto_load_definitions: auto generate code stubs on the fly for enum and structs
         """
-        self.parser = None
+        self.parser = XMLParser()
         self.session = server
         self.namespaces: dict[int, int] = {}  # dict[IndexInXml, IndexInServer]
         self.aliases: dict[str, ua.NodeId] = {}
@@ -110,8 +111,8 @@ class XmlImporter:
             )
         return server_model_list
 
-    async def _check_required_models(self, xmlpath=None, xmlstring=None):
-        req_models = self.parser.list_required_models(xmlpath, xmlstring)
+    async def _check_required_models(self):
+        req_models = self.parser.list_required_models()
         if not req_models:
             return
         server_model_list = await self._get_existing_model_in_namespace()
@@ -157,16 +158,25 @@ class XmlImporter:
                 ns_subset = await obj.get_child(ua.QualifiedName("IsNamespaceSubset"))
                 await ns_subset.write_value(True)
 
-    async def import_xml(self, xmlpath=None, xmlstring=None):
+    async def import_xml(self, xmlpath: str | Path) -> list[ua.NodeId]:
         """
-        import xml and return added nodes
+        Import the nodes of an XML nodeset file and return their NodeIds.
         """
-        if (xmlpath is None and xmlstring is None) or (xmlpath and xmlstring):
-            raise ValueError("Expected either xmlpath or xmlstring, not both or neither.")
         _logger.info("Importing XML file %s", xmlpath)
         self.parser = XMLParser()
-        await self._check_required_models(xmlpath, xmlstring)
-        await self.parser.parse(xmlpath, xmlstring)
+        await self.parser.parse(xmlpath)
+        return await self._import()
+
+    async def import_xml_string(self, xml: str) -> list[ua.NodeId]:
+        """
+        Import the nodes of an XML nodeset text and return their NodeIds.
+        """
+        self.parser = XMLParser()
+        self.parser.parse_string(xml)
+        return await self._import()
+
+    async def _import(self) -> list[ua.NodeId]:
+        await self._check_required_models()
         self.namespaces = await self._map_namespaces()
         _logger.info("namespace map: %s", self.namespaces)
         self._unmigrated_aliases = (

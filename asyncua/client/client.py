@@ -1380,17 +1380,22 @@ class Client:
         return await delete_nodes(self.uaclient.session, nodes, recursive)
 
     async def import_xml(
-        self,
-        path: str | None = None,
-        xmlstring: str | None = None,
-        strict_mode: bool = True,
-        auto_load_definitions: bool = True,
+        self, path: str | Path, strict_mode: bool = True, auto_load_definitions: bool = True
     ) -> list[ua.NodeId]:
         """
-        Import nodes defined in xml
+        Import the nodes of an XML nodeset file and return their NodeIds.
         """
         importer = XmlImporter(self, strict_mode=strict_mode, auto_load_definitions=auto_load_definitions)
-        return await importer.import_xml(path, xmlstring)
+        return await importer.import_xml(path)
+
+    async def import_xml_string(
+        self, xml: str, strict_mode: bool = True, auto_load_definitions: bool = True
+    ) -> list[ua.NodeId]:
+        """
+        Import the nodes of an XML nodeset text and return their NodeIds.
+        """
+        importer = XmlImporter(self, strict_mode=strict_mode, auto_load_definitions=auto_load_definitions)
+        return await importer.import_xml_string(xml)
 
     async def export_xml(self, nodes: Iterable[Node], path: str, export_values: bool = False) -> None:
         """

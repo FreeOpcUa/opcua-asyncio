@@ -266,7 +266,7 @@ async def test_xml_import_binary_encoded_extension_object(opc: Any) -> None:
       </UAVariable>
     </UANodeSet>
     """
-    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml(xmlstring=xml)]
+    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml_string(xml)]
     assert await nodes[0].read_value() == ua.Range(Low=-10.0, High=250.5)
     await opc.opc.delete_nodes(nodes)
 
@@ -297,7 +297,7 @@ async def test_xml_import_binary_encoded_extension_object_unknown_type(opc: Any)
       </UAVariable>
     </UANodeSet>
     """
-    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml(xmlstring=xml)]
+    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml_string(xml)]
     ns = await opc.opc.get_namespace_index(uri)
     value = await nodes[0].read_value()
     assert value == ua.ExtensionObject(TypeId=ua.NodeId(5005, ns), Body=b"\x01\x02\x03")
@@ -328,7 +328,7 @@ async def test_xml_import_values_without_whitespace(opc: Any) -> None:
         "</UAVariable>"
         "</UANodeSet>"
     )
-    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml(xmlstring=xml)]
+    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml_string(xml)]
     qualified_name, localized_text, int_list = sorted(nodes, key=lambda node: node.nodeid.Identifier)
     assert await qualified_name.read_value() == ua.QualifiedName("Foo", 0)
     assert await localized_text.read_value() == ua.LocalizedText("Hello", "en")
@@ -353,7 +353,7 @@ async def test_xml_import_skips_design_tool_only_nodes(opc: Any) -> None:
       </UAObject>
     </UANodeSet>
     """
-    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml(xmlstring=xml)]
+    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml_string(xml)]
     assert [(await node.read_browse_name()).Name for node in nodes] == ["InAddressSpace"]
     await opc.opc.delete_nodes(nodes)
 
@@ -378,7 +378,7 @@ async def test_xml_import_reference_type_symmetric(opc: Any) -> None:
       </UAReferenceType>
     </UANodeSet>
     """
-    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml(xmlstring=xml)]
+    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml_string(xml)]
     plain, symmetric = sorted(nodes, key=lambda node: node.nodeid.Identifier)
     assert (await plain.read_attribute(ua.AttributeIds.IsAbstract)).Value.Value is False
     assert (await plain.read_attribute(ua.AttributeIds.Symmetric)).Value.Value is False
@@ -412,7 +412,7 @@ async def test_xml_invalid_ns(opc, tmpdir):
     </UANodeSet>
     """
     with pytest.raises(ua.UaError):
-        _ = await opc.opc.import_xml(xmlstring=xml)
+        _ = await opc.opc.import_xml_string(xml)
     # Export a XML where a namespace index does not relate to a registered namespace
     o50 = await opc.opc.nodes.objects.add_object(50, "xmlns50")
     tmp_path = tmpdir.join("tmp_test_export-ns.xml").strpath
@@ -738,7 +738,7 @@ async def test_xml_var_nillable(opc):
 
     </UANodeSet>
     """
-    _ = await opc.opc.import_xml(xmlstring=xml)
+    _ = await opc.opc.import_xml_string(xml)
     var_string = opc.opc.get_node(ua.NodeId("test_xml.string.nillable", 1))
     var_bool = opc.opc.get_node(ua.NodeId("test_xml.bool.nillable", 1))
     assert await var_string.read_value() is None
