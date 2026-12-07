@@ -29,7 +29,7 @@ async def main():
     node_list = [dev, mydevice[0], myobj, myvar]
 
     exporter = XmlExporter(server)
-    await exporter.build_etree(node_list, ["http://myua.org/test/"])
+    await exporter.build_etree(node_list, add_all_namespaces=True)
     await exporter.write_xml("ua-export.xml")
 
 
