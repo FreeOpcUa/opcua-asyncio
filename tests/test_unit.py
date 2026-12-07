@@ -2260,3 +2260,10 @@ def test_bytestring_nodeid_with_str_identifier() -> None:
     assert nodeid.to_string() == "ns=2;b=YWJj"
     decoded = nodeid_from_binary(ua.utils.Buffer(nodeid_to_binary(nodeid)))
     assert decoded == ua.NodeId(b"abc", 2, ua.NodeIdType.ByteString)
+
+
+def test_expandednodeid_with_uri_decodes_server_index_zero() -> None:
+    nodeid = ua.ExpandedNodeId(5, 0, NamespaceUri="urn:x")
+    decoded = nodeid_from_binary(ua.utils.Buffer(nodeid_to_binary(nodeid)))
+    assert isinstance(decoded, ua.ExpandedNodeId)
+    assert decoded.ServerIndex == 0

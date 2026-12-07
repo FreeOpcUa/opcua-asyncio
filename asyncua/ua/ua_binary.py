@@ -630,7 +630,7 @@ def nodeid_from_binary(data: BytesIO | Buffer) -> ua.NodeId | ua.ExpandedNodeId:
         server_idx = Primitives.UInt32.unpack(data)
 
     if uri is not None or server_idx is not None:
-        return ua.ExpandedNodeId(identifier, nidx, nidtype, uri, server_idx)
+        return ua.ExpandedNodeId(identifier, nidx, nidtype, uri, server_idx or 0)
     if identifier is None:
         return ua.NodeId(identifier, nidx, nidtype)
     return _nodeid_without_checks(identifier, nidx, nidtype)
