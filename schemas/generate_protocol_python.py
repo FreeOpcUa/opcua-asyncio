@@ -21,7 +21,6 @@ IgnoredStructs = [
     "RelativePath",
     "RelativePathElement",
 ]
-MyPyIgnoredStructs = ["Union"]
 NullDateTimeFields = [("ViewDescription", "Timestamp")]
 
 
@@ -152,12 +151,11 @@ class CodeGenerator:
         self.write("")
         self.write("")
         self.iidx = 0
-        ignore = " # type: ignore" if obj.name in MyPyIgnoredStructs else ""
-        self.write("@dataclass(slots=True)" + ignore)
+        self.write("@dataclass(slots=True)")
         if obj.basetype:
-            self.write(f"class {obj.name}({obj.basetype}):{ignore}")
+            self.write(f"class {obj.name}({obj.basetype}):")
         else:
-            self.write(f"class {obj.name}:{ignore}")
+            self.write(f"class {obj.name}:")
         self.iidx += 1
         self.write('"""')
         if obj.doc:

@@ -1979,8 +1979,8 @@ class ExceptionDeviationFormat(IntEnum):
     Unknown = 4
 
 
-@dataclass(slots=True) # type: ignore
-class Union: # type: ignore
+@dataclass(slots=True)
+class Union:
     """
     https://reference.opcfoundation.org/v105/Core/docs/Part3/8.41
 
