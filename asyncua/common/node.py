@@ -37,6 +37,18 @@ def _check_results(results: list[ua.StatusCode], reqlen: int = 1) -> None:
         r.check()
 
 
+_HistoryT = TypeVar("_HistoryT", ua.HistoryData, ua.HistoryEvent)
+
+
+def _history_data(result: ua.HistoryReadResult, expected: type[_HistoryT]) -> _HistoryT | None:
+    data = result.HistoryData
+    if isinstance(data, expected):
+        return data
+    if isinstance(data, ua.ExtensionObject) and data.TypeId.is_null():
+        return None
+    raise ua.UaError(f"Expected {expected.__name__} in the history read result, got {data!r}")
+
+
 def _hierarchical_path(path: Sequence[ua.QualifiedName]) -> ua.RelativePath:
     return ua.RelativePath(
         Elements=[
@@ -628,7 +640,9 @@ class Node:
             previous_continuation_point = continuation_point
             result = await self.history_read(details, continuation_point)
             continuation_point = result.ContinuationPoint
-            history.extend(result.HistoryData.DataValues)
+            data = _history_data(result, ua.HistoryData)
+            if data is not None:
+                history.extend(data.DataValues)
             # No more data available
             if continuation_point is None:
                 break
@@ -706,8 +720,10 @@ class Node:
             previous_continuation_point = continuation_point
             result = await self._history_read(details, continuation_point)
             continuation_point = result.ContinuationPoint
-            for res in result.HistoryData.Events:
-                event_res.append(Event.from_event_fields(evfilter.SelectClauses, res.EventFields))
+            events = _history_data(result, ua.HistoryEvent)
+            if events is not None:
+                for res in events.Events:
+                    event_res.append(Event.from_event_fields(evfilter.SelectClauses, res.EventFields))
             if continuation_point is None or continuation_point == previous_continuation_point or numvalues > 0:
                 break
         return event_res

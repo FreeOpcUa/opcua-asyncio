@@ -2415,3 +2415,24 @@ def test_register_server2_returns_one_result_per_discovery_configuration() -> No
 async def test_connect_socket_rejects_url_without_host_or_port(url: str) -> None:
     with pytest.raises(ua.UaError, match="needs a host and a port"):
         await asyncua.Client(url).connect_socket()
+
+
+class _HistorySession:
+    def __init__(self, history_data: Any) -> None:
+        self.history_data = history_data
+
+    async def history_read(self, params: ua.HistoryReadParameters) -> list[ua.HistoryReadResult]:
+        return [
+            ua.HistoryReadResult(StatusCode=ua.StatusCode(ua.StatusCodes.GoodNoData), HistoryData=self.history_data)
+        ]
+
+
+async def test_read_history_treats_a_null_history_data_as_no_values() -> None:
+    node = asyncua.Node(_HistorySession(ua.ExtensionObject()), ua.NodeId(1, 2))
+    assert await node.read_raw_history() == []
+
+
+async def test_read_history_rejects_an_unexpected_history_data() -> None:
+    node = asyncua.Node(_HistorySession(ua.HistoryEvent()), ua.NodeId(1, 2))
+    with pytest.raises(ua.UaError, match="Expected HistoryData"):
+        await node.read_raw_history()
