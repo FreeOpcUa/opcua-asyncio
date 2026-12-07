@@ -51,9 +51,10 @@ class OPCTypeDictionaryBuilder:
             "TargetNamespace": ns_urn,
         }
 
-        self.etree = Et.ElementTree(Et.Element("opc:TypeDictionary", head_attributes))
+        self._root = Et.Element("opc:TypeDictionary", head_attributes)
+        self.etree = Et.ElementTree(self._root)
 
-        name_space = Et.SubElement(self.etree.getroot(), "opc:Import")
+        name_space = Et.SubElement(self._root, "opc:Import")
         name_space.attrib["Namespace"] = "http://opcfoundation.org/UA/"
 
         self._structs_dict: dict[str, Et.Element] = {}
@@ -92,15 +93,15 @@ class OPCTypeDictionaryBuilder:
             self._add_field(variable_name, type_name, struct_name)
 
     def append_struct(self, name: str) -> Et.Element:
-        appended_struct = Et.SubElement(self.etree.getroot(), "opc:StructuredType")
+        appended_struct = Et.SubElement(self._root, "opc:StructuredType")
         appended_struct.attrib["BaseType"] = "ua:ExtensionObject"
         appended_struct.attrib["Name"] = name
         self._structs_dict[name] = appended_struct
         return appended_struct
 
     def get_dict_value(self) -> bytes:
-        Et.indent(self.etree.getroot())
-        return Et.tostring(self.etree.getroot(), encoding="utf-8")
+        Et.indent(self._root)
+        return Et.tostring(self._root, encoding="utf-8")
 
 
 def _reference_generator(
@@ -131,6 +132,12 @@ class DataTypeDictionaryBuilder:
         self.dict_name = dict_name
         self._type_dictionary: OPCTypeDictionaryBuilder = None  # type: ignore[assignment]
         self.dict_id: ua.NodeId | None = dict_node_id
+
+    @property
+    def _initialized_dict_id(self) -> ua.NodeId:
+        if self.dict_id is None:
+            raise ua.UaError(f"{self} is not initialized, await init() first")
+        return self.dict_id
 
     async def init(self) -> None:
         if self.dict_id is None:
@@ -191,9 +198,13 @@ class DataTypeDictionaryBuilder:
                 ua.NodeId(ua.ObjectIds.HasTypeDefinition, 0),
             ),
             # add forward link of dict to description item
-            _reference_generator(self.dict_id, description_node_id, ua.NodeId(ua.ObjectIds.HasComponent, 0)),
+            _reference_generator(
+                self._initialized_dict_id, description_node_id, ua.NodeId(ua.ObjectIds.HasComponent, 0)
+            ),
             # add reverse link to dictionary
-            _reference_generator(description_node_id, self.dict_id, ua.NodeId(ua.ObjectIds.HasComponent, 0), False),
+            _reference_generator(
+                description_node_id, self._initialized_dict_id, ua.NodeId(ua.ObjectIds.HasComponent, 0), False
+            ),
         ]
         await self._session_server.add_references(refs)
 
@@ -228,7 +239,7 @@ class DataTypeDictionaryBuilder:
             desc_node.RequestedNewNodeId = ua.NodeId(0, self._idx)
             desc_node.BrowseName = ua.QualifiedName(name, self._idx)
             desc_node.NodeClass = ua.NodeClass.Variable
-            desc_node.ParentNodeId = self.dict_id
+            desc_node.ParentNodeId = self._initialized_dict_id
             desc_node.ReferenceTypeId = ua.NodeId(ua.ObjectIds.HasComponent, 0)
             desc_node.TypeDefinition = ua.NodeId(ua.ObjectIds.DataTypeDescriptionType, 0)
             desc_attributes = ua.VariableAttributes()
@@ -273,7 +284,7 @@ class DataTypeDictionaryBuilder:
         self._type_dictionary.add_field(type_name, variable_name, struct_name, is_array)
 
     async def set_dict_byte_string(self) -> None:
-        dict_node = self._server.get_node(self.dict_id)
+        dict_node = self._server.get_node(self._initialized_dict_id)
         value = self._type_dictionary.get_dict_value()
         await dict_node.write_value(value, ua.VariantType.ByteString)
 
