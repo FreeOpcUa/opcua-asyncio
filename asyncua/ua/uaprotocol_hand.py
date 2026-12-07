@@ -91,11 +91,11 @@ class AsymmetricAlgorithmHeader:
     ReceiverCertificateThumbPrint: uatypes.ByteString = None
 
     def __str__(self) -> str:
-        len(self.SenderCertificate) if self.SenderCertificate is not None else None
+        size1 = len(self.SenderCertificate) if self.SenderCertificate is not None else None
         size2 = len(self.ReceiverCertificateThumbPrint) if self.ReceiverCertificateThumbPrint is not None else None
         return (
             f"{self.__class__.__name__}(SecurityPolicy:{self.SecurityPolicyURI},"
-            f" certificatesize:{size2}, receiverCertificatesize:{size2} )"
+            f" certificatesize:{size1}, receiverCertificatesize:{size2} )"
         )
 
     __repr__ = __str__
