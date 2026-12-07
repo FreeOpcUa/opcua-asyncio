@@ -54,7 +54,7 @@ class CertificateUserManager:
 
     async def add_role(
         self,
-        certificate_path: Path,
+        certificate_path: str | Path,
         user_role: UserRole,
         name: str,
         format: str | None = None,
@@ -90,8 +90,8 @@ class CertificateUserManager:
             return None
         return correct_users[0]
 
-    async def add_user(self, certificate_path: Path, name: str, format: str | None = None) -> None:
+    async def add_user(self, certificate_path: str | Path, name: str, format: str | None = None) -> None:
         await self.add_role(certificate_path=certificate_path, user_role=UserRole.User, name=name, format=format)
 
-    async def add_admin(self, certificate_path: Path, name: str, format: str | None = None) -> None:
+    async def add_admin(self, certificate_path: str | Path, name: str, format: str | None = None) -> None:
         await self.add_role(certificate_path=certificate_path, user_role=UserRole.Admin, name=name, format=format)
