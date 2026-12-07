@@ -1066,7 +1066,7 @@ class Variant:
     # FIXME: typing is wrong here
     Value: Any = None
     VariantType: "ua.VariantType" = None
-    Dimensions: "list[ua.Int32]" | None = None
+    Dimensions: "list[ua.Int32] | None" = None
     is_array: bool | None = None
 
     def __post_init__(self) -> None:
