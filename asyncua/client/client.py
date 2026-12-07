@@ -13,6 +13,7 @@ from typing import Any, TypeVar
 from urllib.parse import ParseResult, unquote, urlparse
 
 from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.types import PrivateKeyTypes
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
@@ -1182,6 +1183,9 @@ class Client:
         challenge: bytes,
         certificate_chain: list[x509.Certificate] | None = None,
     ) -> None:
+        private_key = self.user_private_key
+        if not isinstance(private_key, rsa.RSAPrivateKey):
+            raise ua.UaError("Certificate authentication needs an RSA user private key, see load_private_key()")
         params.UserIdentityToken = ua.X509IdentityToken()
         params.UserIdentityToken.CertificateData = uacrypto.der_from_x509(certificate)
         certificate_chain = certificate_chain or []
@@ -1190,7 +1194,7 @@ class Client:
         # specs part 4, 5.6.3.1: the data to sign is created by appending
         # the last serverNonce to the serverCertificate
         policy = self.server_policy(ua.UserTokenType.Certificate)
-        sig, alg = security_policies.sign_asymmetric(self.user_private_key, challenge, policy.SecurityPolicyUri)
+        sig, alg = security_policies.sign_asymmetric(private_key, challenge, policy.SecurityPolicyUri)
         params.UserIdentityToken.PolicyId = policy.PolicyId
         params.UserTokenSignature.Algorithm = alg
         params.UserTokenSignature.Signature = sig

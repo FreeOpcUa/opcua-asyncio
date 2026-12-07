@@ -2299,3 +2299,10 @@ async def test_setup_self_signed_certificate_rejects_non_rsa_key(tmp_path: Path)
         await cert_gen.setup_self_signed_certificate(
             key_file, tmp_path / "cert.der", "urn:test", "localhost", [ExtendedKeyUsageOID.CLIENT_AUTH], {}
         )
+
+
+def test_certificate_auth_without_user_private_key_raises() -> None:
+    client = asyncua.Client("opc.tcp://localhost:4840")
+    cert = _self_signed_certificate(cert_gen.generate_private_key())
+    with pytest.raises(ua.UaError, match="RSA user private key"):
+        client._add_certificate_auth(ua.ActivateSessionParameters(), cert, b"")
