@@ -9,7 +9,8 @@ import asyncio
 import functools
 import logging
 from collections.abc import Callable, Coroutine, Iterable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
+from enum import Enum
 from pathlib import Path
 from threading import Condition, Thread
 from types import TracebackType
@@ -19,10 +20,13 @@ from cryptography import x509
 
 from asyncua import client, common, server, ua
 from asyncua.common import node, shortcuts, subscription, type_dictionary_builder, xmlexporter
+from asyncua.common.callback import CallbackType
 from asyncua.common.event_objects import BaseEvent
 from asyncua.common.events import Event
-from asyncua.crypto import security_policies, uacrypto
+from asyncua.crypto import security_policies, uacrypto, validator
 from asyncua.crypto.permission_rules import SimpleRoleRuleset
+from asyncua.server.address_space import NodeData
+from asyncua.server.user_managers import UserManager
 
 _logger = logging.getLogger(__name__)
 
@@ -461,6 +465,12 @@ class Client:
     def get_root_node(self) -> SyncNode:
         return SyncNode(self.tloop, self.aio_obj.get_root_node())
 
+    @staticmethod
+    def find_endpoint(
+        endpoints: Iterable[ua.EndpointDescription], security_mode: ua.MessageSecurityMode, policy_uri: str
+    ) -> ua.EndpointDescription:
+        return client.Client.find_endpoint(endpoints, security_mode, policy_uri)
+
     def get_objects_node(self) -> SyncNode:
         return SyncNode(self.tloop, self.aio_obj.get_objects_node())
 
@@ -568,6 +578,9 @@ class Client:
 
     @syncmethod
     def write_values(self, nodes: Sequence[SyncNode], values: Iterable[Any]) -> None: ...
+
+    get_values = read_values
+    set_values = write_values
 
     @syncmethod
     def try_write_values(self, nodes: Sequence[SyncNode], values: Iterable[Any]) -> list[ua.StatusCode]: ...
@@ -739,10 +752,11 @@ class Server:
         shelf_file: Path | None = None,
         tloop: ThreadLoop | None = None,
         sync_wrapper_timeout: float | None = 120,
+        user_manager: UserManager | None = None,
     ) -> None:
         self.close_tloop, self.tloop = init_tloop(tloop, sync_wrapper_timeout)
         try:
-            self.aio_obj: server.Server = server.Server()
+            self.aio_obj: server.Server = server.Server(user_manager=user_manager)
             self.tloop.post(self.aio_obj.init(shelf_file))
             self.nodes: Shortcuts = Shortcuts(self.tloop, self.aio_obj.iserver.isession)
         except Exception:
@@ -889,6 +903,155 @@ class Server:
             self.aio_obj.create_subscription_with_params(params, wrapped, queue_maxsize=queue_maxsize)
         )
         return Subscription(self.tloop, aio_sub)
+
+    def get_root_node(self) -> SyncNode:
+        return SyncNode(self.tloop, self.aio_obj.get_root_node())
+
+    def get_objects_node(self) -> SyncNode:
+        return SyncNode(self.tloop, self.aio_obj.get_objects_node())
+
+    def allow_remote_admin(self, allow: bool) -> None:
+        self.aio_obj.allow_remote_admin(allow)
+
+    def set_match_discovery_endpoint_url(self, match_discovery_endpoint_url: bool) -> None:
+        self.aio_obj.set_match_discovery_endpoint_url(match_discovery_endpoint_url)
+
+    def set_match_discovery_client_ip(self, match_discovery_client_ip: bool) -> None:
+        self.aio_obj.set_match_discovery_client_ip(match_discovery_client_ip)
+
+    def set_force_server_timestamp(self, force_server_timestamp: bool) -> None:
+        self.aio_obj.set_force_server_timestamp(force_server_timestamp)
+
+    def set_certificate_validator(self, validator: validator.CertificateValidatorMethod) -> None:
+        self.aio_obj.set_certificate_validator(validator)
+
+    @syncmethod
+    def set_build_info(
+        self,
+        product_uri: str,
+        manufacturer_name: str,
+        product_name: str,
+        software_version: str,
+        build_number: str,
+        build_date: datetime,
+    ) -> None: ...
+
+    @syncmethod
+    def find_servers(self, uris: list[str] | None = None) -> list[ua.ApplicationDescription]: ...
+
+    @syncmethod
+    def register_to_discovery(
+        self,
+        url: str = "opc.tcp://localhost:4840",
+        period: int = 60,
+        discovery_configuration: ua.DiscoveryConfiguration | None = None,
+    ) -> None: ...
+
+    @syncmethod
+    def unregister_from_discovery(
+        self, url: str = "opc.tcp://localhost:4840", discovery_configuration: ua.DiscoveryConfiguration | None = None
+    ) -> None: ...
+
+    @syncmethod
+    def get_endpoints(self) -> list[ua.EndpointDescription]: ...
+
+    @syncmethod
+    def create_custom_data_type(
+        self,
+        idx: int,
+        name: str,
+        basetype: ua.NodeId = ua.NodeIds.BaseDataType,
+        properties: list[tuple] | None = None,
+        description: str | None = None,
+    ) -> SyncNode: ...
+
+    @syncmethod
+    def create_custom_event_type(
+        self,
+        idx: int,
+        name: str,
+        basetype: ua.NodeId = ua.NodeIds.BaseEventType,
+        properties: list[tuple] | None = None,
+    ) -> SyncNode: ...
+
+    @syncmethod
+    def create_custom_object_type(
+        self,
+        idx: int,
+        name: str,
+        basetype: ua.NodeId = ua.NodeIds.BaseObjectType,
+        properties: list[tuple] | None = None,
+        variables: list[tuple] | None = None,
+        methods: list[tuple] | None = None,
+    ) -> SyncNode: ...
+
+    @syncmethod
+    def create_custom_variable_type(
+        self,
+        idx: int,
+        name: str,
+        basetype: ua.NodeId = ua.NodeIds.BaseVariableType,
+        properties: list[tuple] | None = None,
+        variables: list[tuple] | None = None,
+        methods: list[tuple] | None = None,
+    ) -> SyncNode: ...
+
+    @syncmethod
+    def export_xml(self, nodes: Iterable[SyncNode], path: str, export_values: bool = False) -> None: ...
+
+    @syncmethod
+    def export_xml_by_ns(
+        self, path: str, namespaces: list[str | int] | None = None, export_values: bool = False
+    ) -> None: ...
+
+    @syncmethod
+    def delete_nodes(
+        self, nodes: Sequence[SyncNode], recursive: bool = False
+    ) -> tuple[list[SyncNode], list[ua.StatusCode]]: ...
+
+    @syncmethod
+    def historize_node_data_change(
+        self,
+        node: SyncNode | list[SyncNode] | tuple[SyncNode, ...],
+        period: timedelta = timedelta(days=7),
+        count: int = 0,
+    ) -> None: ...
+
+    @syncmethod
+    def dehistorize_node_data_change(self, node: SyncNode | list[SyncNode] | tuple[SyncNode, ...]) -> None: ...
+
+    @syncmethod
+    def historize_node_event(
+        self,
+        node: SyncNode | list[SyncNode] | tuple[SyncNode, ...],
+        period: timedelta = timedelta(days=7),
+        count: int = 0,
+    ) -> None: ...
+
+    @syncmethod
+    def dehistorize_node_event(self, node: SyncNode | list[SyncNode] | tuple[SyncNode, ...]) -> None: ...
+
+    def subscribe_server_callback(self, event: CallbackType, handle: Callable[..., Any]) -> None:
+        self.aio_obj.subscribe_server_callback(event, handle)
+
+    def unsubscribe_server_callback(self, event: CallbackType, handle: Callable[..., Any]) -> None:
+        self.aio_obj.unsubscribe_server_callback(event, handle)
+
+    def read_attribute_value(self, nodeid: ua.NodeId, attr: ua.AttributeIds = ua.AttributeIds.Value) -> ua.DataValue:
+        return self.aio_obj.read_attribute_value(nodeid, attr)
+
+    @syncmethod
+    def read_attributes(
+        self, nodes: Sequence[SyncNode], attr: ua.AttributeIds = ua.AttributeIds.Value
+    ) -> list[ua.DataValue]: ...
+
+    def set_attribute_value_setter(
+        self,
+        nodeid: ua.NodeId,
+        setter: Callable[[NodeData, ua.AttributeIds, ua.DataValue], None],
+        attr: ua.AttributeIds = ua.AttributeIds.Value,
+    ) -> None:
+        self.aio_obj.set_attribute_value_setter(nodeid, setter, attr)
 
 
 class EventGenerator:
@@ -1157,6 +1320,12 @@ class SyncNode:
 
     @syncmethod
     def set_writable(self, writable: bool = True) -> None: ...
+
+    @syncmethod
+    def set_read_only(self) -> None: ...
+
+    @syncmethod
+    def history_update(self, details: ua.HistoryUpdateDetails) -> ua.HistoryUpdateResult: ...
 
     @syncmethod
     def write_value(self, value: Any, varianttype: ua.VariantType | None = None) -> None: ...
@@ -1432,6 +1601,18 @@ class Subscription:
     @syncmethod
     def delete(self) -> None: ...
 
+    @syncmethod
+    def update(self, params: ua.ModifySubscriptionParameters) -> ua.ModifySubscriptionResult: ...
+
+    @syncmethod
+    def recreate(self) -> None: ...
+
+    @syncmethod
+    def restore(self) -> None: ...
+
+    def is_stale(self, margin: float) -> bool:
+        return self.aio_obj.is_stale(margin)
+
 
 class XmlExporter:
     def __init__(self, sync_server: Server) -> None:
@@ -1467,6 +1648,9 @@ class DataTypeDictionaryBuilder:
 
     @syncmethod
     def set_dict_byte_string(self) -> None: ...
+
+    def add_field(self, type_name: str | Enum, variable_name: str, struct_name: str, is_array: bool = False) -> None:
+        self.aio_obj.add_field(type_name, variable_name, struct_name, is_array)
 
 
 def new_struct_field(
