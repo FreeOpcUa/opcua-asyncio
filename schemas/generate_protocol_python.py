@@ -184,7 +184,7 @@ class CodeGenerator:
         for field in obj.fields:
             typestring = f"ua.{FieldTypeAliases.get(field.data_type, field.data_type)}"
             if field.allow_subtypes and field.data_type != "ExtensionObject":
-                typestring = f"type[{typestring}]"
+                typestring = f"ua.AllowSubtypes[{typestring}]"
             if field.is_array():
                 typestring = f"list[{typestring}]"
             if field.is_optional:

@@ -2973,8 +2973,8 @@ class DataSetWriterDataType:
     KeyFrameCount: 'ua.UInt32' = 0
     DataSetName: 'ua.String' = None
     DataSetWriterProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
-    TransportSettings: 'type[ua.DataSetWriterTransportDataType]' = field(default_factory=lambda: DataSetWriterTransportDataType())
-    MessageSettings: 'type[ua.DataSetWriterMessageDataType]' = field(default_factory=lambda: DataSetWriterMessageDataType())
+    TransportSettings: 'ua.AllowSubtypes[ua.DataSetWriterTransportDataType]' = field(default_factory=lambda: DataSetWriterTransportDataType())
+    MessageSettings: 'ua.AllowSubtypes[ua.DataSetWriterMessageDataType]' = field(default_factory=lambda: DataSetWriterMessageDataType())
 
 
 @dataclass(slots=True)
@@ -3349,7 +3349,7 @@ class DatagramConnectionTransportDataType(ConnectionTransportDataType):
 
     data_type = NodeId(ObjectIds.DatagramConnectionTransportDataType)
 
-    DiscoveryAddress: 'type[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
+    DiscoveryAddress: 'ua.AllowSubtypes[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
 
 
 @dataclass(slots=True)
@@ -3371,11 +3371,11 @@ class DatagramConnectionTransport2DataType(DatagramConnectionTransportDataType):
 
     data_type = NodeId(ObjectIds.DatagramConnectionTransport2DataType)
 
-    DiscoveryAddress: 'type[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
+    DiscoveryAddress: 'ua.AllowSubtypes[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
     DiscoveryAnnounceRate: 'ua.UInt32' = 0
     DiscoveryMaxMessageSize: 'ua.UInt32' = 0
     QosCategory: 'ua.String' = None
-    DatagramQos: 'list[type[ua.QosDataType]]' = field(default_factory=list)
+    DatagramQos: 'list[ua.AllowSubtypes[ua.QosDataType]]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -3420,9 +3420,9 @@ class DatagramWriterGroupTransport2DataType(DatagramWriterGroupTransportDataType
 
     MessageRepeatCount: 'ua.Byte' = 0
     MessageRepeatDelay: 'ua.Duration' = 0
-    Address: 'type[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
+    Address: 'ua.AllowSubtypes[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
     QosCategory: 'ua.String' = None
-    DatagramQos: 'list[type[ua.TransmitQosDataType]]' = field(default_factory=list)
+    DatagramQos: 'list[ua.AllowSubtypes[ua.TransmitQosDataType]]' = field(default_factory=list)
     DiscoveryAnnounceRate: 'ua.UInt32' = 0
     Topic: 'ua.String' = None
 
@@ -3444,9 +3444,9 @@ class DatagramDataSetReaderTransportDataType(DataSetReaderTransportDataType):
 
     data_type = NodeId(ObjectIds.DatagramDataSetReaderTransportDataType)
 
-    Address: 'type[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
+    Address: 'ua.AllowSubtypes[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
     QosCategory: 'ua.String' = None
-    DatagramQos: 'list[type[ua.ReceiveQosDataType]]' = field(default_factory=list)
+    DatagramQos: 'list[ua.AllowSubtypes[ua.ReceiveQosDataType]]' = field(default_factory=list)
     Topic: 'ua.String' = None
 
 
@@ -4547,7 +4547,7 @@ class PublishedDataSetDataType:
     DataSetFolder: 'list[ua.String]' = field(default_factory=list)
     DataSetMetaData: 'ua.DataSetMetaDataType' = field(default_factory=lambda: DataSetMetaDataType())
     ExtensionFields: 'list[ua.KeyValuePair]' = field(default_factory=list)
-    DataSetSource: 'type[ua.PublishedDataSetSourceDataType]' = field(default_factory=lambda: PublishedDataSetSourceDataType())
+    DataSetSource: 'ua.AllowSubtypes[ua.PublishedDataSetSourceDataType]' = field(default_factory=lambda: PublishedDataSetSourceDataType())
 
 
 @dataclass(slots=True)
@@ -4607,7 +4607,7 @@ class StandaloneSubscribedDataSetDataType(SubscribedDataSetDataType):
     Name: 'ua.String' = None
     DataSetFolder: 'list[ua.String]' = field(default_factory=list)
     DataSetMetaData: 'ua.DataSetMetaDataType' = field(default_factory=lambda: DataSetMetaDataType())
-    SubscribedDataSet: 'type[ua.SubscribedDataSetDataType]' = field(default_factory=lambda: SubscribedDataSetDataType())
+    SubscribedDataSet: 'ua.AllowSubtypes[ua.SubscribedDataSetDataType]' = field(default_factory=lambda: SubscribedDataSetDataType())
 
 
 @dataclass(slots=True)
@@ -5292,8 +5292,8 @@ class WriterGroupDataType(PubSubGroupDataType):
     Priority: 'ua.Byte' = 0
     LocaleIds: 'list[ua.LocaleId]' = field(default_factory=list)
     HeaderLayoutUri: 'ua.String' = None
-    TransportSettings: 'type[ua.WriterGroupTransportDataType]' = field(default_factory=lambda: WriterGroupTransportDataType())
-    MessageSettings: 'type[ua.WriterGroupMessageDataType]' = field(default_factory=lambda: WriterGroupMessageDataType())
+    TransportSettings: 'ua.AllowSubtypes[ua.WriterGroupTransportDataType]' = field(default_factory=lambda: WriterGroupTransportDataType())
+    MessageSettings: 'ua.AllowSubtypes[ua.WriterGroupMessageDataType]' = field(default_factory=lambda: WriterGroupMessageDataType())
     DataSetWriters: 'list[ua.DataSetWriterDataType]' = field(default_factory=list)
 
 
@@ -5354,9 +5354,9 @@ class DataSetReaderDataType:
     SecurityGroupId: 'ua.String' = None
     SecurityKeyServices: 'list[ua.EndpointDescription]' = field(default_factory=list)
     DataSetReaderProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
-    TransportSettings: 'type[ua.DataSetReaderTransportDataType]' = field(default_factory=lambda: DataSetReaderTransportDataType())
-    MessageSettings: 'type[ua.DataSetReaderMessageDataType]' = field(default_factory=lambda: DataSetReaderMessageDataType())
-    SubscribedDataSet: 'type[ua.SubscribedDataSetDataType]' = field(default_factory=lambda: SubscribedDataSetDataType())
+    TransportSettings: 'ua.AllowSubtypes[ua.DataSetReaderTransportDataType]' = field(default_factory=lambda: DataSetReaderTransportDataType())
+    MessageSettings: 'ua.AllowSubtypes[ua.DataSetReaderMessageDataType]' = field(default_factory=lambda: DataSetReaderMessageDataType())
+    SubscribedDataSet: 'ua.AllowSubtypes[ua.SubscribedDataSetDataType]' = field(default_factory=lambda: SubscribedDataSetDataType())
 
 
 @dataclass(slots=True)
@@ -5395,8 +5395,8 @@ class ReaderGroupDataType(PubSubGroupDataType):
     SecurityKeyServices: 'list[ua.EndpointDescription]' = field(default_factory=list)
     MaxNetworkMessageSize: 'ua.UInt32' = 0
     GroupProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
-    TransportSettings: 'type[ua.ReaderGroupTransportDataType]' = field(default_factory=lambda: ReaderGroupTransportDataType())
-    MessageSettings: 'type[ua.ReaderGroupMessageDataType]' = field(default_factory=lambda: ReaderGroupMessageDataType())
+    TransportSettings: 'ua.AllowSubtypes[ua.ReaderGroupTransportDataType]' = field(default_factory=lambda: ReaderGroupTransportDataType())
+    MessageSettings: 'ua.AllowSubtypes[ua.ReaderGroupMessageDataType]' = field(default_factory=lambda: ReaderGroupMessageDataType())
     DataSetReaders: 'list[ua.DataSetReaderDataType]' = field(default_factory=list)
 
 
@@ -5431,9 +5431,9 @@ class PubSubConnectionDataType:
     Enabled: 'ua.Boolean' = True
     PublisherId: 'ua.Variant' = field(default_factory=lambda: Variant())
     TransportProfileUri: 'ua.String' = None
-    Address: 'type[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
+    Address: 'ua.AllowSubtypes[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
     ConnectionProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
-    TransportSettings: 'type[ua.ConnectionTransportDataType]' = field(default_factory=lambda: ConnectionTransportDataType())
+    TransportSettings: 'ua.AllowSubtypes[ua.ConnectionTransportDataType]' = field(default_factory=lambda: ConnectionTransportDataType())
     WriterGroups: 'list[ua.WriterGroupDataType]' = field(default_factory=list)
     ReaderGroups: 'list[ua.ReaderGroupDataType]' = field(default_factory=list)
 

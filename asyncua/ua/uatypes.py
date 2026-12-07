@@ -207,6 +207,14 @@ else:
         pass
 
 
+_FieldT = TypeVar("_FieldT")
+
+if TYPE_CHECKING:
+    AllowSubtypes: TypeAlias = _FieldT
+else:
+    AllowSubtypes = type
+
+
 class Enumeration(IntEnum):
     pass
 
