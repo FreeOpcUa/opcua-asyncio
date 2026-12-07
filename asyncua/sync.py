@@ -1046,7 +1046,7 @@ class Server:
     def unsubscribe_server_callback(self, event: CallbackType, handle: Callable[..., Any]) -> None:
         self.aio_obj.unsubscribe_server_callback(event, handle)
 
-    def read_attribute_value(self, nodeid: ua.NodeId, attr: ua.AttributeIds = ua.AttributeIds.Value) -> ua.DataValue:
+    def read_attribute_value(self, nodeid: ua.NodeId, attr: int = ua.AttributeIds.Value) -> ua.DataValue:
         return self.aio_obj.read_attribute_value(nodeid, attr)
 
     @syncmethod
