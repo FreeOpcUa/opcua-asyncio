@@ -845,8 +845,8 @@ class Subscription:
         self,
         new_queuesize: int,
         new_samp_time: float,
-        mod_filter: ua.DataChangeFilter | None,
-        client_handle: ua.IntegerId,
+        mod_filter: ua.MonitoringFilter | ua.EventFilter | None,
+        client_handle: int | None,
     ) -> ua.MonitoringParameters:
         req_params = ua.MonitoringParameters()
         req_params.ClientHandle = client_handle

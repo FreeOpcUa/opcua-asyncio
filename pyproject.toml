@@ -125,6 +125,11 @@ module = "asyncua.common.methods"
 enable_error_code = ["arg-type"]
 
 [[tool.mypy.overrides]]
+module = ["asyncua.common.subscription", "asyncua.common.events"]
+check_untyped_defs = true
+enable_error_code = ["arg-type"]
+
+[[tool.mypy.overrides]]
 module = "asynctest.*"
 ignore_missing_imports = true
 

@@ -1104,9 +1104,9 @@ class SyncNode:
         self,
         refs: ua.NodeId = ua.NodeIds.References,
         direction: ua.BrowseDirection = ua.BrowseDirection.Both,
-        nodeclassmask: ua.NodeClass = ua.NodeClass.Unspecified,
+        nodeclassmask: int = ua.NodeClass.Unspecified,
         includesubtypes: bool = True,
-        result_mask: ua.BrowseResultMask = ua.BrowseResultMask.All,
+        result_mask: int = ua.BrowseResultMask.All,
     ) -> list[ua.ReferenceDescription]: ...
 
     @syncmethod

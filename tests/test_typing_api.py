@@ -2,9 +2,12 @@
 Static checks of the public API types. mypy checks this file with no error code disabled.
 """
 
+from datetime import datetime
 from typing import Any, assert_type
 
-from asyncua import Node, ua, uamethod
+from asyncua import Node, Subscription, ua, uamethod
+from asyncua.common import events
+from asyncua.common.event_objects import AlarmCondition, BaseEvent
 from asyncua.common.events import Event
 
 
@@ -59,6 +62,34 @@ async def check_node_signatures(node: Node) -> None:
     assert_type(await node.remove_modelling_rule(), None)
     assert_type(await node.add_reference(nodeid, ua.NodeIds.Organizes), None)
     assert_type(await node.delete_reference(nodeid, ua.NodeIds.Organizes), None)
+
+
+async def check_subscription_signatures(sub: Subscription, node: Node) -> None:
+    evfilter = ua.EventFilter()
+    assert_type(await sub.subscribe_data_change(node), int)
+    assert_type(await sub.subscribe_data_change_many([node, node]), list[int | ua.UaStatusCodeError])
+    assert_type(await sub.deadband_monitor(node, 1.0), int)
+    assert_type(await sub.deadband_monitor_many([node], 1.0), list[int | ua.UaStatusCodeError])
+    assert_type(await sub.unsubscribe(1), None)
+    assert_type(await sub.unsubscribe_many([1, 2]), list[ua.StatusCode])
+    assert_type(await sub.modify_monitored_item(1, 100.0), ua.MonitoredItemModifyResult)
+    assert_type(await sub.subscribe_events(ua.NodeIds.Server, [ua.NodeIds.BaseEventType]), int)
+    assert_type(await sub.subscribe_events_with_filter(ua.NodeIds.Server, evfilter), int)
+    assert_type(await sub.subscribe_alarms_and_conditions(ua.NodeIds.Server, [ua.NodeIds.AlarmConditionType]), int)
+    assert_type(await sub.subscribe_alarms_and_conditions_with_filter(ua.NodeIds.Server, evfilter), int)
+    assert_type(await events.get_filter_from_event_type([node]), ua.EventFilter)
+    assert_type(await events.get_default_filter_from_event_type([node]), ua.EventFilter)
+
+
+def check_event_fields(event: BaseEvent, alarm: AlarmCondition) -> None:
+    assert_type(event.Severity, int | None)
+    assert_type(event.Message, ua.LocalizedText | None)
+    assert_type(event.Time, datetime | None)
+    assert_type(event.EventType, ua.NodeId | None)
+    assert_type(event.ConditionSubClassId, list[ua.NodeId] | None)
+    assert_type(alarm.ActiveState, ua.LocalizedText | None)
+    assert_type(alarm.Retain, bool | None)
+    assert_type(alarm.server_handle, int | None)
 
 
 @uamethod

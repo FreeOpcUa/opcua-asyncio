@@ -42,7 +42,7 @@ class Event:
         if isinstance(emitting_node, ua.NodeId):
             self.emitting_node = emitting_node
         else:
-            self.emitting_node = ua.NodeId(emitting_node)
+            self.emitting_node = ua.NodeId.numeric(emitting_node)
         # save current attributes
         self.internal_properties: list[str] = [*self.__dict__.keys(), "internal_properties"]
 
@@ -254,7 +254,7 @@ async def _event_type_nodes_up_to_base(evtype: "Node") -> list["Node"]:
     curr_node = evtype
     while True:
         nodes.append(curr_node)
-        if curr_node.nodeid == ua.NodeId(ua.ObjectIds.BaseEventType):
+        if curr_node.nodeid == ua.NodeIds.BaseEventType:
             break
         parents = await curr_node.get_referenced_nodes(refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
         if len(parents) != 1:
@@ -289,14 +289,14 @@ async def _select_clauses(
     already_selected: dict[str, str] = {}
     add_condition_id = False
     for evtype in evtypes:
-        if not add_condition_id and await is_subtype(evtype, ua.NodeId(ua.ObjectIds.ConditionType)):
+        if not add_condition_id and await is_subtype(evtype, ua.NodeIds.ConditionType):
             add_condition_id = True
         for type_node in await _event_type_nodes_up_to_base(evtype):
             await select_fields(type_node, select_clauses, already_selected)
     if add_condition_id:
         op = ua.SimpleAttributeOperand()
         op.AttributeId = ua.AttributeIds.NodeId
-        op.TypeDefinitionId = ua.NodeId(ua.ObjectIds.ConditionType)
+        op.TypeDefinitionId = ua.NodeIds.ConditionType
         select_clauses.append(op)
     return select_clauses
 
@@ -378,7 +378,7 @@ async def where_clause_from_evtype(evtypes: Sequence["Node"]) -> ua.ContentFilte
     op = ua.SimpleAttributeOperand()
     op.BrowsePath.append(ua.QualifiedName("EventType", 0))
     op.AttributeId = ua.AttributeIds.Value
-    op.TypeDefinitionId = ua.NodeId(ua.ObjectIds.BaseEventType)
+    op.TypeDefinitionId = ua.NodeIds.BaseEventType
     el.FilterOperands.append(op)
 
     subtypes: list[ua.NodeId] = []
@@ -402,7 +402,7 @@ async def select_event_attributes_from_type_node(
     curr_node = node
     while True:
         attributes.extend(await attributeSelector(curr_node))
-        if curr_node.nodeid == ua.NodeId(ua.ObjectIds.BaseEventType):
+        if curr_node.nodeid == ua.NodeIds.BaseEventType:
             break
         parents = await curr_node.get_referenced_nodes(refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
         if len(parents) != 1:
