@@ -85,6 +85,9 @@ async def test_value_without_timestamps_with_period(history):
 async def test_value_without_source_timestamp_uses_server_timestamp(history):
     await history.new_historized_node(NODE_ID, period=None)
     server_ts = datetime.now(UTC) - timedelta(hours=2)
-    await history.save_node_value(NODE_ID, ua.DataValue(ua.Variant(1.0, ua.VariantType.Double), ServerTimestamp=server_ts))
+    await history.save_node_value(
+        NODE_ID, ua.DataValue(ua.Variant(1.0, ua.VariantType.Double), ServerTimestamp=server_ts)
+    )
     results, _cont = await history.read_node_history(NODE_ID, None, None, None)
-    assert server_ts == results[0].SourceTimestamp
+    # sqlite returns naive datetimes
+    assert server_ts.replace(tzinfo=None) == results[0].SourceTimestamp.replace(tzinfo=None)
