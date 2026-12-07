@@ -529,7 +529,7 @@ class Node:
         Since address space may have circular references, a max length is specified
 
         """
-        path = []
+        path: list[ua.ReferenceDescription] = []
         node = self
         while True:
             refs = await node.get_references(
@@ -622,13 +622,13 @@ class Node:
             details.EndTime = ua.get_win_epoch()
         details.NumValuesPerNode = numvalues
         details.ReturnBounds = return_bounds
-        history = []
-        continuation_point = None
+        history: list[ua.DataValue] = []
+        continuation_point: bytes | None = None
         while True:
             previous_continuation_point = continuation_point
             result = await self.history_read(details, continuation_point)
             continuation_point = result.ContinuationPoint
-            history.extend(result.HistoryData.DataValues)  # type: ignore[attr-defined]
+            history.extend(result.HistoryData.DataValues)
             # No more data available
             if continuation_point is None:
                 break
@@ -700,13 +700,13 @@ class Node:
             details.EndTime = ua.get_win_epoch()
         details.NumValuesPerNode = numvalues
         details.Filter = evfilter
-        event_res = []
-        continuation_point = None
+        event_res: list[Event] = []
+        continuation_point: bytes | None = None
         while True:
             previous_continuation_point = continuation_point
             result = await self._history_read(details, continuation_point)
             continuation_point = result.ContinuationPoint
-            for res in result.HistoryData.Events:  # type: ignore[attr-defined]
+            for res in result.HistoryData.Events:
                 event_res.append(Event.from_event_fields(evfilter.SelectClauses, res.EventFields))
             if continuation_point is None or continuation_point == previous_continuation_point or numvalues > 0:
                 break

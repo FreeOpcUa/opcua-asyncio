@@ -427,8 +427,7 @@ async def create_data_type_with_id(
     aitem.TargetNodeId = parent.nodeid
     aitem.ReferenceTypeId = ua.NodeId(ua.ObjectIds.HasSubtype)
     aitem.IsForward = False
-    params = [aitem]
-    results = await parent.session.add_references(params)
+    await parent.session.add_references([aitem])
 
     return make_node(parent.session, new_node_id)
 

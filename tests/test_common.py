@@ -1080,10 +1080,10 @@ async def test_method_array(opc):
     assert result < 0.01
     with pytest.raises(ua.UaStatusCodeError) as exc_info:
         await o.call_method(m.nodeid, "cos", math.pi)
-    assert ua.StatusCodes.BadInvalidArgument == exc_info.type.code
+    assert ua.StatusCodes.BadInvalidArgument == exc_info.value.code
     with pytest.raises(ua.UaStatusCodeError) as exc_info:
         await o.call_method(m.nodeid, "panic", math.pi)
-    assert ua.StatusCodes.BadOutOfMemory == exc_info.type.code
+    assert ua.StatusCodes.BadOutOfMemory == exc_info.value.code
 
 
 async def test_method_array2(opc):
@@ -1621,9 +1621,7 @@ async def test_import_xml_data_type_definition(opc):
     s2 = await var.read_value()
     assert s2.opt_array == [1]
     await opc.opc.delete_nodes([datatype, var])
-    n = []
-    [n.append(opc.opc.get_node(node)) for node in nodes]
-    await opc.opc.delete_nodes(n)
+    await opc.opc.delete_nodes([opc.opc.get_node(node) for node in nodes])
 
 
 async def test_import_xml_data_no_auto_load_type_definition(opc):
@@ -1659,9 +1657,7 @@ async def test_import_xml_enum_data_type_definition(opc):
     e2 = await var.read_value()
     assert e2 == ua.MyEnum.val2
     await opc.opc.delete_nodes([var])
-    n = []
-    [n.append(opc.opc.get_node(node)) for node in nodes]
-    await opc.opc.delete_nodes(n)
+    await opc.opc.delete_nodes([opc.opc.get_node(node) for node in nodes])
 
 
 async def test_duplicated_browsenames_same_ns_protperties(opc):

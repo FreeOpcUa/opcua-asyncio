@@ -107,7 +107,7 @@ def fields_with_resolved_types(
     globalns: dict[str, Any] | None = None,
     localns: dict[str, Any] | None = None,
     include_extras: bool = False,
-) -> tuple[Field, ...]:
+) -> tuple[Field[Any], ...]:
     """Return a tuple describing the fields of this dataclass.
 
     Accepts a dataclass or an instance of one. Tuple elements are of
@@ -116,9 +116,7 @@ def fields_with_resolved_types(
 
     fields_ = fields(class_or_instance)
     cls = class_or_instance if isinstance(class_or_instance, type) else type(class_or_instance)
-    resolved_fieldtypes = get_type_hints(  # type: ignore[call-arg]
-        cls, globalns=globalns, localns=localns, include_extras=include_extras
-    )
+    resolved_fieldtypes = get_type_hints(cls, globalns=globalns, localns=localns, include_extras=include_extras)
 
     for field in fields_:
         try:

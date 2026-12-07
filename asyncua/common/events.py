@@ -387,8 +387,7 @@ async def where_clause_from_evtype(evtypes: Sequence["Node"]) -> ua.ContentFilte
             subtypes.append(st.nodeid)
     subtypes = list(set(subtypes))
     for subtypeid in subtypes:
-        op = ua.LiteralOperand(Value=ua.Variant(subtypeid, ua.VariantType.NodeId))
-        el.FilterOperands.append(op)
+        el.FilterOperands.append(ua.LiteralOperand(Value=ua.Variant(subtypeid, ua.VariantType.NodeId)))
     el.FilterOperator = ua.FilterOperator.InList
     cf.Elements.append(el)
     return cf
@@ -432,7 +431,7 @@ async def get_event_obj_from_type_node(node: "Node") -> Event:
 
     parent_nodeid, parent_eventtype = await _find_parent_eventtype(node)
 
-    class CustomEvent(parent_eventtype):  # type: ignore[valid-type]
+    class CustomEvent(parent_eventtype):  # type: ignore[valid-type, misc]
         def __init__(self) -> None:
             parent_eventtype.__init__(self)
             self.EventType = node.nodeid

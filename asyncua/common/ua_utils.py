@@ -11,7 +11,7 @@ from datetime import datetime
 from enum import Enum, IntEnum, IntFlag
 from typing import TYPE_CHECKING, Any
 
-from dateutil import parser  # type: ignore[attr-defined]
+from dateutil import parser
 
 from asyncua import ua
 
@@ -45,7 +45,7 @@ def val_to_string(val: Any, truncate: bool = False) -> str:
     elif isinstance(val, Enum | IntEnum | IntFlag):
         val = val.name
     elif isinstance(val, ua.DataValue):
-        val = variant_to_string(val.Value)
+        val = variant_to_string(val.Value) if val.Value is not None else ""
     elif isinstance(val, ua.XmlElement):
         val = val.Value
     elif isinstance(val, str):
@@ -221,10 +221,11 @@ async def is_subtype(node: Node, supertype: ua.NodeId) -> bool:
     """
     return if a node is a subtype of a specified nodeid
     """
-    while node:
-        if node.nodeid == supertype:
+    current: Node | None = node
+    while current is not None:
+        if current.nodeid == supertype:
             return True
-        node = await get_node_supertype(node)
+        current = await get_node_supertype(current)
     return False
 
 
@@ -247,14 +248,16 @@ async def data_type_to_variant_type(dtype_node: Node) -> ua.VariantType:
     Given a Node datatype, find out the variant type to encode
     data. This is not exactly straightforward...
     """
-    base = await get_base_data_type(dtype_node)
-    if base.nodeid.Identifier == 29:
+    base_id = (await get_base_data_type(dtype_node)).nodeid.Identifier
+    if base_id == 29:
         # we have an enumeration, value is an Int32
         return ua.VariantType.Int32
-    if base.nodeid.Identifier in [24, 26, 27, 28]:
+    if base_id in [24, 26, 27, 28]:
         # BaseDataType, Number, Integer, UInteger -> Variant
         return ua.VariantType.Variant
-    return ua.VariantType(base.nodeid.Identifier)
+    if not isinstance(base_id, int):
+        raise ua.UaError(f"Base datatype of {dtype_node} has a non-numeric NodeId")
+    return ua.VariantType(base_id)
 
 
 async def get_base_data_type(datatype: Node) -> Node:
@@ -268,8 +271,8 @@ async def get_base_data_type(datatype: Node) -> Node:
     Returns:
         NodeId of datatype base or None in case base datype can not be determined
     """
-    base = datatype
-    while base:
+    base: Node | None = datatype
+    while base is not None:
         if base.nodeid.NamespaceIndex == 0 and isinstance(base.nodeid.Identifier, int) and base.nodeid.Identifier < 30:
             return base
         base = await get_node_supertype(base)

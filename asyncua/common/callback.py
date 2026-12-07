@@ -29,12 +29,12 @@ class CallbackType(Enum):
 
 class Callback:
     def __init__(self) -> None:
-        self.__name: str | None = None
+        self.__name: CallbackType | str | None = None
 
-    def setName(self, name: str | None) -> None:
+    def setName(self, name: CallbackType | str | None) -> None:
         self.__name = name
 
-    def getName(self) -> str | None:
+    def getName(self) -> CallbackType | str | None:
         return self.__name
 
 
