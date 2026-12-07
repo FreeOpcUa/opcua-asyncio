@@ -211,8 +211,13 @@ _FieldT = TypeVar("_FieldT")
 
 if TYPE_CHECKING:
     AllowSubtypes: TypeAlias = _FieldT
+    Nullable: TypeAlias = _FieldT | None
 else:
     AllowSubtypes = type
+
+    class Nullable:
+        def __class_getitem__(cls, item: Any) -> Any:
+            return item
 
 
 class Enumeration(IntEnum):

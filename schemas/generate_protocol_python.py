@@ -187,6 +187,8 @@ class CodeGenerator:
                 typestring = f"ua.AllowSubtypes[{typestring}]"
             if field.is_array():
                 typestring = f"list[{typestring}]"
+            elif not field.is_optional and self.get_default_value(obj, field) is None:
+                typestring = f"ua.Nullable[{typestring}]"
             if field.is_optional:
                 typestring = f"{typestring} | None"
             fieldname = field.name
