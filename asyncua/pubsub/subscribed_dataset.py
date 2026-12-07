@@ -66,7 +66,14 @@ class SubscribedDataSetMirror:
                     NodeId(NamespaceIndex=Int16(1)),  # FIXME this NamespaceIndex looks wrong
                     bname=QualifiedName(str(self._cfg.ParentNodeName), 1),
                 )
-            self.nodes = {f.DataSetFieldId: await self._create_and_set_node(f) for f in meta.get_config().Fields}
+            self._nodes = {f.DataSetFieldId: await self._create_and_set_node(f) for f in meta.get_config().Fields}
+
+    async def on_dataset_received(self, meta: DataSetMeta, fields: list[DataSetValue]) -> None:
+        """Called when a published dataset received an update"""
+        for field in fields:
+            node = self._nodes.get(field.Meta.DataSetFieldId)
+            if node is not None:
+                await node.write_data_value(field.Value)
 
     def get_subscribed_dataset(self) -> SubscribedDataSetMirrorDataType:
         return self._cfg

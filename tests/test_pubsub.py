@@ -673,3 +673,22 @@ async def test_subscribed_dataset_mirror_creates_a_variable_per_field(server: Se
     [variable] = await mirror._node.get_children()
     assert await variable.read_value_rank() == 1
     await server.delete_nodes([mirror._node], recursive=True)
+
+
+async def test_subscribed_dataset_mirror_writes_received_values(server: Server) -> None:
+    meta = DataSetMeta.Create(String("Mirrored values"))
+    meta.add_scalar(String("MirroredInt32"), VariantType.Int32)
+    mirror = pubsub.SubscribedDataSetMirror(
+        ua.SubscribedDataSetMirrorDataType(ParentNodeName="Mirror of values"), server.nodes.objects
+    )
+    await mirror.on_state_change(meta, ua.PubSubState.Operational)
+    field = meta._fields[0]
+
+    await mirror.on_dataset_received(
+        meta, [pubsub.DataSetValue(field.Name, DataValue(Variant(Int32(42), VariantType.Int32)), field)]
+    )
+
+    assert mirror._node is not None
+    [variable] = await mirror._node.get_children()
+    assert await variable.read_value() == 42
+    await server.delete_nodes([mirror._node], recursive=True)
