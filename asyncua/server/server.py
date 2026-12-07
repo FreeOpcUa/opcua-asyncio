@@ -30,7 +30,7 @@ from ..common.ua_utils import get_nodes_of_namespace
 from ..common.xmlexporter import XmlExporter
 from ..common.xmlimporter import XmlImporter
 from ..crypto import security_policies, uacrypto, validator
-from ..crypto.permission_rules import SimpleRoleRuleset
+from ..crypto.permission_rules import PermissionRuleset, SimpleRoleRuleset
 from ..pubsub.pubsub import PubSub
 from .address_space import NodeData
 from .binary_server_asyncio import BinaryServer
@@ -110,7 +110,7 @@ class Server:
             ua.SecurityPolicyType.Aes256Sha256RsaPss_SignAndEncrypt,
         ]
         # allow all certificates by default
-        self._permission_ruleset: SimpleRoleRuleset = SimpleRoleRuleset()
+        self._permission_ruleset: PermissionRuleset = SimpleRoleRuleset()
         # Use acceptable limits
         buffer_sz = 65535
         max_msg_sz = 100 * 1024 * 1024  # 100mb
@@ -362,7 +362,7 @@ class Server:
     def set_security_policy(
         self,
         security_policy: list[ua.SecurityPolicyType],
-        permission_ruleset: SimpleRoleRuleset | None = None,
+        permission_ruleset: PermissionRuleset | None = None,
     ) -> None:
         """
         Method setting up the security policies for connections
@@ -382,6 +382,8 @@ class Server:
 
         """
         self._check_not_started("set_security_policy")
+        if permission_ruleset is not None and not isinstance(permission_ruleset, PermissionRuleset):
+            raise TypeError(f"{permission_ruleset!r} is not a PermissionRuleset: it has no check_validity method")
         self._security_policy = security_policy
         if permission_ruleset is not None:
             self._permission_ruleset = permission_ruleset

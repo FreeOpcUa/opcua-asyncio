@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from enum import Enum
+from typing import Any, Protocol, runtime_checkable
 
 from asyncua import ua
 
@@ -58,13 +59,14 @@ class User:
     name: str | None = None
 
 
-class PermissionRuleset:
+@runtime_checkable
+class PermissionRuleset(Protocol):
     """
-    Base class for permission ruleset
+    Decides whether a user may send a request. action_type_id is the NodeId of the request encoding and body the
+    decoded request. A result that is not true denies the request.
     """
 
-    def check_validity(self, user, action_type, body):
-        raise NotImplementedError
+    def check_validity(self, user: User, action_type_id: ua.NodeId, body: Any, /) -> bool: ...
 
 
 class SimpleRoleRuleset(PermissionRuleset):
@@ -73,7 +75,7 @@ class SimpleRoleRuleset(PermissionRuleset):
     Admins alone can change address space, admins and users can read/write, and anonymous users can't do anything.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         admin_ids = list(map(ua.NodeId, ADMIN_TYPES))
         user_ids = list(map(ua.NodeId, USER_TYPES))
         self._permission_dict = {
@@ -82,7 +84,7 @@ class SimpleRoleRuleset(PermissionRuleset):
             UserRole.Anonymous: set(),
         }
 
-    def check_validity(self, user, action_type_id, body):
+    def check_validity(self, user: User, action_type_id: ua.NodeId, body: Any) -> bool:
         if action_type_id in self._permission_dict[user.role]:
             return True
         return False

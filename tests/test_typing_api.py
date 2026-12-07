@@ -183,7 +183,14 @@ class _AsyncUserManager:
         return None
 
 
+class _Ruleset:
+    def check_validity(self, user: User, action_type_id: ua.NodeId, body: Any) -> bool:
+        return user.role == UserRole.Admin
+
+
 def check_plugin_implementations() -> None:
+    Server().set_security_policy([ua.SecurityPolicyType.NoSecurity], permission_ruleset=_Ruleset())
+    sync.Server().set_security_policy([ua.SecurityPolicyType.NoSecurity], permission_ruleset=_Ruleset())
     Server(user_manager=_UserManager())
     Server(user_manager=_AsyncUserManager())
     sync.Server(user_manager=_UserManager())

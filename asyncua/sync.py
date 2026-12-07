@@ -25,7 +25,7 @@ from asyncua.common.event_objects import BaseEvent
 from asyncua.common.events import Event
 from asyncua.common.structures import StructGenerator
 from asyncua.crypto import security_policies, uacrypto, validator
-from asyncua.crypto.permission_rules import SimpleRoleRuleset
+from asyncua.crypto.permission_rules import PermissionRuleset
 from asyncua.server.address_space import NodeData
 from asyncua.server.user_managers import UserManager
 
@@ -809,7 +809,7 @@ class Server:
     def set_application_uri(self, uri: str) -> None: ...
 
     def set_security_policy(
-        self, security_policy: list[ua.SecurityPolicyType], permission_ruleset: SimpleRoleRuleset | None = None
+        self, security_policy: list[ua.SecurityPolicyType], permission_ruleset: PermissionRuleset | None = None
     ) -> None:
         return self.aio_obj.set_security_policy(security_policy, permission_ruleset)
 

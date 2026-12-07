@@ -181,3 +181,8 @@ async def test_ruleset_returning_none_denies_the_request():
                 await clt.nodes.objects.get_children()
     finally:
         await srv.stop()
+
+
+async def test_set_security_policy_rejects_a_ruleset_without_check_validity():
+    with pytest.raises(TypeError):
+        Server().set_security_policy([ua.SecurityPolicyType.NoSecurity], permission_ruleset=object())
