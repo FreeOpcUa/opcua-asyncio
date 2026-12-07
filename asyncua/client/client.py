@@ -130,7 +130,7 @@ class Client:
         self.security_policy: security_policies.SecurityPolicy = security_policies.SecurityPolicyNone()
         self.secure_channel_id = None
         self.secure_channel_timeout = 3600000  # 1 hour
-        self.session_timeout = 3600000  # 1 hour
+        self.session_timeout: float = 3600000  # 1 hour
         self.connection_lost_callback: Callable[[Exception], Coroutine[Any, Any, None]] | None = None
         self._policy_ids: list[ua.UserTokenPolicy] = []
         self.uaclient: UaClient = UaClient(timeout)
@@ -219,7 +219,8 @@ class Client:
         _logger.info("find_endpoint %r %r %r", endpoints, security_mode, policy_uri)
         for ep in endpoints:
             if (
-                ep.EndpointUrl.startswith(ua.OPC_TCP_SCHEME)
+                ep.EndpointUrl is not None
+                and ep.EndpointUrl.startswith(ua.OPC_TCP_SCHEME)
                 and ep.SecurityMode == security_mode
                 and ep.SecurityPolicyUri == policy_uri
             ):
@@ -306,6 +307,8 @@ class Client:
             self.uaclient.security_policy = new_policy
             endpoints = await self.connect_and_get_server_endpoints()
             endpoint = Client.find_endpoint(endpoints, mode, policy.URI)
+            if endpoint.ServerCertificate is None:
+                raise ua.UaError(f"The server endpoint for {policy.URI} has no certificate")
             server_cert: uacrypto.CertProperties | x509.Certificate | None = uacrypto.x509_from_der(
                 _first_cert_from_chain(endpoint.ServerCertificate)
             )
@@ -814,7 +817,7 @@ class Client:
             data = nonce
         else:
             data = self.security_policy.host_certificate + nonce
-        self.security_policy.asymmetric_cryptography.verify(data, response.ServerSignature.Signature)
+        self.security_policy.asymmetric_cryptography.verify(data, response.ServerSignature.Signature or b"")
         self._server_nonce = response.ServerNonce
         server_certificate = None
         if response.ServerCertificate is not None:

@@ -1143,7 +1143,7 @@ class SecurityPolicyFactory:
         )
 
 
-def sign_asymmetric(privkey: rsa.RSAPrivateKey, data: bytes, policy_uri: str) -> tuple[bytes, str]:
+def sign_asymmetric(privkey: rsa.RSAPrivateKey, data: bytes, policy_uri: str | None) -> tuple[bytes, str]:
     """
     Sign data with privkey using an asymmetric algorithm.
     The algorithm is selected by policy_uri.

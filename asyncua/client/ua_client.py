@@ -144,7 +144,7 @@ class UASocketProtocol(asyncio.Protocol):
                     self._open_secure_channel_exchange = response
                     if not isinstance(params, ua.OpenSecureChannelParameters):
                         raise UaError("Received an OpenSecureChannel response without a pending request")
-                    self._connection.set_channel(response.Parameters, params.RequestType, params.ClientNonce)
+                    self._connection.set_channel(response.Parameters, params.RequestType, params.ClientNonce or b"")
             except ua.UaStatusCodeError as e:
                 self.logger.error("Got error status from server: %s", e)
                 self._fail_all_pending(e)
