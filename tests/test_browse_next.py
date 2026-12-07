@@ -6,7 +6,7 @@ def _browse_result(count: int) -> ua.BrowseResult:
     return ua.BrowseResult(References=[ua.ReferenceDescription(NodeId=ua.NodeId(i)) for i in range(count)])
 
 
-def _identifiers(result: ua.BrowseResult) -> list[int]:
+def _identifiers(result: ua.BrowseResult) -> list[object]:
     return [reference.NodeId.Identifier for reference in result.References]
 
 
