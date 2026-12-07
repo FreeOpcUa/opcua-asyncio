@@ -603,6 +603,16 @@ async def test_datetime_write_value(opc):
     await opc.opc.delete_nodes([v1])
 
 
+async def test_read_null_array_dimensions_and_large_value_rank(opc):
+    v = await opc.opc.nodes.objects.add_variable(3, "ScalarForDimensions", 1.0)
+    assert [] == await v.read_array_dimensions()
+    await v.write_value_rank(5)
+    rank = await v.read_value_rank()
+    assert 5 == rank
+    assert type(rank) is int
+    await opc.opc.delete_nodes([v])
+
+
 async def test_variant_array_dim(opc):
     objects = opc.opc.nodes.objects
     arry = [

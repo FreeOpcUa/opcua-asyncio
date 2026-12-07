@@ -261,12 +261,12 @@ class Node:
 
     async def read_array_dimensions(self) -> list[int]:
         """
-        Read and return ArrayDimensions attribute of node
+        Read and return ArrayDimensions attribute of node, an empty list when it is null
         """
         res = await self.read_attribute(ua.AttributeIds.ArrayDimensions)
         if res.Value is None:
             raise UaInvalidParameterError("Value must not be None if the result is in Good status")
-        return res.Value.Value
+        return res.Value.Value or []
 
     async def write_value_rank(self, value: int) -> None:
         """
@@ -282,7 +282,7 @@ class Node:
         res = await self.read_attribute(ua.AttributeIds.ValueRank)
         if res.Value is None:
             raise UaInvalidParameterError("Value must not be None if the result is in Good status")
-        return ua.ValueRank(res.Value.Value)
+        return int(res.Value.Value)
 
     async def write_value(self, value: Any, varianttype: ua.VariantType | None = None) -> None:
         """
