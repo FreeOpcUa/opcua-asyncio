@@ -14,17 +14,18 @@ URL = "opc.udp://239.0.0.1:4840"
 PDSNAME = "SimpleDataSet"
 
 
-def create_published_dataset() -> pubsub.PublishedDataSet:
+def create_published_dataset() -> tuple[pubsub.PublishedDataSet, pubsub.PubSubDataSourceDict]:
     # Create a Published Dataset containing a Int32, String, Bool and list[Int16]
     dataset = pubsub.DataSetMeta.Create("Simple")
     dataset.add_scalar("Int32", ua.VariantType.Int32)
     dataset.add_scalar("String", ua.VariantType.String)
     dataset.add_scalar("Bool", ua.ObjectIds.Boolean)
     dataset.add_array("ArrayInt16", ua.ObjectIds.Int16)
-    return pubsub.PublishedDataSet.Create(PDSNAME, dataset)
+    source = pubsub.PubSubDataSourceDict(dataset)
+    return pubsub.PublishedDataSet.Create(PDSNAME, dataset, source), source
 
 
-def init_data_source(source: pubsub.PubSubDataSource) -> None:
+def init_data_source(source: pubsub.PubSubDataSourceDict) -> None:
     source.datasources["Simple"] = {}
     # Create the values for the Dataset
     source.datasources["Simple"]["Int32"] = ua.DataValue(
@@ -55,8 +56,7 @@ def init_data_source(source: pubsub.PubSubDataSource) -> None:
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    pds = create_published_dataset()
-    source = pds.get_source()
+    pds, source = create_published_dataset()
     init_data_source(source)
     con = pubsub.PubSubConnection.udp_uadp(
         "Publisher Connection1 UDP UADP",
