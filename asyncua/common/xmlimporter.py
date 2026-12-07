@@ -669,14 +669,6 @@ class XmlImporter:
         if obj.desc:
             attrs.Description = ua.LocalizedText(obj.desc)
         attrs.DisplayName = ua.LocalizedText(obj.displayname)
-        if obj.accesslevel:
-            attrs.AccessLevel = obj.accesslevel
-        if obj.useraccesslevel:
-            attrs.UserAccessLevel = obj.useraccesslevel
-        if obj.minsample:
-            attrs.MinimumSamplingInterval = obj.minsample
-        if obj.dimensions:
-            attrs.ArrayDimensions = obj.dimensions
         node.NodeAttributes = attrs
         res = await self._get_server().add_nodes([node])
         await self._add_refs(obj)

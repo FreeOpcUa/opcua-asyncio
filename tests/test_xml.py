@@ -1168,3 +1168,23 @@ async def test_xml_exporter_build_etree_chunked(server, client):
 
         browse_names = [el.attrib["BrowseName"] for el in exporter.etree.getroot() if "BrowseName" in el.attrib]
         assert browse_names == ["0:Objects", "0:Server", "0:Types"]
+
+
+async def test_xml_import_method_ignores_variable_attributes(opc):
+    xml = """
+    <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">
+      <NamespaceUris>
+        <Uri>http://examples.freeopcua.github.io/method_with_variable_attributes</Uri>
+      </NamespaceUris>
+      <UAMethod NodeId="ns=1;i=7001" BrowseName="1:MethodWithSampling" ParentNodeId="i=85"
+                MinimumSamplingInterval="100" AccessLevel="3" ArrayDimensions="2">
+        <DisplayName>MethodWithSampling</DisplayName>
+        <References>
+          <Reference ReferenceType="HasComponent" IsForward="false">i=85</Reference>
+        </References>
+      </UAMethod>
+    </UANodeSet>
+    """
+    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml_string(xml)]
+    assert await nodes[0].read_node_class() == ua.NodeClass.Method
+    await opc.opc.delete_nodes(nodes)
