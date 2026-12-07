@@ -1219,7 +1219,10 @@ class Client:
         params.UserIdentityToken.PolicyId = policy.PolicyId
 
     def _encrypt_password(self, password: str, policy_uri: str) -> tuple[bytes, str]:
-        pubkey = uacrypto.x509_from_der(self.security_policy.peer_certificate).public_key()
+        server_cert = uacrypto.x509_from_der(self.security_policy.peer_certificate)
+        if server_cert is None:
+            raise ua.UaError("Encrypting the password needs the server certificate of a secure channel")
+        pubkey = uacrypto._rsa_public_key(server_cert)
         # see specs part 4, 7.36.3: if the token is encrypted, password
         # shall be converted to UTF-8 and serialized with server nonce
         passwd = password.encode("utf8")

@@ -2306,3 +2306,9 @@ def test_certificate_auth_without_user_private_key_raises() -> None:
     cert = _self_signed_certificate(cert_gen.generate_private_key())
     with pytest.raises(ua.UaError, match="RSA user private key"):
         client._add_certificate_auth(ua.ActivateSessionParameters(), cert, b"")
+
+
+def test_encrypt_password_without_server_certificate_raises() -> None:
+    client = asyncua.Client("opc.tcp://localhost:4840")
+    with pytest.raises(ua.UaError, match="server certificate"):
+        client._encrypt_password("secret", SecurityPolicyBasic256Sha256.URI)
