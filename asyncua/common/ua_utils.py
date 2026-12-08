@@ -229,16 +229,13 @@ async def is_subtype(node: Node, supertype: ua.NodeId) -> bool:
     return False
 
 
-async def is_child_present(node: Node, browsename: ua.QualifiedName) -> bool:
+async def is_child_present(node: Node, bname: ua.QualifiedName) -> bool:
     """
-    return if a browsename is present a child from the provide node
-    :param node: node wherein to find the browsename
-    :param browsename: browsename to search
-    :returns returns True if the browsename is present else False
+    Return True if the node has a child with the browse name bname.
     """
     child_descs = await node.get_children_descriptions()
     for child_desc in child_descs:
-        if child_desc.BrowseName == browsename:
+        if child_desc.BrowseName == bname:
             return True
     return False
 

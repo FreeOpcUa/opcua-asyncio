@@ -28,7 +28,7 @@ async def instantiate(
     nodeid: ua.NodeId | None = None,
     bname: ua.QualifiedName | None = None,
     dname: ua.LocalizedText | None = None,
-    idx: int = 0,
+    ns: int = 0,
     instantiate_optional: bool = True,
 ) -> list[asyncua.Node]:
     """
@@ -50,7 +50,7 @@ async def instantiate(
         if abstract:
             raise ua.UaError(f"InstantiationError NodeId: {node_type.nodeid} is abstract and cant be instantiated!")
     if nodeid is None:
-        nodeid = ua.NodeId(NamespaceIndex=idx)  # will trigger automatic node generation in namespace idx
+        nodeid = ua.NodeId(NamespaceIndex=ns)  # will trigger automatic node generation in namespace ns
     if bname is None:
         bname = rdesc.BrowseName
 

@@ -701,7 +701,7 @@ class Server:
 
     async def create_custom_data_type(
         self,
-        idx: int,
+        ns: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseDataType,
         properties: list[tuple[Any, ...]] | None = None,
@@ -711,30 +711,30 @@ class Server:
             properties = []
         base_t = self.get_node(basetype)
 
-        custom_t = await base_t.add_data_type(idx, name, description)
+        custom_t = await base_t.add_data_type(ns, name, description)
         for prop in properties:
             datatype = None
             if len(prop) > 2:
                 datatype = prop[2]
             await custom_t.add_property(
-                idx, prop[0], ua.get_default_value(prop[1]), varianttype=prop[1], datatype=datatype
+                ns, prop[0], ua.get_default_value(prop[1]), varianttype=prop[1], datatype=datatype
             )
         return custom_t
 
     async def create_custom_event_type(
         self,
-        idx: int,
+        ns: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseEventType,
         properties: list[tuple[Any, ...]] | None = None,
     ) -> Node:
         if properties is None:
             properties = []
-        return await self._create_custom_type(idx, name, basetype, properties, [], [])
+        return await self._create_custom_type(ns, name, basetype, properties, [], [])
 
     async def create_custom_object_type(
         self,
-        idx: int,
+        ns: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseObjectType,
         properties: list[tuple[Any, ...]] | None = None,
@@ -747,14 +747,14 @@ class Server:
             variables = []
         if methods is None:
             methods = []
-        return await self._create_custom_type(idx, name, basetype, properties, variables, methods)
+        return await self._create_custom_type(ns, name, basetype, properties, variables, methods)
 
-    # def create_custom_reference_type(self, idx, name, basetype=ua.ObjectIds.BaseReferenceType, properties=[]):
-    # return self._create_custom_type(idx, name, basetype, properties)
+    # def create_custom_reference_type(self, ns, name, basetype=ua.ObjectIds.BaseReferenceType, properties=[]):
+    # return self._create_custom_type(ns, name, basetype, properties)
 
     async def create_custom_variable_type(
         self,
-        idx: int,
+        ns: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseVariableType,
         properties: list[tuple[Any, ...]] | None = None,
@@ -768,12 +768,12 @@ class Server:
         if methods is None:
             methods = []
         base_t = self.get_node(basetype)
-        custom_t = await base_t.add_variable_type(idx, name, await base_t.read_data_type())
-        return await self._add_custom_type_children(custom_t, idx, properties, variables, methods)
+        custom_t = await base_t.add_variable_type(ns, name, await base_t.read_data_type())
+        return await self._add_custom_type_children(custom_t, ns, properties, variables, methods)
 
     async def _create_custom_type(
         self,
-        idx: int,
+        ns: int,
         name: str,
         basetype: ua.NodeId,
         properties: list[tuple[Any, ...]],
@@ -781,13 +781,13 @@ class Server:
         methods: list[tuple[Any, ...]],
     ) -> Node:
         base_t = self.get_node(basetype)
-        custom_t = await base_t.add_object_type(idx, name)
-        return await self._add_custom_type_children(custom_t, idx, properties, variables, methods)
+        custom_t = await base_t.add_object_type(ns, name)
+        return await self._add_custom_type_children(custom_t, ns, properties, variables, methods)
 
     async def _add_custom_type_children(
         self,
         custom_t: Node,
-        idx: int,
+        ns: int,
         properties: list[tuple[Any, ...]],
         variables: list[tuple[Any, ...]],
         methods: list[tuple[Any, ...]],
@@ -797,17 +797,17 @@ class Server:
             if len(prop) > 2:
                 datatype = prop[2]
             await custom_t.add_property(
-                idx, prop[0], ua.get_default_value(prop[1]), varianttype=prop[1], datatype=datatype
+                ns, prop[0], ua.get_default_value(prop[1]), varianttype=prop[1], datatype=datatype
             )
         for variable in variables:
             datatype = None
             if len(variable) > 2:
                 datatype = variable[2]
             await custom_t.add_variable(
-                idx, variable[0], ua.get_default_value(variable[1]), varianttype=variable[1], datatype=datatype
+                ns, variable[0], ua.get_default_value(variable[1]), varianttype=variable[1], datatype=datatype
             )
         for method in methods:
-            await custom_t.add_method(idx, method[0], method[1], method[2], method[3])
+            await custom_t.add_method(ns, method[0], method[1], method[2], method[3])
         return custom_t
 
     async def import_xml(

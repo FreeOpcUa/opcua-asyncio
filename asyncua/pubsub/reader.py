@@ -241,7 +241,7 @@ class DataSetReader(PubSubInformationModel):
         nodes = await instantiate_util.instantiate(
             parent,
             reader_grp_type,
-            idx=1,
+            ns=1,
             bname=browse_name(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
@@ -289,7 +289,7 @@ class DataSetReader(PubSubInformationModel):
                     server.get_node(NodeIds.TargetVariablesType),
                     bname=QualifiedName("SubscribedDataSet", 0),
                     dname=LocalizedText("SubscribedDataSet"),
-                    idx=1,
+                    ns=1,
                     instantiate_optional=False,
                 )
                 await self.set_node_value(
@@ -302,7 +302,7 @@ class DataSetReader(PubSubInformationModel):
                     server.get_node(NodeIds.SubscribedDataSetMirrorType),
                     bname=QualifiedName("SubscribedDataSet", 0),
                     dname=LocalizedText("SubscribedDataSet"),
-                    idx=1,
+                    ns=1,
                     instantiate_optional=False,
                 )
         # @TODO fill methods
@@ -409,7 +409,7 @@ class ReaderGroup(PubSubInformationModel):
         nodes = await instantiate_util.instantiate(
             parent,
             reader_grp_type,
-            idx=1,
+            ns=1,
             bname=browse_name(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),

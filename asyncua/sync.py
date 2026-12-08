@@ -244,7 +244,7 @@ def instantiate(
     nodeid: ua.NodeId | None = None,
     bname: ua.QualifiedName | None = None,
     dname: ua.LocalizedText | None = None,
-    idx: int = 0,
+    ns: int = 0,
     instantiate_optional: bool = True,
 ) -> list[SyncNode]: ...
 
@@ -995,7 +995,7 @@ class Server:
     @syncmethod
     def create_custom_data_type(
         self,
-        idx: int,
+        ns: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseDataType,
         properties: list[tuple[Any, ...]] | None = None,
@@ -1005,7 +1005,7 @@ class Server:
     @syncmethod
     def create_custom_event_type(
         self,
-        idx: int,
+        ns: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseEventType,
         properties: list[tuple[Any, ...]] | None = None,
@@ -1014,7 +1014,7 @@ class Server:
     @syncmethod
     def create_custom_object_type(
         self,
-        idx: int,
+        ns: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseObjectType,
         properties: list[tuple[Any, ...]] | None = None,
@@ -1025,7 +1025,7 @@ class Server:
     @syncmethod
     def create_custom_variable_type(
         self,
-        idx: int,
+        ns: int,
         name: str,
         basetype: ua.NodeId = ua.NodeIds.BaseVariableType,
         properties: list[tuple[Any, ...]] | None = None,

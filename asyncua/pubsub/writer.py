@@ -192,7 +192,7 @@ class DataSetWriter(PubSubInformationModel):
         objs = await instantiate_util.instantiate(
             parent,
             dsw_type,
-            idx=1,
+            ns=1,
             bname=browse_name(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
@@ -235,7 +235,7 @@ class DataSetWriter(PubSubInformationModel):
             nodes = await instantiate_util.instantiate(
                 dsw_obj,
                 server.get_node(object_type_id),
-                idx=1,
+                ns=1,
                 bname=QualifiedName("MessageSettings", 0),
                 dname=LocalizedText("MessageSettings"),
             )
@@ -430,7 +430,7 @@ class WriterGroup(PubSubInformationModel):
         nodes = await instantiate_util.instantiate(
             parent,
             writer_grp_type,
-            idx=1,
+            ns=1,
             bname=browse_name(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
@@ -500,7 +500,7 @@ class WriterGroup(PubSubInformationModel):
         nodes = await instantiate_util.instantiate(
             parent,
             server.get_node(object_type_id),
-            idx=1,
+            ns=1,
             bname=QualifiedName("MessageSettings", 0),
             dname=LocalizedText("MessageSettings"),
         )

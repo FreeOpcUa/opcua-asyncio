@@ -396,22 +396,22 @@ async def create_data_type(parent: asyncua.Node, ns: int, name: str, description
 async def create_data_type_with_id(
     parent: asyncua.Node,
     nodeid: ua.NodeId,
-    qname: ua.QualifiedName,
+    bname: ua.QualifiedName,
     description: str | None = None,
 ) -> asyncua.Node:
     addnode = ua.AddNodesItem()
     addnode.RequestedNewNodeId = nodeid
-    addnode.BrowseName = qname
+    addnode.BrowseName = bname
     addnode.NodeClass = ua.NodeClass.DataType
     addnode.ParentNodeId = parent.nodeid
     addnode.ReferenceTypeId = ua.NodeId(ua.ObjectIds.HasSubtype)
     # addnode.TypeDefinition = ua.NodeId(ua.ObjectIds.BaseDataVariableType) # No type definition for types
     attrs = ua.DataTypeAttributes()
     if description is None:
-        attrs.Description = ua.LocalizedText(qname.Name)
+        attrs.Description = ua.LocalizedText(bname.Name)
     else:
         attrs.Description = ua.LocalizedText(description)
-    attrs.DisplayName = ua.LocalizedText(qname.Name)
+    attrs.DisplayName = ua.LocalizedText(bname.Name)
     attrs.WriteMask = 0
     attrs.UserWriteMask = 0
     attrs.IsAbstract = False  # True mean they cannot be instantiated
@@ -432,30 +432,30 @@ async def create_data_type_with_id(
     return make_node(parent.session, new_node_id)
 
 
-async def create_encoding(parent: asyncua.Node, nodeid: ua.NodeId, qname: ua.QualifiedName) -> asyncua.Node:
+async def create_encoding(parent: asyncua.Node, nodeid: ua.NodeId, bname: ua.QualifiedName) -> asyncua.Node:
     """
     Create a new encoding object to be instantiated in address space.
     """
-    if qname.NamespaceIndex != 0:
+    if bname.NamespaceIndex != 0:
         raise ua.UaError("Encoding QualigiedName index must be 0")
-    return make_node(parent.session, await _create_encoding(parent.session, parent.nodeid, nodeid, qname))
+    return make_node(parent.session, await _create_encoding(parent.session, parent.nodeid, nodeid, bname))
 
 
 async def _create_encoding(
     session: AbstractSession,
     parentnodeid: ua.NodeId,
     nodeid: ua.NodeId,
-    qname: ua.QualifiedName,
+    bname: ua.QualifiedName,
 ) -> ua.NodeId:
     addnode = ua.AddNodesItem()
     addnode.RequestedNewNodeId = nodeid
-    addnode.BrowseName = qname
+    addnode.BrowseName = bname
     addnode.ParentNodeId = parentnodeid
     addnode.ReferenceTypeId = ua.NodeId(ua.ObjectIds.HasEncoding)
     addnode.NodeClass = ua.NodeClass.Object
     attrs = ua.ObjectAttributes()
-    attrs.Description = ua.LocalizedText(qname.Name)
-    attrs.DisplayName = ua.LocalizedText(qname.Name)
+    attrs.Description = ua.LocalizedText(bname.Name)
+    attrs.DisplayName = ua.LocalizedText(bname.Name)
     attrs.WriteMask = 0
     attrs.UserWriteMask = 0
     attrs.EventNotifier = 0

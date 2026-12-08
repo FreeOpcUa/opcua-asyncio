@@ -376,7 +376,7 @@ class PublishedDataSet(PubSubInformationModel):
         instance = await instantiate_util.instantiate(
             parent,
             pds_type,
-            idx=1,
+            ns=1,
             bname=browse_name(self._data.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._data.Name, ""),
@@ -483,7 +483,7 @@ class PublishedDataItems(PubSubInformationModel):
         instance = await instantiate_util.instantiate(
             parent,
             pds_type,
-            idx=1,
+            ns=1,
             bname=browse_name(self._data.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._data.Name, ""),
@@ -512,7 +512,7 @@ class PublishedDataItems(PubSubInformationModel):
         meth = await instantiate_util.instantiate(
             pds_obj,
             server.get_node(NodeIds.PublishedDataItemsType_AddVariables),
-            idx=1,
+            ns=1,
             bname=QualifiedName("AddVariables", 0),
             dname=LocalizedText("AddVariables"),
         )
@@ -520,7 +520,7 @@ class PublishedDataItems(PubSubInformationModel):
         meth = await instantiate_util.instantiate(
             pds_obj,
             server.get_node(NodeIds.PublishedDataItemsType_RemoveVariables),
-            idx=1,
+            ns=1,
             bname=QualifiedName("RemoveVariables", 0),
             dname=LocalizedText("RemoveVariables"),
         )
