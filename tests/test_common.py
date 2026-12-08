@@ -1159,6 +1159,11 @@ async def test_modelling_rules(opc):
     refs = await p.get_referenced_nodes(refs=ua.NodeIds.HasModellingRule)
     assert opc.opc.get_node(ua.NodeIds.ModellingRule_Optional) == refs[0]
 
+    with pytest.raises(TypeError):
+        await v.set_modelling_rule(None)
+    refs = await v.get_referenced_nodes(refs=ua.NodeIds.HasModellingRule)
+    assert refs == [opc.opc.get_node(ua.NodeIds.ModellingRule_Mandatory)]
+
     await p.remove_modelling_rule()
     refs = await p.get_referenced_nodes(refs=ua.NodeIds.HasModellingRule)
     assert 0 == len(refs)

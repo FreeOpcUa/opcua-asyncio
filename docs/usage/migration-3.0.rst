@@ -144,7 +144,7 @@ The string forms ``"ns=2;s=Name"`` and ``"2:Name"`` are gone.
     * - ``instantiate``, ``copy_node``, ``add_object(objecttype=...)`` returned a node with a null NodeId on failure
       - raise ``UaStatusCodeError`` when the server refuses the add; before they returned a node with a null NodeId
     * - ``set_modelling_rule(None)``
-      - ``remove_modelling_rule()``; ``set_modelling_rule(mandatory: bool)``
+      - ``remove_modelling_rule()``; ``set_modelling_rule(mandatory: bool)`` raises ``TypeError`` for a value that is not a ``bool`` (``None`` set Optional before)
     * - ``Server.create_custom_object_type(idx, "2:Name", basetype=58)`` (any ``create_custom_*_type``)
       - ``create_custom_object_type(idx, "Name", basetype=ua.NodeIds.BaseObjectType)``; the name is plain, the base type a ``NodeId``, a property datatype in the tuples a ``NodeId``, and method tuples are ``(name, callback, [Argument], [Argument])``
 
