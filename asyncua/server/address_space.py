@@ -5,6 +5,7 @@ import collections.abc
 import dataclasses
 import inspect
 import logging
+import math
 import pickle
 import shelve
 from concurrent.futures import ThreadPoolExecutor
@@ -53,6 +54,18 @@ _UNSIGNED_VARIANT_TYPES = frozenset(
     {ua.VariantType.Byte, ua.VariantType.UInt16, ua.VariantType.UInt32, ua.VariantType.UInt64}
 )
 _NUMERIC_VARIANT_TYPES = _SIGNED_VARIANT_TYPES | _UNSIGNED_VARIANT_TYPES | {ua.VariantType.Float, ua.VariantType.Double}
+_FLOAT_VARIANT_TYPES = frozenset({ua.VariantType.Float, ua.VariantType.Double})
+_GUESSED_VARIANT_TYPES = frozenset({ua.VariantType.Int64, ua.VariantType.Double})
+_INTEGER_BITS = {
+    ua.VariantType.SByte: 8,
+    ua.VariantType.Byte: 8,
+    ua.VariantType.Int16: 16,
+    ua.VariantType.UInt16: 16,
+    ua.VariantType.Int32: 32,
+    ua.VariantType.UInt32: 32,
+    ua.VariantType.Int64: 64,
+    ua.VariantType.UInt64: 64,
+}
 _ABSTRACT_DATA_TYPE_VARIANT_TYPES: dict[ua.NodeId, frozenset[ua.VariantType]] = {
     ua.NodeId(ua.ObjectIds.BaseDataType): frozenset(ua.VariantType),
     ua.NodeId(ua.ObjectIds.Number): _NUMERIC_VARIANT_TYPES,
@@ -790,12 +803,16 @@ class MethodService:
                         res.StatusCode = result
                     else:
                         res.OutputArguments = result
+                    self._apply_declared_output_types(node, res.OutputArguments)
                     while len(res.InputArgumentResults) < len(method.InputArguments):
                         res.InputArgumentResults.append(ua.StatusCode())
         return res
 
     def _declared_input_arguments(self, method: NodeData) -> list[ua.Argument] | None:
-        input_arguments = ua.QualifiedName("InputArguments", 0)
+        return self._declared_arguments(method, "InputArguments")
+
+    def _declared_arguments(self, method: NodeData, name: str) -> list[ua.Argument] | None:
+        input_arguments = ua.QualifiedName(name, 0)
         for ref in method.references:
             if ref.IsForward and ref.BrowseName == input_arguments:
                 arguments = self._aspace.read_attribute_value(ref.NodeId, ua.AttributeIds.Value)
@@ -812,15 +829,20 @@ class MethodService:
         return ua.StatusCodes.BadTooManyArguments
 
     @staticmethod
+    def _builtin_variant_type(data_type: ua.NodeId) -> ua.VariantType | None:
+        if data_type.NamespaceIndex != 0 or not isinstance(data_type.Identifier, int):
+            return None
+        if not 0 < data_type.Identifier <= 25 or data_type.Identifier == ua.ObjectIds.BaseDataType:
+            return None
+        return ua.VariantType(data_type.Identifier)
+
+    @staticmethod
     def _is_argument_type_mismatch(declared: ua.Argument, given: Any) -> bool:
-        data_type = declared.DataType
         if not isinstance(given, ua.Variant) or given.VariantType == ua.VariantType.Null:
             return False
-        if data_type.NamespaceIndex != 0 or not isinstance(data_type.Identifier, int):
+        declared_type = MethodService._builtin_variant_type(declared.DataType)
+        if declared_type is None:
             return False
-        if not 0 < data_type.Identifier <= 25 or data_type.Identifier == ua.ObjectIds.BaseDataType:
-            return False
-        declared_type = ua.VariantType(data_type.Identifier)
         if declared_type in _NUMERIC_VARIANT_TYPES and given.VariantType in _NUMERIC_VARIANT_TYPES:
             return False
         return given.VariantType != declared_type
@@ -842,6 +864,39 @@ class MethodService:
                 for mismatch in mismatches
             ],
         )
+
+    def _apply_declared_output_types(self, method: NodeData, outputs: Any) -> None:
+        """
+        A method returning Python numbers gets Int64 and Double variants. Give them the declared
+        built-in numeric type when the scalar value fits it exactly, else leave them as they are.
+        """
+        if not isinstance(outputs, list) or not any(
+            isinstance(v, ua.Variant) and not v.is_array and v.VariantType in _GUESSED_VARIANT_TYPES for v in outputs
+        ):
+            return
+        declared = self._declared_arguments(method, "OutputArguments")
+        if declared is None:
+            return
+        for i, (arg, var) in enumerate(zip(declared, outputs, strict=False)):
+            if not isinstance(var, ua.Variant) or var.is_array or var.VariantType not in _GUESSED_VARIANT_TYPES:
+                continue
+            target = self._builtin_variant_type(arg.DataType)
+            if target is None or target == var.VariantType or target not in _NUMERIC_VARIANT_TYPES:
+                continue
+            if self._fits(var.Value, target):
+                outputs[i] = ua.Variant(float(var.Value) if target in _FLOAT_VARIANT_TYPES else int(var.Value), target)
+
+    @staticmethod
+    def _fits(value: Any, target: ua.VariantType) -> bool:
+        if target in _FLOAT_VARIANT_TYPES:
+            return isinstance(value, float | int) and math.isfinite(value)
+        if isinstance(value, float) and not value.is_integer():
+            return False
+        bits = _INTEGER_BITS[target]
+        low, high = (
+            (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if target in _SIGNED_VARIANT_TYPES else (0, (1 << bits) - 1)
+        )
+        return low <= value <= high
 
     async def _run_method(self, func: "Callable[..., Any]", parent: ua.NodeId, *args: Any) -> Any:
         if inspect.iscoroutinefunction(func):
