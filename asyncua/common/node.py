@@ -820,7 +820,10 @@ class Node:
         """
         Replace the modelling rule of the node with Mandatory or Optional.
         When instantiating a type, its child nodes without a modelling rule are not instantiated.
+        Raise TypeError if mandatory is not a bool; remove_modelling_rule removes the rule.
         """
+        if not isinstance(mandatory, bool):
+            raise TypeError(f"mandatory must be a bool, not {type(mandatory).__name__}")
         await self.remove_modelling_rule()
         rule = ua.NodeIds.ModellingRule_Mandatory if mandatory else ua.NodeIds.ModellingRule_Optional
         await self.add_reference(rule, ua.NodeIds.HasModellingRule, True, False)
