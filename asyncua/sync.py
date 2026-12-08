@@ -452,6 +452,16 @@ class Client:
         )
         return Subscription(self.tloop, aio_sub)
 
+    @syncmethod
+    def get_event_filter(
+        self, evtypes: Sequence[ua.NodeId], where_clause_generation: bool = True
+    ) -> ua.EventFilter: ...
+
+    @syncmethod
+    def get_default_event_filter(
+        self, evtypes: Sequence[ua.NodeId], where_clause_generation: bool = True
+    ) -> ua.EventFilter: ...
+
     def get_subscription_revised_params(
         self, params: ua.CreateSubscriptionParameters, results: ua.CreateSubscriptionResult
     ) -> ua.ModifySubscriptionParameters | None:
@@ -920,6 +930,16 @@ class Server:
             self.aio_obj.create_subscription_with_params(params, wrapped, queue_maxsize=queue_maxsize)
         )
         return Subscription(self.tloop, aio_sub)
+
+    @syncmethod
+    def get_event_filter(
+        self, evtypes: Sequence[ua.NodeId], where_clause_generation: bool = True
+    ) -> ua.EventFilter: ...
+
+    @syncmethod
+    def get_default_event_filter(
+        self, evtypes: Sequence[ua.NodeId], where_clause_generation: bool = True
+    ) -> ua.EventFilter: ...
 
     def get_root_node(self) -> SyncNode:
         return SyncNode(self.tloop, self.aio_obj.get_root_node())

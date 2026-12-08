@@ -111,6 +111,8 @@ async def check_client_signatures(client: Client, node: Node) -> None:
     assert_type(await client.register_nodes([node]), list[Node])
     assert_type(await client.browse_nodes([node]), list[tuple[Node, ua.BrowseResult]])
     assert_type(await client.delete_nodes([node]), tuple[list[Node], list[ua.StatusCode]])
+    assert_type(await client.get_event_filter([ua.NodeIds.BaseEventType]), ua.EventFilter)
+    assert_type(await client.get_default_event_filter([ua.NodeIds.BaseEventType], False), ua.EventFilter)
 
 
 async def check_server_signatures(server: Server, node: Node, event: BaseEvent) -> None:
@@ -126,6 +128,8 @@ async def check_server_signatures(server: Server, node: Node, event: BaseEvent) 
     assert_type(await server.get_event_generator_from_event(event, ua.NodeIds.Server), EventGenerator)
     assert_type(await server.write_attribute_value(ua.NodeIds.Server, datavalue), None)
     assert_type(await server.delete_nodes([node]), tuple[list[Node], list[ua.StatusCode]])
+    assert_type(await server.get_event_filter([ua.NodeIds.BaseEventType]), ua.EventFilter)
+    assert_type(await server.get_default_event_filter([ua.NodeIds.BaseEventType]), ua.EventFilter)
     assert_type(await node.read_event_history_with_filter(ua.EventFilter()), list[Event])
 
 
@@ -145,6 +149,8 @@ def check_sync_signatures(client: sync.Client, server: sync.Server, node: sync.S
     assert_type(client.browse_nodes([node]), list[tuple[sync.SyncNode, ua.BrowseResult]])
     assert_type(client.delete_nodes([node]), tuple[list[sync.SyncNode], list[ua.StatusCode]])
     assert_type(client.get_namespace_index("urn:test"), int)
+    assert_type(client.get_event_filter([ua.NodeIds.BaseEventType]), ua.EventFilter)
+    assert_type(server.get_default_event_filter([ua.NodeIds.BaseEventType]), ua.EventFilter)
     assert_type(server.get_node(ua.NodeIds.Server), sync.SyncNode)
     assert_type(server.get_event_generator(ua.NodeIds.BaseEventType), sync.EventGenerator)
     assert_type(server.create_custom_object_type(2, "Type"), sync.SyncNode)

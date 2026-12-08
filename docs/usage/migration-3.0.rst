@@ -297,9 +297,14 @@ received event. To get every field, as in 2.x:
 
 .. code-block:: python
 
-    evfilter = await events.get_filter_from_event_type([alarm_type_node])
+    evfilter = await client.get_event_filter([ua.NodeIds.AlarmConditionType])
     await sub.subscribe_events_with_filter(ua.NodeIds.Server, evfilter)
     await node.read_event_history_with_filter(evfilter, starttime, endtime)
+
+``Client`` and ``Server`` build both filters from event type NodeIds: ``get_event_filter(evtypes,
+where_clause_generation=True)`` selects every field, ``get_default_event_filter(evtypes, where_clause_generation=True)``
+the default set. The ``events`` module functions ``get_filter_from_event_type`` and
+``get_default_filter_from_event_type`` still take nodes.
 
 Received events
 ---------------
