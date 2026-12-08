@@ -234,7 +234,7 @@ async def test_method_called_with_wrong_argument_type_is_refused(server):
 async def test_uamethod_output_follows_declared_output_argument_type(server):
     @uamethod
     def callback(parent):
-        return 5, 2.5, 3.0, 70000, 2.5, [1, 2], ua.Variant(7, ua.VariantType.Int32), "text"
+        return 5, 2.5, 3.0, 70000, 2.5, [1, 2], ua.Variant(7, ua.VariantType.Int32), "text", 1e300
 
     o = server.nodes.objects
     declared = [
@@ -246,6 +246,7 @@ async def test_uamethod_output_follows_declared_output_argument_type(server):
         ua.VariantType.Int16,
         ua.VariantType.Int16,
         ua.VariantType.String,
+        ua.VariantType.Float,
     ]
     m = await o.add_method(3, "MethodWithTypedOutputs", callback, [], declared)
     request = ua.CallMethodRequest(o.nodeid, m.nodeid, [])
@@ -260,6 +261,7 @@ async def test_uamethod_output_follows_declared_output_argument_type(server):
         ua.VariantType.Int64,  # arrays are left alone
         ua.VariantType.Int32,  # explicit type other than Int64/Double is respected
         ua.VariantType.String,
+        ua.VariantType.Double,  # 1e300 does not fit a Float
     ]
     assert result.OutputArguments[2].Value == 3
     assert isinstance(result.OutputArguments[2].Value, int)
