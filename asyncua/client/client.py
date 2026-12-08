@@ -20,6 +20,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID
 import asyncua
 from asyncua import ua
 
+from ..common.events import get_default_filter_from_event_type, get_filter_from_event_type
 from ..common.manage_nodes import delete_nodes
 from ..common.node import Node
 from ..common.shortcuts import Shortcuts
@@ -1344,6 +1345,25 @@ class Client:
             _logger.info("Result from subscription update: %s", update_results)
         self._subscriptions.append(subscription)
         return subscription
+
+    async def get_event_filter(
+        self, evtypes: Sequence[ua.NodeId], where_clause_generation: bool = True
+    ) -> ua.EventFilter:
+        """
+        Build an event filter selecting every field of the event types, as `events.get_filter_from_event_type`.
+        """
+        nodes = [self.get_node(evtype) for evtype in evtypes]
+        return await get_filter_from_event_type(nodes, where_clause_generation)
+
+    async def get_default_event_filter(
+        self, evtypes: Sequence[ua.NodeId], where_clause_generation: bool = True
+    ) -> ua.EventFilter:
+        """
+        Build an event filter selecting the default fields of the event types,
+        as `events.get_default_filter_from_event_type`.
+        """
+        nodes = [self.get_node(evtype) for evtype in evtypes]
+        return await get_default_filter_from_event_type(nodes, where_clause_generation)
 
     def get_subscription_revised_params(
         self,

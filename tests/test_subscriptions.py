@@ -899,6 +899,15 @@ async def test_get_filter_typedefinitionid_is_defining_type(opc):
         assert type_by_path[path] == ua.NodeId(type_id)
 
 
+async def test_event_filters_from_nodeids_match_the_events_functions(opc):
+    alarm_type = opc.opc.get_node(ua.NodeIds.AlarmConditionType)
+    full = await opc.opc.get_event_filter([ua.NodeIds.AlarmConditionType])
+    default = await opc.opc.get_default_event_filter([ua.NodeIds.AlarmConditionType], False)
+    assert full == await asyncua.common.events.get_filter_from_event_type([alarm_type])
+    assert default == await asyncua.common.events.get_default_filter_from_event_type([alarm_type], False)
+    assert len(default.SelectClauses) < len(full.SelectClauses)
+
+
 def _clause_paths(evfilter: ua.EventFilter) -> list[str]:
     return ["/".join(name.Name for name in op.BrowsePath) for op in evfilter.SelectClauses if op.BrowsePath]
 
