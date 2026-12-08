@@ -1207,6 +1207,9 @@ class SyncNode:
     def get_descendant(self, path: Sequence[ua.QualifiedName]) -> SyncNode: ...
 
     @syncmethod
+    def get_descendant_from_string(self, path: str) -> SyncNode: ...
+
+    @syncmethod
     def translate_path(self, path: ua.RelativePath) -> list[SyncNode]: ...
 
     @syncmethod

@@ -224,6 +224,8 @@ Browsing
       - ``node.get_child(ua.QualifiedName("Name", 2))``
     * - ``node.get_child(["0:Objects", "2:MyObj"])``
       - ``node.get_descendant([ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObj", 2)])``
+    * - ``node.get_child("0:Objects/2:MyObj")``
+      - ``node.get_descendant_from_string("0:Objects/2:MyObj")``
     * - ``node.get_child("0:Objects/2:MyObj", return_all=True)``
       - ``node.translate_path(ua.RelativePath.from_string("0:Objects/2:MyObj")) -> list[Node]``; the path needs no leading ``/`` (``"/0:Objects/2:MyObj"`` is the same path)
     * - ``get_children_by_path([["2:A", "2:B"]])``
