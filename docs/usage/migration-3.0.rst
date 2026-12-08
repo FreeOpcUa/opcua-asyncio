@@ -9,7 +9,10 @@ visible. There is no deprecation release: code written for 2.x must be updated. 
 2. A mode flag or a parameter that takes one item or many becomes two methods. The method for many
    items has the ``_many`` suffix.
 3. A single operation that fails raises. A batch operation returns one result per item and does not raise
-   because one item failed; a failed item is a ``ua.UaStatusCodeError`` object in that position.
+   because one item failed. A batch that produces values (``read_values``, ``subscribe_data_change_many``)
+   returns the value or a ``ua.UaStatusCodeError`` object per item. A batch that only reports a status
+   (``try_write_values``, ``unsubscribe_many``, ``delete_subscriptions``) returns a ``list[ua.StatusCode]``;
+   check an item with ``is_good()`` or raise with ``check()``.
 4. No ``Any`` or ``*args`` where a real type exists. A parameter that identifies another node (reference
    type, event type, base type, method) is a ``ua.NodeId``.
 
@@ -248,7 +251,7 @@ Subscriptions
     * - ``sub.deadband_monitor(var_or_list, ...)``
       - ``deadband_monitor(var, ...) -> int`` and ``deadband_monitor_many(vars, ...) -> list[int | UaStatusCodeError]``
     * - ``sub.unsubscribe(handle_or_list)`` checked only the first result
-      - ``unsubscribe(handle)`` raises on failure; ``unsubscribe_many(handles) -> list[ua.StatusCode]``
+      - ``unsubscribe(handle)`` raises on failure; ``unsubscribe_many(handles) -> list[ua.StatusCode]`` takes the result of ``subscribe_data_change_many`` as is: an error item is skipped and its status code is returned at its position
     * - ``sub.modify_monitored_item(...)`` returned a one-element list
       - returns one ``ua.MonitoredItemModifyResult`` and raises on a bad status
     * - ``sub.subscribe_events(node, evtype)`` with nodes, strings or a single type

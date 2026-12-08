@@ -78,6 +78,7 @@ async def check_subscription_signatures(sub: Subscription, node: Node) -> None:
     assert_type(await sub.deadband_monitor_many([node], 1.0), list[int | ua.UaStatusCodeError])
     assert_type(await sub.unsubscribe(1), None)
     assert_type(await sub.unsubscribe_many([1, 2]), list[ua.StatusCode])
+    assert_type(await sub.unsubscribe_many(await sub.subscribe_data_change_many([node])), list[ua.StatusCode])
     assert_type(await sub.modify_monitored_item(1, 100.0), ua.MonitoredItemModifyResult)
     assert_type(await sub.subscribe_events(ua.NodeIds.Server, [ua.NodeIds.BaseEventType]), int)
     assert_type(await sub.subscribe_events_with_filter(ua.NodeIds.Server, evfilter), int)

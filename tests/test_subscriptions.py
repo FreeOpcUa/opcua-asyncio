@@ -609,6 +609,18 @@ async def test_unsubscribe_many_returns_statuses(opc):
     await opc.opc.delete_nodes([var])
 
 
+async def test_unsubscribe_many_takes_the_result_of_subscribe_data_change_many(opc):
+    var = await opc.opc.nodes.objects.add_variable(3, "UnsubscribeManyResultVariable", 1)
+    missing = opc.opc.get_node(ua.NodeId.string("does-not-exist", 3))
+    sub = await opc.opc.create_subscription(100, MySubHandler2())
+    handles = await sub.subscribe_data_change_many([missing, var])
+    failed, good = await sub.unsubscribe_many(handles)
+    assert failed.value == ua.StatusCodes.BadNodeIdUnknown
+    assert good.is_good()
+    await sub.delete()
+    await opc.opc.delete_nodes([var])
+
+
 def test_get_keepalive_count(mocker):
     """
     Check the subscription parameter MaxKeepAliveCount value
