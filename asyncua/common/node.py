@@ -590,21 +590,20 @@ class Node:
         return [Node(self.session, target.TargetId) for target in result.Targets]
 
     async def get_children_by_path(
-        self, paths: Iterable[Sequence[ua.QualifiedName]], raise_on_partial_error: bool = True
-    ) -> list[list[Node] | None]:
+        self, paths: Iterable[Sequence[ua.QualifiedName]]
+    ) -> list[list[Node] | ua.UaStatusCodeError]:
         """
-        get, for each path of browse names, all nodes reached from this node by following
-        hierarchical references. A path that cannot be resolved gives None, unless
-        raise_on_partial_error is set
+        Get, for each path of browse names, all nodes reached from this node by following
+        hierarchical references, or a `UaStatusCodeError` object for a path that cannot be resolved.
         """
         bpaths = [self._browse_path(_hierarchical_path(path)) for path in paths]
         results = await self.session.translate_browsepaths_to_nodeids(bpaths)
-        if raise_on_partial_error and not all(result.StatusCode.is_good() for result in results):
-            raise ua.UaStatusCodeErrors([result.StatusCode.value for result in results])
-        return [
-            [Node(self.session, target.TargetId) for target in result.Targets] if result.StatusCode.is_good() else None
-            for result in results
-        ]
+        return [self._path_targets_or_error(result) for result in results]
+
+    def _path_targets_or_error(self, result: ua.BrowsePathResult) -> list[Node] | ua.UaStatusCodeError:
+        if not result.StatusCode.is_good():
+            return ua.UaStatusCodeError(result.StatusCode.value)
+        return [Node(self.session, target.TargetId) for target in result.Targets]
 
     def _browse_path(self, path: ua.RelativePath) -> ua.BrowsePath:
         return ua.BrowsePath(StartingNode=self.nodeid, RelativePath=path)
