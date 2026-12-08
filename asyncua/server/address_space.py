@@ -55,6 +55,7 @@ _UNSIGNED_VARIANT_TYPES = frozenset(
 )
 _NUMERIC_VARIANT_TYPES = _SIGNED_VARIANT_TYPES | _UNSIGNED_VARIANT_TYPES | {ua.VariantType.Float, ua.VariantType.Double}
 _FLOAT_VARIANT_TYPES = frozenset({ua.VariantType.Float, ua.VariantType.Double})
+_FLOAT32_MAX = 3.4028234663852886e38
 _GUESSED_VARIANT_TYPES = frozenset({ua.VariantType.Int64, ua.VariantType.Double})
 _INTEGER_BITS = {
     ua.VariantType.SByte: 8,
@@ -889,7 +890,8 @@ class MethodService:
     @staticmethod
     def _fits(value: Any, target: ua.VariantType) -> bool:
         if target in _FLOAT_VARIANT_TYPES:
-            return isinstance(value, float | int) and math.isfinite(value)
+            limit = _FLOAT32_MAX if target == ua.VariantType.Float else math.inf
+            return isinstance(value, float | int) and math.isfinite(value) and abs(value) <= limit
         if isinstance(value, float) and not value.is_integer():
             return False
         bits = _INTEGER_BITS[target]
