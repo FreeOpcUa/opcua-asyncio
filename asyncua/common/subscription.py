@@ -786,15 +786,25 @@ class Subscription:
         """
         (await self.unsubscribe_many([handle]))[0].check()
 
-    async def unsubscribe_many(self, handles: Sequence[int]) -> list[ua.StatusCode]:
+    async def unsubscribe_many(self, handles: Sequence[int | ua.UaStatusCodeError]) -> list[ua.StatusCode]:
         """
         Delete the monitored items of several handles in one request and return the status of each.
+        Takes the result of a `_many` subscribe call as is: a `UaStatusCodeError` item is skipped
+        and its own status code is returned at its position.
         """
+        valid_handles = [handle for handle in handles if isinstance(handle, int)]
+        deleted = iter(await self._delete_monitored_items(valid_handles))
+        return [
+            ua.StatusCode(handle.code) if isinstance(handle, ua.UaStatusCodeError) else next(deleted)
+            for handle in handles
+        ]
+
+    async def _delete_monitored_items(self, handles: list[int]) -> list[ua.StatusCode]:
         if not handles:
             return []
         params = ua.DeleteMonitoredItemsParameters()
         params.SubscriptionId = self._created_subscription_id()
-        params.MonitoredItemIds = list(handles)
+        params.MonitoredItemIds = handles
         try:
             results = await self.server.delete_monitored_items(params)
         except ServiceError as e:
