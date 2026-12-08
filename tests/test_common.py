@@ -824,8 +824,11 @@ async def test_get_descendant_and_translate_path(opc):
     assert [var] == await objects.translate_path(
         ua.RelativePath.from_string("/3:DescendantFolder/3:DescendantVariable")
     )
+    assert var == await objects.get_descendant_from_string("3:DescendantFolder/3:DescendantVariable")
     with pytest.raises(ua.UaStatusCodeError):
         await objects.get_descendant([ua.QualifiedName("DescendantFolder", 3), ua.QualifiedName("Missing", 3)])
+    with pytest.raises(ua.UaStatusCodeError):
+        await objects.get_descendant_from_string("3:DescendantFolder/3:Missing")
     await opc.opc.delete_nodes([var, folder])
 
 

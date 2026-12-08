@@ -580,6 +580,13 @@ class Node:
         nodes = await self.translate_path(_hierarchical_path(path))
         return nodes[0]
 
+    async def get_descendant_from_string(self, path: str) -> Node:
+        """
+        get the node at the end of a relative path given as a string, such as "0:Objects/2:MyObject"
+        """
+        nodes = await self.translate_path(ua.RelativePath.from_string(path))
+        return nodes[0]
+
     async def translate_path(self, path: ua.RelativePath) -> list[Node]:
         """
         get all nodes reached from this node by a relative path
