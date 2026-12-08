@@ -646,12 +646,13 @@ class Subscription:
         source: ua.NodeId = ua.NodeIds.Server,
         evtypes: Sequence[ua.NodeId] = (ua.NodeIds.ConditionType,),
         queuesize: int = 0,
+        where_clause_generation: bool = True,
     ) -> int:
         """
         Subscribe to the alarm and condition events of the given types that a node emits.
         Return the handle to modify or cancel the monitored item.
         """
-        return await self.subscribe_events(source, evtypes, queuesize)
+        return await self.subscribe_events(source, evtypes, queuesize, where_clause_generation)
 
     async def subscribe_alarms_and_conditions_with_filter(
         self, source: ua.NodeId, evfilter: ua.EventFilter, queuesize: int = 0

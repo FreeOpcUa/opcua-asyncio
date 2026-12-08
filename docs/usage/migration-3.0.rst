@@ -264,7 +264,7 @@ Subscriptions
     * - ``sub.subscribe_events(node, evtypes, evfilter=f)``
       - ``sub.subscribe_events_with_filter(source, evfilter, queuesize=0)``
     * - ``sub.subscribe_alarms_and_conditions(node, evtypes, evfilter)``
-      - ``subscribe_alarms_and_conditions(source, evtypes)`` and ``subscribe_alarms_and_conditions_with_filter(source, evfilter)``
+      - ``subscribe_alarms_and_conditions(source, evtypes, queuesize=0, where_clause_generation=True)`` and ``subscribe_alarms_and_conditions_with_filter(source, evfilter)``
 
 A failed item of a ``_many`` method is a ``UaStatusCodeError`` instance; its ``code`` attribute holds the status
 code:

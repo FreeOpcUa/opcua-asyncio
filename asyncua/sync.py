@@ -1596,6 +1596,7 @@ class Subscription:
         source: ua.NodeId = ua.NodeIds.Server,
         evtypes: Sequence[ua.NodeId] = (ua.NodeIds.ConditionType,),
         queuesize: int = 0,
+        where_clause_generation: bool = True,
     ) -> int: ...
 
     @syncmethod
