@@ -135,6 +135,7 @@ class Client:
         self.connection_lost_callback: Callable[[Exception], Coroutine[Any, Any, None]] | None = None
         self._policy_ids: list[ua.UserTokenPolicy] = []
         self.uaclient: UaClient = UaClient(timeout)
+        self._request_timeout = timeout
         self.uaclient.pre_request_hook = self._wait_until_ready
         self.user_certificate: x509.Certificate | None = None
         self.user_private_key: PrivateKeyTypes | None = None
@@ -981,7 +982,7 @@ class Client:
             except TimeoutError:
                 pass
         if self.uaclient.state is UaClientState.CONNECTED:
-            probe_timeout = min(self.session_timeout / 1000 / 2, self._watchdog_intervall)
+            probe_timeout = min(self.session_timeout / 1000 / 2, self._request_timeout)
             await asyncio.wait_for(self.nodes.server_state.read_value(), timeout=probe_timeout)
 
     async def _fire_connection_lost_callback(self, exc: Exception) -> None:
