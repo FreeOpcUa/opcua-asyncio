@@ -590,6 +590,18 @@ async def test_datetime_write_value(opc):
     await opc.opc.delete_nodes([v1])
 
 
+async def test_new_variable_keeps_the_dimensions_of_its_value(opc):
+    objects = opc.opc.nodes.objects
+    matrix = ua.Variant.array(ua.VariantType.Int32, [1, 2, 3, 4, 5, 6], dimensions=[2, 3])
+    var = await objects.add_variable_with_id(ua.NodeId(0, 2), ua.QualifiedName("MatrixVariable", 2), matrix)
+    stored = (await var.read_data_value()).Value
+    assert stored.Dimensions == [2, 3]
+    assert stored.is_array
+    assert stored.VariantType == ua.VariantType.Int32
+    assert stored is not matrix
+    await opc.opc.delete_nodes([var])
+
+
 async def test_read_null_array_dimensions_and_large_value_rank(opc):
     v = await opc.opc.nodes.objects.add_variable(3, "ScalarForDimensions", 1.0)
     assert [] == await v.read_array_dimensions()
