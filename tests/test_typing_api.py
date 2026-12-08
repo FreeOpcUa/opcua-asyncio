@@ -248,6 +248,7 @@ def check_event_fields(event: BaseEvent, alarm: AlarmCondition) -> None:
     assert_type(event.EventType, ua.NodeId | None)
     assert_type(event.ConditionSubClassId, list[ua.NodeId] | None)
     assert_type(Event().Severity, Any)
+    assert_type(Event(ua.NodeIds.Server).emitting_node, ua.NodeId)
     event.Severity = "high"  # type: ignore[assignment]
     assert_type(alarm.ActiveState, ua.LocalizedText | None)
     assert_type(alarm.Retain, bool | None)

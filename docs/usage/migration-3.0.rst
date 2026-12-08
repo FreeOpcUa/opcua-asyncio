@@ -334,6 +334,8 @@ Event generators and history
       - ``get_event_generator_from_event(event, emitting_node)``
     * - ``EventGenerator.init(etype)`` with any form
       - ``init(etype: ua.NodeId, ...)`` and ``init_from_event(event, ...)``
+    * - ``Event(emitting_node=2253)`` with an int
+      - ``Event(emitting_node: ua.NodeId = ua.NodeIds.Server)``
     * - ``node.read_event_history(start, end, evtypes=node_or_list)``
       - ``evtypes: Sequence[ua.NodeId]``; uses the default field set
     * - (no way to pass a filter)
