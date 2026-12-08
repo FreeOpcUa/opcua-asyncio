@@ -361,12 +361,16 @@ async def _uals() -> None:
     sys.exit(0)
 
 
+def _text(text: ua.LocalizedText) -> str:
+    return text.Text or ""
+
+
 async def _lsprint_0(node: Node, depth: int, indent: str = "") -> None:
     if not indent:
         print("{0:30} {1:25}".format("DisplayName", "NodeId"))
         print("")
     for desc in await node.get_children_descriptions():
-        print("{0}{1:30} {2:25}".format(indent, desc.DisplayName.to_string(), desc.NodeId.to_string()))
+        print("{0}{1:30} {2:25}".format(indent, _text(desc.DisplayName), desc.NodeId.to_string()))
         if depth:
             await _lsprint_0(Node(node.session, desc.NodeId), depth - 1, indent + "  ")
 
@@ -393,7 +397,7 @@ async def _lsprint_1(node: Node, depth: int, indent: str = "") -> None:
             print(
                 "{0}{1:30} {2!s:25} {3!s:25}, {4!s:3}".format(
                     indent,
-                    desc.DisplayName.to_string(),
+                    _text(desc.DisplayName),
                     desc.NodeId.to_string(),
                     desc.BrowseName.to_string(),
                     val,
@@ -403,7 +407,7 @@ async def _lsprint_1(node: Node, depth: int, indent: str = "") -> None:
             print(
                 "{0}{1:30} {2!s:25} {3!s:25}".format(
                     indent,
-                    desc.DisplayName.to_string(),
+                    _text(desc.DisplayName),
                     desc.NodeId.to_string(),
                     desc.BrowseName.to_string(),
                 )
@@ -456,7 +460,7 @@ async def _lsprint_long(pnode: Node, depth: int, indent: str = "") -> None:
             print(
                 "{0}{1:30} {2:25} {3:25} {4:10} {5!s:30} {6!s:25}".format(
                     indent,
-                    name.to_string(),
+                    _text(name),
                     node.nodeid.to_string(),
                     bname.to_string(),
                     dtype.to_string(),
@@ -465,9 +469,7 @@ async def _lsprint_long(pnode: Node, depth: int, indent: str = "") -> None:
                 )
             )
         else:
-            print(
-                "{0}{1:30} {2:25} {3:25}".format(indent, name.to_string(), bname.to_string(), node.nodeid.to_string())
-            )
+            print("{0}{1:30} {2:25} {3:25}".format(indent, _text(name), bname.to_string(), node.nodeid.to_string()))
         if depth:
             await _lsprint_long(node, depth - 1, indent + "  ")
 
@@ -517,7 +519,7 @@ def application_to_strings(app: Any) -> list[tuple[str, Any]]:
     result = [("Application URI", app.ApplicationUri)]
     optionals = [
         ("Product URI", app.ProductUri),
-        ("Application Name", app.ApplicationName.to_string()),
+        ("Application Name", _text(app.ApplicationName)),
         ("Application Type", str(app.ApplicationType)),
         ("Gateway Server URI", app.GatewayServerUri),
         ("Discovery Profile URI", app.DiscoveryProfileUri),

@@ -71,6 +71,9 @@ ua types
 
 ``Variant()`` and ``DataValue()`` still build a Null value.
 
+``LocalizedText.to_string()`` returns the ``LocalizedText(Locale=..., Text=...)`` form that ``from_string`` parses
+back; read ``.Text`` for the text alone. The ``uals`` and ``uadiscover`` tools print the text.
+
 Typed structures
 ----------------
 
