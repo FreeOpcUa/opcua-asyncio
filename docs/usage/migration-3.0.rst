@@ -116,7 +116,9 @@ The string forms ``"ns=2;s=Name"`` and ``"2:Name"`` are gone.
     await objects.add_object(idx, "MyObject")
     await objects.add_object_with_id(ua.NodeId("MyObject", 2), ua.QualifiedName("MyObject", 2))
     await obj.add_variable(idx, "Var", 1, ua.VariantType.UInt16)
+    await obj.add_variable(idx, "Array", [1, 2], varianttype=ua.VariantType.Int16)   # an Int16 array
     await obj.add_variable_with_id(nodeid, bname, ua.Variant.uint16(1))
+    await obj.add_variable_with_id(nodeid, bname, ua.Variant.array(ua.VariantType.Int16, [1, 2]))
     await obj.add_method(idx, "multiply", multiply,
                          [ua.Argument.scalar(ua.NodeIds.Int64)], [ua.Argument.scalar(ua.NodeIds.Int64)])
 
@@ -193,7 +195,7 @@ Method calls
     * - ``call_method`` returned ``None``, a value or a list
       - always a ``list`` of Python values: ``[]``, ``[x]``, ``[x, y]``
     * - ``call_method(method, ua.Variant(...))``
-      - ``call_method_with_variants(method, [ua.Variant...]) -> list[ua.Variant]``; ``call_method`` takes Python values only
+      - ``call_method_with_variants(method, [ua.Variant...]) -> list[ua.Variant]``; ``call_method`` takes Python values only. The outputs are ``Variant`` objects: read ``.Value``
     * - ``methods.call_method_full(parent, methodid, *args)``
       - ``methodid`` is a ``ua.NodeId``
     * - ``UaFile.open/read/close/write`` returned the call result
@@ -202,6 +204,11 @@ Method calls
       - returns ``tuple[ua.NodeId, int]``
 
 ``uamethod`` behaves as before; it is now typed so that the decorated function keeps its signature.
+
+.. code-block:: python
+
+    [result] = await node.call_method_with_variants(method.nodeid, [ua.Variant.int16(3), ua.Variant.int16(4)])
+    print(result.Value, result.VariantType)
 
 
 Browsing
@@ -218,7 +225,7 @@ Browsing
     * - ``node.get_child(["0:Objects", "2:MyObj"])``
       - ``node.get_descendant([ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObj", 2)])``
     * - ``node.get_child("0:Objects/2:MyObj", return_all=True)``
-      - ``node.translate_path(ua.RelativePath.from_string( "0:Objects/2:MyObj")) -> list[Node]``
+      - ``node.translate_path(ua.RelativePath.from_string("0:Objects/2:MyObj")) -> list[Node]``; the path needs no leading ``/`` (``"/0:Objects/2:MyObj"`` is the same path)
     * - ``get_children_by_path([["2:A", "2:B"]])``
       - paths are ``Sequence[ua.QualifiedName]``; ``raise_on_partial_error`` is removed: a failed path is a ``ua.UaStatusCodeError`` object in the result and never raises. ``get_descendant(path)`` raises for one path.
     * - ``get_path(as_string=True)``
@@ -290,9 +297,11 @@ Default event fields
 --------------------
 
 ``subscribe_events(source, evtypes)`` and ``read_event_history(...)`` without a filter no longer select every
-field of the event types recursively: the alarm types needed up to 123 select clauses, and open62541 servers
-refuse more than 64. The default set, built by ``events.get_default_filter_from_event_type``, selects for each
-given type and its supertypes:
+field of the event types recursively: the alarm types needed up to 123 select clauses. Some servers or server
+configurations limit the number of select clauses, and every selected field costs bandwidth in each event, so the
+default set is bounded: at most 52 select clauses for a standard alarm type. The default set, built by
+``get_default_event_filter`` (or ``events.get_default_filter_from_event_type``), selects for each given type and
+its supertypes:
 
 * the variables declared directly on the type (not object children such as ``ShelvingState``),
 * the ``Id`` of state and transition variables (``ActiveState/Id``), but no other sub-property

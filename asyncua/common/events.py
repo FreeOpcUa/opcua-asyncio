@@ -175,7 +175,7 @@ async def get_default_filter_from_event_type(
     """
     Build an event filter selecting the variables that the event types and their supertypes declare,
     plus the Id of those that are state or transition variables. Optional properties are left out,
-    except those of BaseEventType, so that a standard alarm type needs at most 64 select clauses.
+    except those of BaseEventType, so that a standard alarm type needs at most 52 select clauses.
     """
     clauses = await default_select_clauses_from_evtype(eventtypes)
     return await _event_filter(clauses, eventtypes, where_clause_generation)
