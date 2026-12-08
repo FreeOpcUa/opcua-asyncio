@@ -30,7 +30,13 @@ from asyncua.common.event_objects import (
 from asyncua.common.statemachine import State, StateMachine, Transition
 from asyncua.common.utils import Buffer
 from asyncua.server.uaprocessor import UaProcessor
-from asyncua.ua.ua_binary import nodeid_to_binary, struct_from_binary, struct_to_binary, uatcp_to_binary
+from asyncua.ua.ua_binary import (
+    nodeid_to_binary,
+    struct_from_binary,
+    struct_to_binary,
+    uatcp_to_binary,
+    variant_to_binary,
+)
 
 from .conftest import find_free_port
 
@@ -223,6 +229,42 @@ async def test_method_called_with_wrong_argument_type_is_refused(server):
     result = await call(ua.Variant.from_python("x"), ua.Variant(3, ua.VariantType.Int16), ua.Variant.from_python(2.5))
     assert result.StatusCode.is_good()
     assert called == ["x"]
+
+
+async def test_uamethod_output_follows_declared_output_argument_type(server):
+    @uamethod
+    def callback(parent):
+        return 5, 2.5, 3.0, 70000, 2.5, [1, 2], ua.Variant(7, ua.VariantType.Int32), "text"
+
+    o = server.nodes.objects
+    declared = [
+        ua.VariantType.Int16,
+        ua.VariantType.Float,
+        ua.VariantType.UInt16,
+        ua.VariantType.Int16,
+        ua.VariantType.Int16,
+        ua.VariantType.Int16,
+        ua.VariantType.Int16,
+        ua.VariantType.String,
+    ]
+    m = await o.add_method(3, "MethodWithTypedOutputs", callback, [], declared)
+    request = ua.CallMethodRequest(o.nodeid, m.nodeid, [])
+    result = (await server.iserver.isession.call([request]))[0]
+    assert result.StatusCode.is_good()
+    assert [v.VariantType for v in result.OutputArguments] == [
+        ua.VariantType.Int16,
+        ua.VariantType.Float,
+        ua.VariantType.UInt16,  # 3.0 is an exact integer
+        ua.VariantType.Int64,  # 70000 does not fit an Int16
+        ua.VariantType.Double,  # 2.5 is not an integer
+        ua.VariantType.Int64,  # arrays are left alone
+        ua.VariantType.Int32,  # explicit type other than Int64/Double is respected
+        ua.VariantType.String,
+    ]
+    assert result.OutputArguments[2].Value == 3
+    assert isinstance(result.OutputArguments[2].Value, int)
+    for v in result.OutputArguments:
+        variant_to_binary(v)
 
 
 async def test_historize_variable(server):
