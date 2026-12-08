@@ -108,7 +108,7 @@ class TestHaClient:
 
         myhandler = MySubHandler()
         sub = await ha_client.create_subscription(100, myhandler)
-        await ha_client.subscribe_data_change(sub, [node])
+        await ha_client.subscribe_data_change(sub, [node.nodeid])
 
         # the subscription is immediately available in ideal_map
         for c in ha_client.get_clients():
@@ -151,7 +151,7 @@ class TestHaClient:
         assert not monitoring
 
         # unsubscribe remove nodes from real map
-        await ha_client.unsubscribe([node])
+        await ha_client.unsubscribe([node.nodeid])
         await wait_node_in_real_map(ha_client, sub, node_str, negation=True)
 
         # delete subscription removes vs from real map
@@ -185,7 +185,7 @@ class TestHaClient:
 
         myhandler = MySubHandler()
         sub = await ha_client.create_subscription(100, myhandler)
-        await ha_client.subscribe_data_change(sub, [node])
+        await ha_client.subscribe_data_change(sub, [node.nodeid])
 
         # data collected by sub handler is correct
         await wait_sub_in_real_map(ha_client, sub)
@@ -382,7 +382,7 @@ class TestReconciliator:
         # create sub and add node to datachange
         myhandler = MySubHandler()
         sub = await ha_client.create_subscription(100, myhandler)
-        await ha_client.subscribe_data_change(sub, [node])
+        await ha_client.subscribe_data_change(sub, [node.nodeid])
         # wait for the node to appear in real map
         await wait_node_in_real_map(ha_client, sub, node_str)
 
@@ -440,17 +440,17 @@ class TestReconciliator:
         )
         mock_unsubscribe = mocker.patch.object(real_sub, "unsubscribe_many", wraps=real_sub.unsubscribe_many)
 
-        node_list = [n.nodeid.to_string() for n in srv_variables]
+        node_list = [n.nodeid for n in srv_variables]
 
         # wait for the node to appear in real map
         await ha_client.subscribe_data_change(sub, node_list)
         for n in node_list:
-            await wait_node_in_real_map(ha_client, sub, n)
+            await wait_node_in_real_map(ha_client, sub, n.to_string())
         assert mock_subscribe_data_change.call_count == 2
 
         await ha_client.unsubscribe(node_list)
         for n in node_list:
-            await wait_node_in_real_map(ha_client, sub, n, negation=True)
+            await wait_node_in_real_map(ha_client, sub, n.to_string(), negation=True)
         assert mock_unsubscribe.call_count == 2
 
         reconciliator.BATCH_MI_SIZE = 2
@@ -460,12 +460,12 @@ class TestReconciliator:
         await ha_client.subscribe_data_change(sub, node_list)
         # wait for the node to appear in real map
         for n in node_list:
-            await wait_node_in_real_map(ha_client, sub, n)
+            await wait_node_in_real_map(ha_client, sub, n.to_string())
         assert mock_subscribe_data_change.call_count == 1
 
         await ha_client.unsubscribe(node_list)
         for n in node_list:
-            await wait_node_in_real_map(ha_client, sub, n, negation=True)
+            await wait_node_in_real_map(ha_client, sub, n.to_string(), negation=True)
         assert mock_unsubscribe.call_count == 1
 
     @pytest.mark.asyncio
@@ -481,7 +481,7 @@ class TestReconciliator:
         myhandler = MySubHandler()
         sub = await ha_client.create_subscription(100, myhandler)
         node_fake = f"{node_str}0"
-        node_list = [node_str, node_fake]
+        node_list = [node.nodeid, ua.NodeId.from_string(node_fake)]
         await ha_client.subscribe_data_change(sub, node_list)
         await wait_node_in_real_map(ha_client, sub, node_str)
         reconciliator = ha_client.reconciliator
@@ -509,7 +509,7 @@ class TestReconciliator:
         node_str = node.nodeid.to_string()
         myhandler = MySubHandler()
         sub = await ha_client.create_subscription(100, myhandler)
-        await ha_client.subscribe_data_change(sub, [node])
+        await ha_client.subscribe_data_change(sub, [node.nodeid])
         await wait_node_in_real_map(ha_client, sub, node_str)
 
         target = next(iter(ha_client.get_clients()))
