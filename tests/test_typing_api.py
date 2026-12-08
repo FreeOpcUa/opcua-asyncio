@@ -83,6 +83,7 @@ async def check_subscription_signatures(sub: Subscription, node: Node) -> None:
     assert_type(await sub.subscribe_events(ua.NodeIds.Server, [ua.NodeIds.BaseEventType]), int)
     assert_type(await sub.subscribe_events_with_filter(ua.NodeIds.Server, evfilter), int)
     assert_type(await sub.subscribe_alarms_and_conditions(ua.NodeIds.Server, [ua.NodeIds.AlarmConditionType]), int)
+    assert_type(await sub.subscribe_alarms_and_conditions(where_clause_generation=False), int)
     assert_type(await sub.subscribe_alarms_and_conditions_with_filter(ua.NodeIds.Server, evfilter), int)
     assert_type(await events.get_filter_from_event_type([node]), ua.EventFilter)
     assert_type(await events.get_default_filter_from_event_type([node]), ua.EventFilter)
