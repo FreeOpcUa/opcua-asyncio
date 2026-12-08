@@ -33,16 +33,12 @@ class Event:
     add properties using the add_property method!!!
     """
 
-    def __init__(self, emitting_node: ua.NodeId | int = ua.ObjectIds.Server) -> None:
+    def __init__(self, emitting_node: ua.NodeId = ua.NodeIds.Server) -> None:
         self.server_handle: int | None = None
         self.select_clauses: list[ua.SimpleAttributeOperand] | None = None
         self.event_fields: list[ua.Variant] | None = None
         self.data_types: dict[str, ua.VariantType] = {}
-        self.emitting_node: ua.NodeId
-        if isinstance(emitting_node, ua.NodeId):
-            self.emitting_node = emitting_node
-        else:
-            self.emitting_node = ua.NodeId.numeric(emitting_node)
+        self.emitting_node: ua.NodeId = emitting_node
         # save current attributes
         self.internal_properties: list[str] = [*self.__dict__.keys(), "internal_properties"]
 
