@@ -6,7 +6,8 @@ from unittest.mock import patch
 
 import pytest
 
-from asyncua.tools import uacall, uaclient, uadiscover, uahistoryread, uals, uaread, uawrite
+from asyncua import Server
+from asyncua.tools import _lsprint_0, uacall, uaclient, uadiscover, uahistoryread, uals, uaread, uawrite
 
 ROOT_NODE = "i=85"
 RW_NODE = "i=3078"
@@ -56,3 +57,12 @@ def test_cli_tools_which_require_sigint(running_server):
             # we consider there's no error if the process is still alive
             proc.communicate(timeout=2)
         proc.send_signal(signal.SIGINT)
+
+
+async def test_uals_prints_the_display_name_text(capsys):
+    server = Server()
+    await server.init()
+    await _lsprint_0(server.nodes.root, 0)
+    out = capsys.readouterr().out
+    assert "Objects " in out
+    assert "LocalizedText" not in out
