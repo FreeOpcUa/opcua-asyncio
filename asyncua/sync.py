@@ -593,6 +593,14 @@ class Client:
     def try_write_values(self, nodes: Sequence[SyncNode], values: Iterable[Any]) -> list[ua.StatusCode]: ...
 
     @syncmethod
+    def write_data_values(self, nodes: Sequence[SyncNode], values: Sequence[ua.DataValue]) -> None: ...
+
+    @syncmethod
+    def try_write_data_values(
+        self, nodes: Sequence[SyncNode], values: Sequence[ua.DataValue]
+    ) -> list[ua.StatusCode]: ...
+
+    @syncmethod
     def browse_nodes(self, nodes: Sequence[SyncNode]) -> list[tuple[SyncNode, ua.BrowseResult]]: ...
 
     @syncmethod

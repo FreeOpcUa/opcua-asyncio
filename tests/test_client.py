@@ -138,6 +138,33 @@ async def test_multiple_read_and_write_value(server, client):
     ]
 
 
+async def test_write_data_values_keeps_the_variant_type(server, client):
+    folder = await server.nodes.objects.add_folder(3, "Write_data_values_test")
+    int16 = await folder.add_variable(3, "int16", 1, ua.VariantType.Int16)
+    await int16.set_writable()
+    with pytest.raises(ua.uaerrors.BadTypeMismatch):
+        await client.write_values([int16], [4])
+    await client.write_data_values([client.get_node(int16.nodeid)], [ua.DataValue(ua.Variant.int16(4))])
+    assert await int16.read_value() == 4
+    await server.delete_nodes([folder], recursive=True)
+
+
+async def test_try_write_data_values_returns_a_status_per_item(server, client):
+    folder = await server.nodes.objects.add_folder(3, "Try_write_data_values_test")
+    writable = await folder.add_variable(3, "writable", 1, ua.VariantType.Int16)
+    await writable.set_writable()
+    read_only = await folder.add_variable(3, "read_only", 1, ua.VariantType.Int16)
+    dvs = [ua.DataValue(ua.Variant.int16(7)), ua.DataValue(ua.Variant.int16(8))]
+
+    with pytest.raises(ua.uaerrors.BadNotWritable):
+        await client.write_data_values([writable, read_only], dvs)
+    results = await client.try_write_data_values([writable, read_only], dvs)
+
+    assert results == [ua.StatusCode.Good, ua.StatusCode.BadNotWritable]
+    assert await writable.read_value() == 7
+    await server.delete_nodes([folder], recursive=True)
+
+
 async def test_read_value_respects_the_access_levels(server, client):
     f = await server.nodes.objects.add_folder(3, "read_value_respects_the_access_levels")
     write_only = await f.add_variable(3, "write_only", 1)

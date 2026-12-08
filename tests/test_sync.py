@@ -206,6 +206,9 @@ def test_sync_write_values(client: Client):
     rets = client.try_write_values([myvar], [5])
     assert rets == [ua.StatusCode(value=ua.StatusCodes.Good)]
     assert myvar.read_value() == 5
+    client.write_data_values([myvar], [ua.DataValue(ua.Variant.int64(6))])
+    assert myvar.read_value() == 6
+    assert client.try_write_data_values([myvar], [ua.DataValue(ua.Variant.int64(7))]) == [ua.StatusCode.Good]
 
 
 def test_sync_client_browse_nodes(client: Client, idx):

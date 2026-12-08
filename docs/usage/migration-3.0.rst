@@ -347,6 +347,8 @@ Client and Server
       - a ``ua.UaStatusCodeError`` object in that position
     * - ``client.write_values(nodes, values, raise_on_partial_error=True)``
       - ``write_values(nodes, values) -> None`` raises on a bad status; ``try_write_values(nodes, values) -> list[ua.StatusCode]`` never raises for a bad item
+    * - ``client.write_values(nodes, [ua.DataValue(...)])``
+      - ``write_data_values(nodes, datavalues) -> None`` and ``try_write_data_values(nodes, datavalues) -> list[ua.StatusCode]`` write the ``DataValue`` objects as given, so each value keeps its ``VariantType`` (a plain ``int`` passed to ``write_values`` is sent as ``Int64``, which a server rejects for an ``Int16`` node)
     * - generator passed to ``register_nodes``, ``browse_nodes``, ``delete_nodes``, ``read_values``
       - a ``Sequence`` (list or tuple); a generator gave an empty or partial result
     * - ``server.write_attribute_value(...)`` ignored a failed write

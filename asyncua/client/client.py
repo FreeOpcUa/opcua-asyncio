@@ -1541,9 +1541,22 @@ class Client:
         """
         Write values to multiple nodes in one ua call and return the status of each write.
         """
-        nodeids = [node.nodeid for node in nodes]
         dvs = [ua.DataValue.from_python(val, source_timestamp=datetime.now(UTC)) for val in values]
-        return await self.uaclient.write_attributes(nodeids, dvs, ua.AttributeIds.Value)
+        return await self.try_write_data_values(nodes, dvs)
+
+    async def write_data_values(self, nodes: Sequence[Node], values: Sequence[ua.DataValue]) -> None:
+        """
+        Write DataValues as given to multiple nodes in one ua call; raise `UaStatusCodeError` if any write failed.
+        """
+        for result in await self.try_write_data_values(nodes, values):
+            result.check()
+
+    async def try_write_data_values(self, nodes: Sequence[Node], values: Sequence[ua.DataValue]) -> list[ua.StatusCode]:
+        """
+        Write DataValues as given to multiple nodes in one ua call and return the status of each write.
+        """
+        nodeids = [node.nodeid for node in nodes]
+        return await self.uaclient.write_attributes(nodeids, list(values), ua.AttributeIds.Value)
 
     get_values = read_values  # legacy compatibility
     set_values = write_values  # legacy compatibility
