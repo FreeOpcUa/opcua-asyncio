@@ -4,6 +4,8 @@ import struct
 import pytest
 
 from asyncua import Client, Server, ua
+from asyncua.client.ua_client import UaClientState
+from asyncua.common.methods import uamethod
 from asyncua.ua.uaerrors import BadMaxConnectionsReached, BadSessionNotActivated
 
 from .conftest import find_free_port, port_num
@@ -127,3 +129,21 @@ async def test_session_watchdog():
         server_time_node = client.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
         await server_time_node.read_value()
     await client.disconnect()
+
+
+async def test_method_call_longer_than_watchdog_interval_keeps_the_connection():
+    @uamethod
+    async def slow(parent: ua.NodeId) -> None:
+        await asyncio.sleep(1.5)
+
+    port = find_free_port()
+    srv = Server()
+    await srv.init()
+    srv.set_endpoint(f"opc.tcp://127.0.0.1:{port}")
+    method = await srv.nodes.objects.add_method(2, "slow", slow)
+    async with srv:
+        async with Client(f"opc.tcp://127.0.0.1:{port}", timeout=3, watchdog_intervall=0.3) as client:
+            await client.nodes.objects.call_method(method.nodeid)
+            await asyncio.sleep(0.5)
+            assert client.uaclient.state is UaClientState.CONNECTED
+            assert await client.nodes.server_state.read_value() == ua.ServerState.Running
