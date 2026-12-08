@@ -273,6 +273,10 @@ code:
 A subscription handler passed to ``Server.create_subscription`` is typed with the ``SubscriptionHandler``
 protocol, as on ``Client``.
 
+``HaClient.subscribe_data_change(sub_name, nodeids)`` and ``HaClient.unsubscribe(nodeids)`` take a
+``Sequence[ua.NodeId]``; they took nodes or node id strings before. Pass ``[node.nodeid]`` for a node and
+``[ua.NodeId.from_string(s)]`` for a string.
+
 
 Events
 ======

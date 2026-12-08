@@ -1,7 +1,7 @@
 import asyncio
 import inspect
 import logging
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 from functools import partial
@@ -10,7 +10,7 @@ from typing import Any
 
 from sortedcontainers import SortedDict  # type: ignore
 
-from asyncua import Client, Node, ua
+from asyncua import Client, ua
 from asyncua.client.ua_client import UaClientState
 from asyncua.common.subscription import SubscriptionHandler
 from asyncua.ua.uaerrors import BadSessionClosed, BadSessionNotActivated
@@ -264,13 +264,12 @@ class HaClient:
     async def subscribe_data_change(
         self,
         sub_name: str,
-        nodes: Iterable[Node] | Iterable[str],
+        nodeids: Sequence[ua.NodeId],
         attr: ua.AttributeIds = ua.AttributeIds.Value,
         queuesize: int = 0,
     ) -> None:
         async with self._ideal_map_lock:
-            # FIXME: nodeid can be None
-            nodes = [n.nodeid.to_string() if isinstance(n, Node) else n for n in nodes]
+            nodes = [nodeid.to_string() for nodeid in nodeids]
             for url in self.urls:
                 vs = self.ideal_map[url].get(sub_name)
                 if not vs:
@@ -317,13 +316,12 @@ class HaClient:
             reconnect_request_timeout=self._config.request_timeout,
         )
 
-    async def unsubscribe(self, nodes: Iterable[Node] | Iterable[str]) -> None:
+    async def unsubscribe(self, nodeids: Sequence[ua.NodeId]) -> None:
         async with self._ideal_map_lock:
             sub_to_nodes = {}
             first_url = self.urls[0]
+            node_set = {nodeid.to_string() for nodeid in nodeids}
             for sub_name, vs in self.ideal_map[first_url].items():
-                # FIXME: nodeid can be None
-                node_set = {n.nodeid.to_string() if isinstance(n, Node) else n for n in nodes}
                 to_del = node_set & vs.get_nodes()
                 if to_del:
                     sub_to_nodes[sub_name] = to_del

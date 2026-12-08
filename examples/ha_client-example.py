@@ -85,7 +85,7 @@ async def main() -> None:
 
         # subscribe to two nodes
         sub1 = await ha.create_subscription(publish_interval, handler)
-        await ha.subscribe_data_change(sub1, [node])
+        await ha.subscribe_data_change(sub1, [node.nodeid])
 
         # Watch the debug log and check what's happening in the background.
         # A basic check could be to `iptables -A OUTPUT -p tcp --dport 4840 -j DROP`
