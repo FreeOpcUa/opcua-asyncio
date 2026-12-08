@@ -35,7 +35,7 @@ class HelloServer:
             await self.server.nodes.base_object_type.get_child(ua.QualifiedName("WwMachineType", 4)),
             bname=ua.QualifiedName("test_Server_OPC_UA"),
             dname=ua.LocalizedText("Planing Machine"),
-            idx=4,
+            ns=4,
             instantiate_optional=False,
         )
 

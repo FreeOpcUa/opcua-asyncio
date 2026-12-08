@@ -130,7 +130,7 @@ The string forms ``"ns=2;s=Name"`` and ``"2:Name"`` are gone.
     * - ``add_method(*args)`` with ``VariantType``, classes, nodes
       - ``add_method(ns, name, callback, inputs: Sequence[Argument]=(), outputs: Sequence[Argument]=())`` and ``add_method_with_id``
     * - ``manage_nodes.create_x(parent, nodeid, bname, ...)``
-      - ``create_x(parent, ns, name, ...)`` and ``create_x_with_id``; ``create_encoding(parent, nodeid, qname)`` keeps one form
+      - ``create_x(parent, ns, name, ...)`` and ``create_x_with_id``; ``create_encoding(parent, nodeid, bname)`` keeps one form
     * - ``new_struct(server, idx, name, fields)`` with a NodeId or ``QualifiedName``
       - ``new_struct(server, ns, name, fields, is_union=False)`` and ``new_struct_with_id(server, nodeid, bname, fields)``
     * - ``new_enum(server, idx, name, values)``
@@ -146,7 +146,9 @@ The string forms ``"ns=2;s=Name"`` and ``"2:Name"`` are gone.
     * - ``set_modelling_rule(None)``
       - ``remove_modelling_rule()``; ``set_modelling_rule(mandatory: bool)`` raises ``TypeError`` for a value that is not a ``bool`` (``None`` set Optional before)
     * - ``Server.create_custom_object_type(idx, "2:Name", basetype=58)`` (any ``create_custom_*_type``)
-      - ``create_custom_object_type(idx, "Name", basetype=ua.NodeIds.BaseObjectType)``; the name is plain, the base type a ``NodeId``, a property datatype in the tuples a ``NodeId``, and method tuples are ``(name, callback, [Argument], [Argument])``
+      - ``create_custom_object_type(ns, "Name", basetype=ua.NodeIds.BaseObjectType)``; the name is plain, the base type a ``NodeId``, a property datatype in the tuples a ``NodeId``, and method tuples are ``(name, callback, [Argument], [Argument])``
+    * - namespace index parameter ``idx``, browse name parameter ``qname`` or ``browsename``
+      - ``ns`` and ``bname``, as in node creation: ``create_custom_*_type(ns, ...)``, ``instantiate(..., ns=0)``, ``create_data_type_with_id(parent, nodeid, bname)``, ``create_encoding(parent, nodeid, bname)``, ``ua_utils.is_child_present(node, bname)``. Only calls by keyword change.
 
 
 Values

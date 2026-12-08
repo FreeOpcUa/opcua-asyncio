@@ -292,7 +292,7 @@ class PubSubConnection(PubSubInformationModel):
         objs = await instantiate(
             parent_pubsub,
             con_type,
-            idx=1,
+            ns=1,
             bname=browse_name(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
@@ -315,7 +315,7 @@ class PubSubConnection(PubSubInformationModel):
         await instantiate(
             con_var,
             server.get_node(object_type_id),
-            idx=1,
+            ns=1,
             bname=QualifiedName("Address", 0),
             dname=LocalizedText("Address"),
         )
@@ -325,7 +325,7 @@ class PubSubConnection(PubSubInformationModel):
         meth = await instantiate(
             con_var,
             server.get_node(NodeIds.PubSubConnectionType_AddReaderGroup),
-            idx=1,
+            ns=1,
             bname=QualifiedName("AddReaderGroup", 0),
             dname=LocalizedText("AddReaderGroup"),
         )
@@ -333,7 +333,7 @@ class PubSubConnection(PubSubInformationModel):
         meth = await instantiate(
             con_var,
             server.get_node(NodeIds.PubSubConnectionType_AddWriterGroup),
-            idx=1,
+            ns=1,
             bname=QualifiedName("AddWriterGroup", 0),
             dname=LocalizedText("AddWriterGroup"),
         )
@@ -341,7 +341,7 @@ class PubSubConnection(PubSubInformationModel):
         meth = await instantiate(
             con_var,
             server.get_node(NodeIds.PubSubConnectionType_RemoveGroup),
-            idx=1,
+            ns=1,
             bname=QualifiedName("RemoveGroup", 0),
             dname=LocalizedText("RemoveGroup"),
         )
