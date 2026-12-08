@@ -180,6 +180,16 @@ Values
 
 Passing a ``ua.DataValue`` to ``write_value`` raises ``UaError``: use ``write_data_value``.
 
+A Python value keeps an explicit type when it is built with one of the ``ua`` scalar classes, wherever Python
+values are taken (``write_value``, ``write_values``, ``call_method``, ``add_variable``, ``Variant.from_python``)::
+
+    await node.write_value(ua.Int16(3))
+    await client.write_values(nodes, [ua.Int16(1), ua.Double(2.5)])
+    outputs = await obj.call_method(method_id, ua.Int16(3), ua.Float(1.5))
+
+A plain ``int`` is sent as Int64 and a plain ``float`` as Double. Type checkers read ``ua.Int16`` and the other scalar
+classes as ``int``, ``float``, ``str`` or ``bytes``.
+
 
 Method calls
 ============
