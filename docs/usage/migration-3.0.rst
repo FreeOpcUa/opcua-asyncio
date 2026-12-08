@@ -369,6 +369,8 @@ Client and Server
       - both listeners are called
     * - ``client.set_values(...)`` returned the statuses
       - returns ``None``, like ``write_values``
+    * - ``server.historize_node_data_change(node_or_list)``, same for ``dehistorize_node_data_change``, ``historize_node_event``, ``dehistorize_node_event``
+      - take one ``Node``; loop over several nodes
 
 .. code-block:: python
 

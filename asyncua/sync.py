@@ -1048,25 +1048,19 @@ class Server:
 
     @syncmethod
     def historize_node_data_change(
-        self,
-        node: SyncNode | list[SyncNode] | tuple[SyncNode, ...],
-        period: timedelta | None = timedelta(days=7),
-        count: int = 0,
+        self, node: SyncNode, period: timedelta | None = timedelta(days=7), count: int = 0
     ) -> None: ...
 
     @syncmethod
-    def dehistorize_node_data_change(self, node: SyncNode | list[SyncNode] | tuple[SyncNode, ...]) -> None: ...
+    def dehistorize_node_data_change(self, node: SyncNode) -> None: ...
 
     @syncmethod
     def historize_node_event(
-        self,
-        node: SyncNode | list[SyncNode] | tuple[SyncNode, ...],
-        period: timedelta | None = timedelta(days=7),
-        count: int = 0,
+        self, node: SyncNode, period: timedelta | None = timedelta(days=7), count: int = 0
     ) -> None: ...
 
     @syncmethod
-    def dehistorize_node_event(self, node: SyncNode | list[SyncNode] | tuple[SyncNode, ...]) -> None: ...
+    def dehistorize_node_event(self, node: SyncNode) -> None: ...
 
     def subscribe_server_callback(self, event: CallbackType, handle: Callable[..., Any]) -> None:
         self.aio_obj.subscribe_server_callback(event, handle)

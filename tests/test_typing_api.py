@@ -129,6 +129,8 @@ async def check_server_signatures(server: Server, node: Node, event: BaseEvent) 
     assert_type(await server.write_attribute_value(ua.NodeIds.Server, datavalue), None)
     assert_type(await server.delete_nodes([node]), tuple[list[Node], list[ua.StatusCode]])
     assert_type(await server.get_event_filter([ua.NodeIds.BaseEventType]), ua.EventFilter)
+    assert_type(await server.historize_node_data_change(node, period=None), None)
+    assert_type(await server.dehistorize_node_event(node), None)
     assert_type(await server.get_default_event_filter([ua.NodeIds.BaseEventType]), ua.EventFilter)
     assert_type(await node.read_event_history_with_filter(ua.EventFilter()), list[Event])
 

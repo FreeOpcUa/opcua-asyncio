@@ -859,48 +859,36 @@ class Server:
         return await delete_nodes(self.iserver.isession, nodes, recursive)
 
     async def historize_node_data_change(
-        self, node: Node | list[Node] | tuple[Node, ...], period: timedelta | None = timedelta(days=7), count: int = 0
+        self, node: Node, period: timedelta | None = timedelta(days=7), count: int = 0
     ) -> None:
         """
-        Start historizing supplied nodes; see history module
-        :param node: node or list of nodes that can be historized (variables/properties)
+        Start historizing the value of a variable or property; see history module
         :param period: time delta to store the history; older data will be deleted from the storage
         :param count: number of changes to store in the history
         """
-        nodes = node if isinstance(node, list | tuple) else [node]
-        for n in nodes:
-            await self.iserver.enable_history_data_change(n, period, count)
+        await self.iserver.enable_history_data_change(node, period, count)
 
-    async def dehistorize_node_data_change(self, node: Node | list[Node] | tuple[Node, ...]) -> None:
+    async def dehistorize_node_data_change(self, node: Node) -> None:
         """
-        Stop historizing supplied nodes; see history module
-        :param node: node or list of nodes that can be historized (UA variables/properties)
+        Stop historizing the value of a variable or property; see history module
         """
-        nodes = node if isinstance(node, list | tuple) else [node]
-        for n in nodes:
-            await self.iserver.disable_history_data_change(n)
+        await self.iserver.disable_history_data_change(node)
 
     async def historize_node_event(
-        self, node: Node | list[Node] | tuple[Node, ...], period: timedelta | None = timedelta(days=7), count: int = 0
+        self, node: Node, period: timedelta | None = timedelta(days=7), count: int = 0
     ) -> None:
         """
-        Start historizing events from node (typically a UA object); see history module
-        :param node: node or list of nodes that can be historized (UA objects)
+        Start historizing the events a node (typically a UA object) emits; see history module
         :param period: time delta to store the history; older data will be deleted from the storage
         :param count: number of events to store in the history
         """
-        nodes = node if isinstance(node, list | tuple) else [node]
-        for n in nodes:
-            await self.iserver.enable_history_event(n, period, count)
+        await self.iserver.enable_history_event(node, period, count)
 
-    async def dehistorize_node_event(self, node: Node | list[Node] | tuple[Node, ...]) -> None:
+    async def dehistorize_node_event(self, node: Node) -> None:
         """
-        Stop historizing events from node (typically a UA object); see history module
-        :param node: node or list of nodes that can be historized (UA objects)
+        Stop historizing the events a node (typically a UA object) emits; see history module
         """
-        nodes = node if isinstance(node, list | tuple) else [node]
-        for n in nodes:
-            await self.iserver.disable_history_event(n)
+        await self.iserver.disable_history_event(node)
 
     def subscribe_server_callback(self, event: CallbackType, handle: Callable[..., Any]) -> None:
         self.iserver.subscribe_server_callback(event, handle)
