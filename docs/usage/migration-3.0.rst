@@ -215,7 +215,7 @@ Browsing
     * - ``node.get_child("0:Objects/2:MyObj", return_all=True)``
       - ``node.translate_path(ua.RelativePath.from_string( "0:Objects/2:MyObj")) -> list[Node]``
     * - ``get_children_by_path([["2:A", "2:B"]])``
-      - paths are ``Sequence[ua.QualifiedName]``; a failed path is ``None`` in the result
+      - paths are ``Sequence[ua.QualifiedName]``; ``raise_on_partial_error`` is removed: a failed path is a ``ua.UaStatusCodeError`` object in the result and never raises. ``get_descendant(path)`` raises for one path.
     * - ``get_path(as_string=True)``
       - ``get_path(max_length=20) -> list[Node]``; build strings from ``read_browse_name()``
     * - ``get_children(refs=ua.ObjectIds.HasComponent)``, same for ``get_references``, ``get_referenced_nodes``, ``get_children_descriptions``

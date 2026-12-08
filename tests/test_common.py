@@ -558,21 +558,6 @@ async def test_get_children_by_path(opc):
     correct = opc.opc.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
     assert len(server_time_nodes) == 1
     assert server_time_nodes[0] == correct
-    with pytest.raises(ua.UaStatusCodeError) as e:
-        await root.get_children_by_path(
-            [
-                [
-                    ua.QualifiedName("Objects"),
-                    ua.QualifiedName("Server"),
-                    ua.QualifiedName("ServerStatus"),
-                    ua.QualifiedName("CurrentTime"),
-                ],
-                [ua.QualifiedName("Objects"), ua.QualifiedName("Unknown")],
-            ]
-        )
-    assert e.type == ua.UaStatusCodeErrors
-    assert e.value.codes == [ua.StatusCodes.Good, ua.StatusCodes.BadNoMatch]
-    assert e.value.code == ua.StatusCodes.BadNoMatch
     [server_time_nodes, unknown] = await root.get_children_by_path(
         [
             [
@@ -582,12 +567,10 @@ async def test_get_children_by_path(opc):
                 ua.QualifiedName("CurrentTime"),
             ],
             [ua.QualifiedName("Objects"), ua.QualifiedName("Unknown")],
-        ],
-        raise_on_partial_error=False,
+        ]
     )
-    assert len(server_time_nodes) == 1
-    assert server_time_nodes[0] == correct
-    assert unknown is None
+    assert server_time_nodes == [correct]
+    assert isinstance(unknown, ua.uaerrors.BadNoMatch)
 
 
 async def test_datetime_read_value(opc):

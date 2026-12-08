@@ -1211,8 +1211,8 @@ class SyncNode:
 
     @syncmethod
     def get_children_by_path(
-        self, paths: Iterable[Sequence[ua.QualifiedName]], raise_on_partial_error: bool = True
-    ) -> list[list[SyncNode] | None]: ...
+        self, paths: Iterable[Sequence[ua.QualifiedName]]
+    ) -> list[list[SyncNode] | ua.UaStatusCodeError]: ...
 
     @syncmethod
     def read_raw_history(
