@@ -475,6 +475,24 @@ async def test_raw_dataset_status_is_status_code():
     assert values[0].StatusCode.is_good()
 
 
+async def test_raw_dataset_values_keep_the_field_type() -> None:
+    dataset = DataSetMeta.Create(String("Raw"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Byte"), VariantType.Byte))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("UInt16"), VariantType.UInt16))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Float"), VariantType.Float))
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(1)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(1),
+        meta=dataset,
+    )
+    header = UadpDataSetMessageHeader(Status=UInt16(0))
+    raw = UadpDataSetRaw(header, struct.pack("<BHf", 7, 513, 1.5))
+    values = reader._datavalues_from_raw(raw, header)
+    assert [v.Value.Value for v in values] == [7, 513, 1.5]
+    assert [v.Value.VariantType for v in values] == [VariantType.Byte, VariantType.UInt16, VariantType.Float]
+
+
 def test_dataset_add_array_declares_a_one_dimensional_field() -> None:
     dataset = DataSetMeta.Create(String("Arrays"))
 
