@@ -49,20 +49,6 @@ def _history_data(result: ua.HistoryReadResult, expected: type[_HistoryT]) -> _H
     raise ua.UaError(f"Expected {expected.__name__} in the history read result, got {data!r}")
 
 
-def _hierarchical_path(path: Sequence[ua.QualifiedName]) -> ua.RelativePath:
-    return ua.RelativePath(
-        Elements=[
-            ua.RelativePathElement(
-                ReferenceTypeId=ua.NodeIds.HierarchicalReferences,
-                IsInverse=False,
-                IncludeSubtypes=True,
-                TargetName=name,
-            )
-            for name in path
-        ]
-    )
-
-
 def _wrap_signed(value: int, variant_type: ua.VariantType) -> int:
     bits = _SIGNED_INTEGER_BITS.get(variant_type)
     if bits is None:
@@ -577,7 +563,7 @@ class Node:
         """
         get the node at the end of a path of browse names, following hierarchical references
         """
-        nodes = await self.translate_path(_hierarchical_path(path))
+        nodes = await self.translate_path(ua.RelativePath.from_browse_names(path))
         return nodes[0]
 
     async def get_descendant_from_string(self, path: str) -> Node:
@@ -603,7 +589,7 @@ class Node:
         Get, for each path of browse names, all nodes reached from this node by following
         hierarchical references, or a `UaStatusCodeError` object for a path that cannot be resolved.
         """
-        bpaths = [self._browse_path(_hierarchical_path(path)) for path in paths]
+        bpaths = [self._browse_path(ua.RelativePath.from_browse_names(path)) for path in paths]
         results = await self.session.translate_browsepaths_to_nodeids(bpaths)
         return [self._path_targets_or_error(result) for result in results]
 

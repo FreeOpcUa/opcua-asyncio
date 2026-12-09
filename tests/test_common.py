@@ -832,6 +832,17 @@ async def test_get_descendant_and_translate_path(opc):
     await opc.opc.delete_nodes([var, folder])
 
 
+async def test_get_descendant_with_reserved_characters(opc):
+    objects = opc.opc.nodes.objects
+    folder = await objects.add_folder(3, "Reserved/Folder")
+    var = await folder.add_variable(3, "Reserved.<Var>:#!&", 1)
+    found = await objects.get_descendant(
+        [ua.QualifiedName("Reserved/Folder", 3), ua.QualifiedName("Reserved.<Var>:#!&", 3)]
+    )
+    assert var == found
+    await opc.opc.delete_nodes([var, folder])
+
+
 async def test_get_node_children_returns_new_list(opc):
     folder = await opc.opc.nodes.objects.add_folder(3, "ChildrenListFolder")
     sub = await folder.add_folder(3, "ChildrenListSub")

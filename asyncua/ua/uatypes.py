@@ -911,6 +911,23 @@ class RelativePath:
 
         return RelativePathFormatter.parse(string).build()
 
+    @staticmethod
+    def from_browse_names(names: Sequence[QualifiedName]) -> RelativePath:
+        """
+        Build a path through the given browse names, following forward hierarchical references and their subtypes.
+        """
+        return RelativePath(
+            Elements=[
+                RelativePathElement(
+                    ReferenceTypeId=NodeId(ObjectIds.HierarchicalReferences),
+                    IsInverse=False,
+                    IncludeSubtypes=True,
+                    TargetName=name,
+                )
+                for name in names
+            ]
+        )
+
     def to_string(self) -> str:
         from asyncua.ua.relative_path import RelativePathFormatter
 
