@@ -139,7 +139,7 @@ class DataSetReader(PubSubInformationModel):
         queue_name: String | None = None,
         metadata_queue_name: String | None = None,
         qos: BrokerTransportQualityOfService = BrokerTransportQualityOfService.NotSpecified,
-    ):
+    ) -> Self:
         """
         Create a DataSetReader for JSON
         publisher_id: PublisherId of the publisher as Variant, the publisher id of JSON messages is a string
