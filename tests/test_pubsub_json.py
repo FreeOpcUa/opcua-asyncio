@@ -485,8 +485,10 @@ class Sink:
         self.event = asyncio.Event()
 
     async def on_dataset_received(self, meta: pubsub.DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
-        for f in fields:
-            self.values[f.Name] = f.Value
+        for field in fields:
+            if field.Name is None:
+                raise ValueError("Received DataSet field has no name")
+            self.values[str(field.Name)] = field.Value
         self.event.set()
 
     async def on_state_change(self, meta: pubsub.DataSetMeta, state: ua.PubSubState) -> None:
