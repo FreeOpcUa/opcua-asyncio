@@ -173,3 +173,9 @@ def test_relative_path_with_empty_last_target_name_is_encodable():
     assert path.Elements[1].TargetName == QualifiedName()
     assert path.to_string() == "/2:A/"
     assert struct_from_binary(RelativePath, Buffer(struct_to_binary(path))) == path
+
+
+def test_relative_path_from_browse_names():
+    names = [QualifiedName("A", 2), QualifiedName("B", 2)]
+    assert RelativePath.from_browse_names(names) == RelativePath.from_string("2:A/2:B")
+    assert RelativePath.from_browse_names([QualifiedName("a/b.c&d", 2)]) == RelativePath.from_string("2:a&/b&.c&&d")
