@@ -169,7 +169,11 @@ async def test_delete_nodes(opc):
     with pytest.raises(ua.UaStatusCodeError):
         await var.write_value(7.8)
     with pytest.raises(ua.UaStatusCodeError):
-        await obj.get_descendant([ua.QualifiedName("FolderToDelete", 2), ua.QualifiedName("VarToDelete", 2)])
+        await obj.get_descendant(
+            ua.RelativePath.from_browse_names(
+                [ua.QualifiedName("FolderToDelete", 2), ua.QualifiedName("VarToDelete", 2)]
+            )
+        )
     childs = await fold.get_children()
     assert var not in childs
     await opc.opc.delete_nodes([fold])
@@ -242,7 +246,11 @@ async def test_delete_nodes_recursive(opc):
     with pytest.raises(ua.UaStatusCodeError):
         await var.write_value(7.8)
     with pytest.raises(ua.UaStatusCodeError):
-        await obj.get_descendant([ua.QualifiedName("FolderToDelete", 2), ua.QualifiedName("VarToDelete", 2)])
+        await obj.get_descendant(
+            ua.RelativePath.from_browse_names(
+                [ua.QualifiedName("FolderToDelete", 2), ua.QualifiedName("VarToDelete", 2)]
+            )
+        )
 
 
 async def test_delete_nodes_recursive2(opc):
@@ -524,7 +532,9 @@ async def test_non_existing_path(opc):
     root = opc.opc.nodes.root
     with pytest.raises(ua.UaStatusCodeError):
         await root.get_descendant(
-            [ua.QualifiedName("Objects", 0), ua.QualifiedName("Server", 0), ua.QualifiedName("nonexistingnode", 0)]
+            ua.RelativePath.from_browse_names(
+                [ua.QualifiedName("Objects", 0), ua.QualifiedName("Server", 0), ua.QualifiedName("nonexistingnode", 0)]
+            )
         )
 
 
@@ -545,29 +555,13 @@ async def test_get_node_by_nodeid(opc):
 
 async def test_get_children_by_path(opc):
     root = opc.opc.nodes.root
-    [server_time_nodes] = await root.get_children_by_path(
-        [
-            [
-                ua.QualifiedName("Objects"),
-                ua.QualifiedName("Server"),
-                ua.QualifiedName("ServerStatus"),
-                ua.QualifiedName("CurrentTime"),
-            ]
-        ]
-    )
+    current_time = ua.RelativePath.from_string("0:Objects/0:Server/0:ServerStatus/0:CurrentTime")
+    [server_time_nodes] = await root.get_children_by_path([current_time])
     correct = opc.opc.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
     assert len(server_time_nodes) == 1
     assert server_time_nodes[0] == correct
     [server_time_nodes, unknown] = await root.get_children_by_path(
-        [
-            [
-                ua.QualifiedName("Objects"),
-                ua.QualifiedName("Server"),
-                ua.QualifiedName("ServerStatus"),
-                ua.QualifiedName("CurrentTime"),
-            ],
-            [ua.QualifiedName("Objects"), ua.QualifiedName("Unknown")],
-        ]
+        [current_time, ua.RelativePath.from_string("0:Objects/0:Unknown")]
     )
     assert server_time_nodes == [correct]
     assert isinstance(unknown, ua.uaerrors.BadNoMatch)
@@ -814,21 +808,25 @@ async def test_get_descendant_and_translate_path(opc):
     folder = await objects.add_folder(3, "DescendantFolder")
     var = await folder.add_variable(3, "DescendantVariable", 1)
     found = await opc.opc.nodes.root.get_descendant(
-        [
-            ua.QualifiedName("Objects"),
-            ua.QualifiedName("DescendantFolder", 3),
-            ua.QualifiedName("DescendantVariable", 3),
-        ]
+        ua.RelativePath.from_browse_names(
+            [
+                ua.QualifiedName("Objects"),
+                ua.QualifiedName("DescendantFolder", 3),
+                ua.QualifiedName("DescendantVariable", 3),
+            ]
+        )
     )
     assert var == found
     assert [var] == await objects.translate_path(
         ua.RelativePath.from_string("/3:DescendantFolder/3:DescendantVariable")
     )
-    assert var == await objects.get_descendant_from_string("3:DescendantFolder/3:DescendantVariable")
+    assert var == await objects.get_descendant(ua.RelativePath.from_string("3:DescendantFolder/3:DescendantVariable"))
     with pytest.raises(ua.UaStatusCodeError):
-        await objects.get_descendant([ua.QualifiedName("DescendantFolder", 3), ua.QualifiedName("Missing", 3)])
+        await objects.get_descendant(
+            ua.RelativePath.from_browse_names([ua.QualifiedName("DescendantFolder", 3), ua.QualifiedName("Missing", 3)])
+        )
     with pytest.raises(ua.UaStatusCodeError):
-        await objects.get_descendant_from_string("3:DescendantFolder/3:Missing")
+        await objects.get_descendant(ua.RelativePath.from_string("3:DescendantFolder/3:Missing"))
     await opc.opc.delete_nodes([var, folder])
 
 
@@ -837,7 +835,9 @@ async def test_get_descendant_with_reserved_characters(opc):
     folder = await objects.add_folder(3, "Reserved/Folder")
     var = await folder.add_variable(3, "Reserved.<Var>:#!&", 1)
     found = await objects.get_descendant(
-        [ua.QualifiedName("Reserved/Folder", 3), ua.QualifiedName("Reserved.<Var>:#!&", 3)]
+        ua.RelativePath.from_browse_names(
+            [ua.QualifiedName("Reserved/Folder", 3), ua.QualifiedName("Reserved.<Var>:#!&", 3)]
+        )
     )
     assert var == found
     await opc.opc.delete_nodes([var, folder])
@@ -876,7 +876,7 @@ async def test_same_browse_name(opc):
     assert nodes[0] == v
     assert nodes[1] == v2
     [nodes] = await objects.get_children_by_path(
-        [[ua.QualifiedName("MyBNameFolder", 2), ua.QualifiedName("MyBName", 2), ua.QualifiedName("MyBNameTarget", 2)]]
+        [ua.RelativePath.from_string("2:MyBNameFolder/2:MyBName/2:MyBNameTarget")]
     )
     assert len(nodes) == 2
     assert nodes[0] == v
@@ -888,7 +888,9 @@ async def test_node_path(opc):
     objects = opc.opc.nodes.objects
     o = await objects.add_object_with_id(ua.NodeId.from_string("ns=2;i=105;"), ua.QualifiedName("NodePathObject", 2))
     root = opc.opc.nodes.root
-    o2 = await root.get_descendant([ua.QualifiedName("Objects", 0), ua.QualifiedName("NodePathObject", 2)])
+    o2 = await root.get_descendant(
+        ua.RelativePath.from_browse_names([ua.QualifiedName("Objects", 0), ua.QualifiedName("NodePathObject", 2)])
+    )
     assert o == o2
     await opc.opc.delete_nodes([o, o2])
 
@@ -1198,7 +1200,9 @@ async def test_modelling_rules(opc):
 
 async def test_incl_subtypes(opc):
     base_type = await opc.opc.nodes.root.get_descendant(
-        [ua.QualifiedName("Types", 0), ua.QualifiedName("ObjectTypes", 0), ua.QualifiedName("BaseObjectType", 0)]
+        ua.RelativePath.from_browse_names(
+            [ua.QualifiedName("Types", 0), ua.QualifiedName("ObjectTypes", 0), ua.QualifiedName("BaseObjectType", 0)]
+        )
     )
     descs = await base_type.get_children_descriptions(includesubtypes=True)
     assert len(descs) > 10
@@ -1382,7 +1386,9 @@ async def test_copy_node(opc):
     assert ua.NodeClass.ObjectType == await mydevice.read_node_class()
     assert 4 == len(await mydevice.get_children())
     _ = await mydevice.get_child(ua.QualifiedName("controller", 0))
-    prop = await mydevice.get_descendant([ua.QualifiedName("controller", 0), ua.QualifiedName("state", 0)])
+    prop = await mydevice.get_descendant(
+        ua.RelativePath.from_browse_names([ua.QualifiedName("controller", 0), ua.QualifiedName("state", 0)])
+    )
     assert ua.NodeIds.PropertyType == await prop.read_type_definition()
     assert "Running" == await prop.read_value()
     assert prop.nodeid != prop_t.nodeid
@@ -1419,7 +1425,9 @@ async def test_instantiate_1(opc):
     assert ua.NodeClass.Object == await mydevice.read_node_class()
     assert dev_t.nodeid == await mydevice.read_type_definition()
     _ = await mydevice.get_child(ua.QualifiedName("controller", 0))
-    prop = await mydevice.get_descendant([ua.QualifiedName("controller", 0), ua.QualifiedName("state", 0)])
+    prop = await mydevice.get_descendant(
+        ua.RelativePath.from_browse_names([ua.QualifiedName("controller", 0), ua.QualifiedName("state", 0)])
+    )
     _ = await mydevice.get_child(ua.QualifiedName("vendor", 0))
     with pytest.raises(ua.uaerrors.BadNoMatch):
         await mydevice.get_child(ua.QualifiedName("model", 0))
@@ -1465,7 +1473,9 @@ async def test_instantiate_string_nodeid(opc):
     assert dev_t.nodeid == await mydevice.read_type_definition()
     obj = await mydevice.get_child(ua.QualifiedName("controller", 0))
     obj_nodeid_ident = obj.nodeid.Identifier
-    prop = await mydevice.get_descendant([ua.QualifiedName("controller", 0), ua.QualifiedName("state", 0)])
+    prop = await mydevice.get_descendant(
+        ua.RelativePath.from_browse_names([ua.QualifiedName("controller", 0), ua.QualifiedName("state", 0)])
+    )
     assert "InstDevice.controller" == obj_nodeid_ident
     assert ua.NodeIds.PropertyType == await prop.read_type_definition()
     assert "Running" == await prop.read_value()
@@ -1507,12 +1517,14 @@ async def test_variable_with_datatype(opc):
 async def test_enum(opc):
     # create enum type
     enums = await opc.opc.nodes.root.get_descendant(
-        [
-            ua.QualifiedName("Types", 0),
-            ua.QualifiedName("DataTypes", 0),
-            ua.QualifiedName("BaseDataType", 0),
-            ua.QualifiedName("Enumeration", 0),
-        ]
+        ua.RelativePath.from_browse_names(
+            [
+                ua.QualifiedName("Types", 0),
+                ua.QualifiedName("DataTypes", 0),
+                ua.QualifiedName("BaseDataType", 0),
+                ua.QualifiedName("Enumeration", 0),
+            ]
+        )
     )
     myenum_type = await enums.add_data_type(0, "MyEnum")
     es = await myenum_type.add_variable(
@@ -2358,8 +2370,16 @@ async def test_object_meth_args(opc):
     )
     await meth.set_modelling_rule(True)
     obj = await opc.opc.nodes.objects.add_object(2, "ObjectWithMethodsArgs", custom_otype.nodeid)
-    await obj.get_descendant([ua.QualifiedName("ObjectWithMethodTestArgsTest", 2), ua.QualifiedName("InputArguments")])
-    await obj.get_descendant([ua.QualifiedName("ObjectWithMethodTestArgsTest", 2), ua.QualifiedName("OutputArguments")])
+    await obj.get_descendant(
+        ua.RelativePath.from_browse_names(
+            [ua.QualifiedName("ObjectWithMethodTestArgsTest", 2), ua.QualifiedName("InputArguments")]
+        )
+    )
+    await obj.get_descendant(
+        ua.RelativePath.from_browse_names(
+            [ua.QualifiedName("ObjectWithMethodTestArgsTest", 2), ua.QualifiedName("OutputArguments")]
+        )
+    )
 
 
 async def test_alias(opc):

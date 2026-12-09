@@ -1298,10 +1298,10 @@ async def test_statemachine_change_state(server: Server) -> None:
     await statemachine.change_state(state, transition)
     statemachine_node = await server.nodes.objects.get_child(ua.QualifiedName("TestStateMachine", idx))
     current_state_id = await statemachine_node.get_descendant(
-        [ua.QualifiedName("CurrentState", 0), ua.QualifiedName("Id", 0)]
+        ua.RelativePath.from_browse_names([ua.QualifiedName("CurrentState", 0), ua.QualifiedName("Id", 0)])
     )
     last_transition_id = await statemachine_node.get_descendant(
-        [ua.QualifiedName("LastTransition", 0), ua.QualifiedName("Id", 0)]
+        ua.RelativePath.from_browse_names([ua.QualifiedName("LastTransition", 0), ua.QualifiedName("Id", 0)])
     )
     assert await current_state_id.read_value() == state.node.nodeid
     assert await last_transition_id.read_value() == transition.node.nodeid

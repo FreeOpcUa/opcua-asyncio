@@ -162,7 +162,7 @@ it's also possible to access a node several levels deeper than the current node:
 
 .. code-block::
 
-    >>> await c.nodes.objects.get_descendant([ua.QualifiedName("MyObject", 2), ua.QualifiedName("MyVariable", 2)])
+    >>> await c.nodes.objects.get_descendant(ua.RelativePath.from_string("2:MyObject/2:MyVariable"))
     Node(NodeId(Identifier=2, NamespaceIndex=2, NodeIdType=<NodeIdType.FourByte: 1>))
 
 :meth:`~asyncua.common.node.Node.translate_path` takes a full :class:`~asyncua.ua.RelativePath`, for example

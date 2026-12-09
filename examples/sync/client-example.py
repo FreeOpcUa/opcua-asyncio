@@ -20,9 +20,17 @@ if __name__ == "__main__":
             uri = "http://examples.freeopcua.github.io"
             idx = client.get_namespace_index(uri)
             myvar = client.nodes.root.get_descendant(
-                [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+                ua.RelativePath.from_browse_names(
+                    [
+                        ua.QualifiedName("Objects", 0),
+                        ua.QualifiedName("MyObject", idx),
+                        ua.QualifiedName("MyVariable", idx),
+                    ]
+                )
             )
-            obj = client.nodes.root.get_descendant([ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx)])
+            obj = client.nodes.root.get_descendant(
+                ua.RelativePath.from_browse_names([ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx)])
+            )
             print("myvar is: ", myvar)
 
             with client.create_subscription(500) as sub:

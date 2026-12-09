@@ -75,7 +75,9 @@ async def test_client_admin(srv_crypto_one_cert):
     async with clt:
         assert await clt.get_objects_node().get_children()
         objects = clt.nodes.objects
-        child = await objects.get_descendant([ua.QualifiedName("MyObject", 0), ua.QualifiedName("MyVariable", 0)])
+        child = await objects.get_descendant(
+            ua.RelativePath.from_browse_names([ua.QualifiedName("MyObject", 0), ua.QualifiedName("MyVariable", 0)])
+        )
         await child.write_value(42.0)
         assert await child.read_value() == 42.0
         await child.add_property(0, "MyProperty1", 3)
@@ -94,7 +96,9 @@ async def test_client_user(srv_crypto_one_cert):
     async with clt:
         assert await clt.get_objects_node().get_children()
         objects = clt.nodes.objects
-        child = await objects.get_descendant([ua.QualifiedName("MyObject", 0), ua.QualifiedName("MyVariable", 0)])
+        child = await objects.get_descendant(
+            ua.RelativePath.from_browse_names([ua.QualifiedName("MyObject", 0), ua.QualifiedName("MyVariable", 0)])
+        )
         await child.write_value(44.0)
         assert await child.read_value() == 44.0
         with pytest.raises(ua.uaerrors.BadUserAccessDenied):
@@ -124,7 +128,9 @@ async def test_x509identity_user(srv_crypto_one_cert):
     async with clt:
         assert await clt.get_objects_node().get_children()
         objects = clt.nodes.objects
-        child = await objects.get_descendant([ua.QualifiedName("MyObject", 0), ua.QualifiedName("MyVariable", 0)])
+        child = await objects.get_descendant(
+            ua.RelativePath.from_browse_names([ua.QualifiedName("MyObject", 0), ua.QualifiedName("MyVariable", 0)])
+        )
         await child.write_value(46.0)
         assert await child.read_value() == 46.0
         with pytest.raises(ua.uaerrors.BadUserAccessDenied):
@@ -156,7 +162,9 @@ async def test_client_user_x509identity_admin(srv_crypto_one_cert):
     async with clt:
         assert await clt.get_objects_node().get_children()
         objects = clt.nodes.objects
-        child = await objects.get_descendant([ua.QualifiedName("MyObject", 0), ua.QualifiedName("MyVariable", 0)])
+        child = await objects.get_descendant(
+            ua.RelativePath.from_browse_names([ua.QualifiedName("MyObject", 0), ua.QualifiedName("MyVariable", 0)])
+        )
         await child.write_value(48.0)
         assert await child.read_value() == 48.0
         await child.add_property(0, "MyProperty4", 3)

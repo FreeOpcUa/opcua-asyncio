@@ -1301,7 +1301,9 @@ async def test_internal_server_subscription(opc):
     # Server subscribes to own variable data changes
     await sub.subscribe_data_change(sub_var)
     client_var = await opc.opc.nodes.objects.get_descendant(
-        [ua.QualifiedName("SubTestObject", idx), ua.QualifiedName("SubTestVariable", idx)]
+        ua.RelativePath.from_browse_names(
+            [ua.QualifiedName("SubTestObject", idx), ua.QualifiedName("SubTestVariable", idx)]
+        )
     )
     for i in range(10):
         await client_var.write_value(i)

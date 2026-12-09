@@ -48,7 +48,9 @@ class PubSubInformationModel:
         self._server = server
         if self._has_state:
             try:
-                self._state_node = await node.get_descendant([QualifiedName("Status", 0), QualifiedName("State", 0)])
+                self._state_node = await node.get_descendant(
+                    RelativePath.from_browse_names([QualifiedName("Status", 0), QualifiedName("State", 0)])
+                )
             except UaStatusCodeError:
                 pass
             # @TODO fill methods

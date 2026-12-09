@@ -22,9 +22,13 @@ async def main() -> None:
 
         # Now getting a variable node using its browse path
         myvar = await client.nodes.root.get_descendant(
-            [ua.QualifiedName("Objects"), ua.QualifiedName("MyObject", 2), ua.QualifiedName("MyVariable", 2)]
+            ua.RelativePath.from_browse_names(
+                [ua.QualifiedName("Objects"), ua.QualifiedName("MyObject", 2), ua.QualifiedName("MyVariable", 2)]
+            )
         )
-        obj = await client.nodes.root.get_descendant([ua.QualifiedName("Objects"), ua.QualifiedName("MyObject", 2)])
+        obj = await client.nodes.root.get_descendant(
+            ua.RelativePath.from_browse_names([ua.QualifiedName("Objects"), ua.QualifiedName("MyObject", 2)])
+        )
         _logger.info("myvar is: %r", myvar)
 
         async with await client.create_subscription(10) as sub:

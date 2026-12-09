@@ -16,7 +16,9 @@ async def main() -> None:
         uri = "http://examples.freeopcua.github.io"
         idx = await client.get_namespace_index(uri)
         var = await client.nodes.root.get_descendant(
-            [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+            ua.RelativePath.from_browse_names(
+                [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+            )
         )
 
         nb = 4000
