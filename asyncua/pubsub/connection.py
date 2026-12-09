@@ -124,7 +124,7 @@ class PubSubConnection(PubSubInformationModel):
         settings: MqttSettings | None = None,
         reader_groups: list[ReaderGroup] | None = None,
         writer_groups: list[WriterGroup] | None = None,
-    ):
+    ) -> Self:
         """
         Creates a JSON over MQTT Connection
         mqtt_client: any object implementing the MqttClient protocol, it is not created or configured here

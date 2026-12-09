@@ -295,8 +295,8 @@ async def _published_dataset() -> pubsub.PublishedDataSet:
     meta.add_field(pubsub.DataSetField.CreateScalar(ua.String("Double"), ua.VariantType.Double))
     pds = pubsub.PublishedDataSet.Create("Simple", meta)
     pds.get_source().datasources["Simple"] = {
-        "Int32": ua.DataValue(ua.Variant(ua.Int32(42))),
-        "String": ua.DataValue(ua.Variant("hello")),
+        "Int32": ua.DataValue(ua.Variant(ua.Int32(42), ua.VariantType.Int32)),
+        "String": ua.DataValue(ua.Variant("hello", ua.VariantType.String)),
         "Double": ua.DataValue(ua.Variant(1.5, ua.VariantType.Double)),
     }
     return pds
@@ -383,7 +383,9 @@ async def test_key_frame_count_produces_delta_frames_and_keepalives() -> None:
     payloads = []
     for index in range(6):
         if index == 1:
-            pds.get_source().datasources["Simple"]["Int32"] = ua.DataValue(ua.Variant(ua.Int32(43)))
+            pds.get_source().datasources["Simple"]["Int32"] = ua.DataValue(
+                ua.Variant(ua.Int32(43), ua.VariantType.Int32)
+            )
         msg = await writer.generate_json_dataset(pds, "P", group)
         types.append(msg.MessageType)
         payloads.append(None if msg.Payload is None else sorted(msg.Payload))

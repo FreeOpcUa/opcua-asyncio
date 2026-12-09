@@ -35,7 +35,6 @@ if TYPE_CHECKING:
 MIN_DATETIME = datetime(1, 1, 1, tzinfo=UTC)
 
 _SPECIAL_FLOATS = {"NaN": math.nan, "Infinity": math.inf, "-Infinity": -math.inf}
-_ANNOTATION = re.compile(r"^(?P<list>list\[)?(?:ua\.)?(?P<name>\w+)\]?(?:\s*\|\s*None)?$")
 _ENUM_STRING = re.compile(r"^.*_(-?\d+)$")
 _ISO_DATETIME = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$")
 _INTEGER_TYPES = {
@@ -93,10 +92,21 @@ _BUILTIN_BY_CLASS = _builtin_classes()
 
 
 def _resolve_annotation(annotation: str) -> tuple[bool, str]:
-    match = _ANNOTATION.match(annotation.strip().strip("'\""))
+    annotation = annotation.strip()
+    while len(annotation) >= 2 and annotation[0] == annotation[-1] and annotation[0] in "'\"":
+        annotation = annotation[1:-1].strip()
+    is_list = annotation.startswith("list[") and annotation.endswith("]")
+    if is_list:
+        annotation = annotation[5:-1].strip()
+    for wrapper in ("ua.Nullable[", "Nullable[", "ua.AllowSubtypes[", "AllowSubtypes["):
+        if annotation.startswith(wrapper) and annotation.endswith("]"):
+            annotation = annotation[len(wrapper) : -1].strip()
+            break
+    annotation = annotation.removeprefix("ua.")
+    match = re.fullmatch(r"(?P<name>\w+)(?:\s*\|\s*None)?", annotation)
     if match is None:
         raise UaError(f"Unsupported annotation for JSON encoding: {annotation}")
-    return match.group("list") is not None, match.group("name")
+    return is_list, match.group("name")
 
 
 def _resolve_type(name: str) -> type | None:
