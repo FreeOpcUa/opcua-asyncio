@@ -186,8 +186,8 @@ class HistorySQLite(HistoryStorageInterface):
             validate_table_name(table)
             await self._db.execute(
                 f'INSERT INTO "{table}" ("_Id", "_Timestamp", "_EventTypeName", {columns}) '
-                f'VALUES (NULL, "{event.Time}", "{event_type}", {placeholders})',
-                evtup,
+                f"VALUES (NULL, ?, ?, {placeholders})",
+                (str(event.Time), str(event_type), *evtup),
             )
             await self._db.commit()
         except aiosqlite.Error as e:

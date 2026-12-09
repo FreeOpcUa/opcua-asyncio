@@ -182,3 +182,26 @@ async def test_rehistorize_with_property_name_differing_in_case(sqlite_server: S
 def test_column_key_folds_ascii_case_only() -> None:
     assert HistorySQLite._column_key("Zone") == HistorySQLite._column_key("zone")
     assert HistorySQLite._column_key("Ä") != HistorySQLite._column_key("ä")
+
+
+async def test_event_type_node_id_with_quote_is_stored(sqlite_server: Server) -> None:
+    srv = sqlite_server
+    idx = await srv.register_namespace("urn:test:history")
+    base = srv.get_node(ua.NodeIds.BaseEventType)
+    etype = await base.add_object_type_with_id(
+        ua.NodeId("Pump's AlarmType", idx), ua.QualifiedName("PumpAlarmType", idx)
+    )
+    await etype.add_property(idx, "Pressure", 0.0, ua.VariantType.Double)
+    emitter = await srv.nodes.objects.add_object(idx, "Pump")
+    await emitter.set_event_notifier([ua.EventNotifier.SubscribeToEvents, ua.EventNotifier.HistoryRead])
+    await emitter.add_reference(etype.nodeid, ua.NodeIds.GeneratesEvent)
+    await srv.historize_node_event(emitter, period=None)
+
+    gen = await srv.get_event_generator(etype.nodeid, emitter.nodeid)
+    gen.event.Pressure = 4.2
+    await gen.trigger(message="pressure high")
+    await asyncio.sleep(1)
+
+    events = await _read_all(emitter, etype)
+    assert len(events) == 1
+    assert getattr(events[0], "Pressure") == 4.2
