@@ -248,7 +248,8 @@ async def test_uamethod_output_follows_declared_output_argument_type(server):
         ua.VariantType.String,
         ua.VariantType.Float,
     ]
-    m = await o.add_method(3, "MethodWithTypedOutputs", callback, [], declared)
+    outputs = [ua.Argument.scalar(ua.NodeId(vtype.value)) for vtype in declared]
+    m = await o.add_method(3, "MethodWithTypedOutputs", callback, [], outputs)
     request = ua.CallMethodRequest(o.nodeid, m.nodeid, [])
     result = (await server.iserver.isession.call([request]))[0]
     assert result.StatusCode.is_good()
