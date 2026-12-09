@@ -319,7 +319,9 @@ async def test_translate_browsepaths(server, client: Client):
 async def test_translate_browsepaths_empty_relative_path(server, client: Client):
     server_node = await client.nodes.objects.get_child(ua.QualifiedName("Server"))
     empty = ua.RelativePath(Elements=[])
-    results = await client.translate_browsepaths(server_node.nodeid, [empty, "/0:ServiceLevel"])
+    results = await client.translate_browsepaths(
+        server_node.nodeid, [empty, ua.RelativePath.from_string("/0:ServiceLevel")]
+    )
     assert len(results) == 2
     assert results[0].StatusCode.value == ua.StatusCodes.BadNothingToDo
     assert results[1].StatusCode.value == ua.StatusCodes.Good
