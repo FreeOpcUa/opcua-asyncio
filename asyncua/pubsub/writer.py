@@ -13,7 +13,7 @@ import asyncio
 import logging
 import time
 from datetime import UTC
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Self, cast
 
 from ..common import instantiate_util
 from ..common.node import Node
@@ -68,7 +68,7 @@ from .json_message import (
     encode_network_message,
     mask_for_encoding,
 )
-from .protocols import IPubSub, PubSubSender
+from .protocols import IPubSub, JsonPubSubSender, PubSubSender, UadpPubSubSender
 from .uadp import (
     UadpDataSetDataValue,
     UadpDataSetMessage,
@@ -84,6 +84,15 @@ if TYPE_CHECKING:
     from ..server.server import Server
 
 logger = logging.getLogger(__name__)
+
+
+_DATA_VALUE_FIELD_MASK = (
+    DataSetFieldContentMask.StatusCode
+    | DataSetFieldContentMask.SourceTimestamp
+    | DataSetFieldContentMask.ServerTimestamp
+    | DataSetFieldContentMask.SourcePicoSeconds
+    | DataSetFieldContentMask.ServerPicoSeconds
+)
 
 
 def _comparable(dv: DataValue) -> Any:
@@ -233,6 +242,8 @@ class DataSetWriter(PubSubInformationModel):
         if raw:
             field_mask |= DataSetFieldContentMask.RawData
         transport = None
+        if qos != BrokerTransportQualityOfService.NotSpecified and not queue_name:
+            raise UaError("A DataSetWriter QoS override requires a QueueName")
         if queue_name or metadata_queue_name or qos != BrokerTransportQualityOfService.NotSpecified:
             transport = BrokerDataSetWriterTransportDataType(
                 QueueName=queue_name,
@@ -293,20 +304,24 @@ class DataSetWriter(PubSubInformationModel):
             ds.Header.Timestamp = dt
         return ds
 
-    async def generate_json_dataset(self, pds: PublishedDataSet, publisher_id: str, group_name: str) -> JsonDataSetMsg:
+    async def generate_json_dataset(
+        self, pds: PublishedDataSet | PublishedDataItems, publisher_id: str, group_name: str
+    ) -> JsonDataSetMsg:
         msg_cfg = self._cfg.MessageSettings
         if not isinstance(msg_cfg, JsonDataSetWriterMessageDataType):
             raise UaError("Invalid message configuration type for JSON generation")
         self._seq_no = (self._seq_no % 0xFFFFFFFF) + 1
         values = await pds.get_source().get_value(True, True, True)
-        names = [f.Name for f in pds.dataset._meta.Fields]
+        fields = pds.dataset._meta.Fields
+        if len(values) != len(fields) or any(field.Name is None for field in fields):
+            raise UaError(f"DataSet {pds.dataset._meta.Name} has inconsistent field metadata")
+        names = [str(field.Name) for field in fields]
         status = StatusCode(UInt32(status_codes.StatusCodes.Good))
-        for v in values:
-            if v.StatusCode is not None and not v.StatusCode.is_good():
-                status = v.StatusCode
-                break
-            if v.StatusCode is not None and v.StatusCode.is_uncertain() and status.is_good():
-                status = v.StatusCode
+        if not (self._cfg.DataSetFieldContentMask & _DATA_VALUE_FIELD_MASK):
+            status = next(
+                (v.StatusCode for v in values if v.StatusCode is not None and not v.StatusCode.is_good()),
+                status,
+            )
         version = pds.dataset._meta.ConfigurationVersion
         key_frame_count = max(int(self._cfg.KeyFrameCount or 1), 1)
         keyframe = self._json_count % key_frame_count == 0
@@ -332,7 +347,8 @@ class DataSetWriter(PubSubInformationModel):
             Status=status,
             MessageType=message_type,
             Payload=payload if message_type != DATASET_KEEPALIVE else None,
-            fields={f.Name: f for f in pds.dataset._meta.Fields},
+            fields={str(f.Name): f for f in fields},
+            namespaces=tuple(pds.dataset._meta.Namespaces),
             content_mask=msg_cfg.DataSetMessageContentMask,
             field_mask=self._cfg.DataSetFieldContentMask,
         )
@@ -579,7 +595,7 @@ class WriterGroup(PubSubInformationModel):
         msg.Payload = []
         return msg, promoted_fields, payload_header
 
-    async def _generate_uadp(self, sender: PubSubSender, ps: IPubSub) -> None:
+    async def _generate_uadp(self, sender: UadpPubSubSender, ps: IPubSub) -> None:
         msg_cfg = self.get_msg_cfg()
         # Narrow type to UadpWriterGroupMessageDataType to safely access DataSetOrdering
         if not isinstance(msg_cfg, UadpWriterGroupMessageDataType):
@@ -618,17 +634,23 @@ class WriterGroup(PubSubInformationModel):
         sender.send_uadp(msgs)
 
     async def _generate_json(
-        self, sender: PubSubSender, ps: IPubSub, last_versions: dict[int, tuple[int, int]]
+        self, sender: JsonPubSubSender, ps: IPubSub, last_versions: dict[int, tuple[int, int]]
     ) -> None:
         msg_cfg = self.get_msg_cfg()
         if not isinstance(msg_cfg, JsonWriterGroupMessageDataType):
             raise UaError("Invalid message configuration type for JSON generation")
         mask = msg_cfg.NetworkMessageContentMask
         publisher_id = str(sender.get_publisher_id())
-        items: list[tuple[DataSetWriter, JsonDataSetMsg]] = []
+        if self._cfg.Name is None:
+            raise UaError("JSON WriterGroup requires a Name")
+        group_name = str(self._cfg.Name)
+        items: list[tuple[DataSetWriter, JsonDataSetMsg, str]] = []
         for w in sorted(self._writer, key=lambda w: w.get_id()):
             if not w._cfg.Enabled:
                 continue
+            if w._cfg.Name is None:
+                raise UaError("JSON DataSetWriter requires a Name")
+            writer_name = str(w._cfg.Name)
             pds = ps.get_published_dataset(w._cfg.DataSetName)
             if pds is None:
                 logger.error("Pds with name %s not found!", w._cfg.DataSetName)
@@ -645,23 +667,35 @@ class WriterGroup(PubSubInformationModel):
                     JsonMetaDataMsg(
                         PublisherId=publisher_id,
                         DataSetWriterId=w.get_id(),
-                        WriterGroupName=self._cfg.Name,
-                        DataSetWriterName=w._cfg.Name,
+                        WriterGroupName=group_name,
+                        DataSetWriterName=writer_name,
                         MetaData=pds.dataset._meta,
                     ),
                 )
-            items.append((w, await w.generate_json_dataset(pds, publisher_id, self._cfg.Name)))
+            items.append(
+                (
+                    w,
+                    await w.generate_json_dataset(pds, publisher_id, group_name),
+                    str(pds.dataset._meta.DataSetClassId),
+                )
+            )
         if not items:
             return
         if JsonNetworkMessageContentMask.SingleDataSetMessage in mask:
             batches = [[item] for item in items]
+        elif JsonNetworkMessageContentMask.DataSetClassId in mask:
+            grouped: dict[str, list[tuple[DataSetWriter, JsonDataSetMsg, str]]] = {}
+            for item in items:
+                grouped.setdefault(item[2], []).append(item)
+            batches = list(grouped.values())
         else:
             batches = [items]
         for batch in batches:
             msg = JsonNetworkMsg(
                 PublisherId=publisher_id,
-                WriterGroupName=self._cfg.Name,
-                Messages=[m for _, m in batch],
+                WriterGroupName=group_name,
+                DataSetClassId=batch[0][2],
+                Messages=[dataset_message for _, dataset_message, _ in batch],
             )
             writer = batch[0][0]._cfg if len(batch) == 1 and len(batches) > 1 else None
             await sender.send_json_data(self._cfg, writer, encode_network_message(msg, mask))
@@ -670,13 +704,13 @@ class WriterGroup(PubSubInformationModel):
         try:
             logging.info("WriterGroup %s running with %s ms", self._cfg.Name, self._cfg.PublishingInterval)
             await self._set_state(PubSubState.Operational)
-            is_json = isinstance(self.get_msg_cfg(), JsonWriterGroupMessageDataType)
+            msg_cfg = self.get_msg_cfg()
             versions: dict[int, tuple[int, int]] = {}
             while 1:
-                if is_json:
-                    await self._generate_json(sender, ps, versions)
+                if isinstance(msg_cfg, JsonWriterGroupMessageDataType):
+                    await self._generate_json(cast(JsonPubSubSender, sender), ps, versions)
                 else:
-                    await self._generate_uadp(sender, ps)
+                    await self._generate_uadp(cast(UadpPubSubSender, sender), ps)
                 await asyncio.sleep(self._cfg.PublishingInterval / 1000)
             await self._set_state(PubSubState.Disabled)
         except Exception:

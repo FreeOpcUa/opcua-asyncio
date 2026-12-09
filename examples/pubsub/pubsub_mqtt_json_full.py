@@ -12,7 +12,8 @@ import json
 from datetime import UTC, datetime
 
 from asyncua import pubsub, ua
-from asyncua.pubsub.mqtt import MqttHandler, MqttMessage, MqttSettings, topic_matches
+from asyncua.pubsub.dataset import PubSubDataSourceDict
+from asyncua.pubsub.mqtt import MqttHandler, MqttMessage, MqttProtocolVersion, MqttSettings, topic_matches
 from asyncua.ua.ua_json import JsonEncoding
 
 
@@ -23,15 +24,18 @@ class PrintingBroker:
 
     def show(self, message: MqttMessage) -> None:
         print(f"--- {message.topic}  qos={message.qos} retain={message.retain} {message.user_properties}")
-        print(json.dumps(json.loads(message.payload), indent=2))
+        if message.payload:
+            print(json.dumps(json.loads(message.payload), indent=2))
 
 
 class InMemoryMqttClient:
+    protocol_version = MqttProtocolVersion.V50
+
     def __init__(self, broker: PrintingBroker, show: bool = False) -> None:
         self.broker = broker
         self.show = show
 
-    async def connect(self, will: MqttMessage | None = None) -> None:
+    async def connect(self, settings: MqttSettings, publisher_id: str, will: MqttMessage | None = None) -> None:
         pass
 
     async def disconnect(self) -> None:
@@ -41,16 +45,20 @@ class InMemoryMqttClient:
         if self.show:
             self.broker.show(message)
         if message.retain:
-            self.broker.retained[message.topic] = message
+            if message.payload:
+                self.broker.retained[message.topic] = message
+            else:
+                self.broker.retained.pop(message.topic, None)
         for topic_filter, handler in list(self.broker.subscriptions):
             if topic_matches(topic_filter, message.topic):
                 await handler(message)
 
-    async def subscribe(self, topic: str, qos: int, handler: MqttHandler) -> None:
+    async def subscribe(self, topic: str, qos: int, handler: MqttHandler) -> int:
         self.broker.subscriptions.append((topic, handler))
         for retained in list(self.broker.retained.values()):
             if topic_matches(topic, retained.topic):
                 await handler(retained)
+        return qos
 
     async def unsubscribe(self, topic: str) -> None:
         self.broker.subscriptions = [s for s in self.broker.subscriptions if s[0] != topic]
@@ -61,7 +69,12 @@ class Sink:
         self.name = name
 
     async def on_dataset_received(self, meta: pubsub.DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
-        print(f"subscriber {self.name}: {{{', '.join(f'{f.Name}={f.Value.Value.Value!r}' for f in fields)}}}")
+        values = []
+        for field in fields:
+            variant = field.Value.Value
+            value = None if variant is None else variant.Value
+            values.append(f"{field.Name}={value!r}")
+        print(f"subscriber {self.name}: {{{', '.join(values)}}}")
 
     async def on_state_change(self, meta: pubsub.DataSetMeta, state: ua.PubSubState) -> None:
         pass
@@ -141,13 +154,21 @@ async def main() -> None:
     await ps_pub.add_published_dataset(environment)
     ps_sub = pubsub.PubSub()
     await ps_sub.add_connection(subscriber)
+    machine_source = machine.get_source()
+    environment_source = environment.get_source()
+    if not isinstance(machine_source, PubSubDataSourceDict) or not isinstance(environment_source, PubSubDataSourceDict):
+        raise TypeError("The in-memory example requires dictionary DataSet sources")
 
     def update(i: int) -> None:
-        machine.get_source().datasources["Machine"] = machine_values(1200.0 + 10 * (i // 2), datetime.now(UTC))
-        environment.get_source().datasources["Environment"] = {
-            "Humidity": ua.DataValue(ua.Variant(ua.UInt16(40 + i), ua.VariantType.UInt16)),
-            "Counter": ua.DataValue(ua.Variant(ua.UInt64(10**12 + i), ua.VariantType.UInt64)),
-        }
+        machine_source.datasources.setdefault("Machine", {}).update(
+            machine_values(1200.0 + 10 * (i // 2), datetime.now(UTC))
+        )
+        environment_source.datasources.setdefault("Environment", {}).update(
+            {
+                "Humidity": ua.DataValue(ua.Variant(ua.UInt16(40 + i), ua.VariantType.UInt16)),
+                "Counter": ua.DataValue(ua.Variant(ua.UInt64(10**12 + i), ua.VariantType.UInt64)),
+            }
+        )
 
     update(0)
     async with ps_sub, ps_pub:

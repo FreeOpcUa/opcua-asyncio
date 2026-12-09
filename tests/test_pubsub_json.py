@@ -1,6 +1,7 @@
 import asyncio
 import json
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -16,7 +17,16 @@ from asyncua.pubsub.json_message import (
     encode_network_message,
     to_bytes,
 )
-from asyncua.pubsub.mqtt import MqttClient, MqttHandler, MqttMessage, MqttSettings, build_topic, topic_matches
+from asyncua.pubsub.mqtt import (
+    MqttClient,
+    MqttHandler,
+    MqttMessage,
+    MqttProtocolVersion,
+    MqttSettings,
+    build_topic,
+    topic_matches,
+    validate_topic_filter,
+)
 from asyncua.ua.ua_json import JsonContext, JsonDecoder, JsonEncoder, JsonEncoding
 from asyncua.ua.uaerrors import UaError
 
@@ -33,20 +43,31 @@ class FakeBroker:
     async def deliver(self, message: MqttMessage) -> None:
         self.published.append(message)
         if message.retain:
-            self.retained[message.topic] = message
+            if message.payload:
+                self.retained[message.topic] = message
+            else:
+                self.retained.pop(message.topic, None)
         for topic_filter, handler in list(self.subscriptions):
             if topic_matches(topic_filter, message.topic):
                 await handler(message)
 
 
 class FakeMqttClient:
-    def __init__(self, broker: FakeBroker) -> None:
+    def __init__(
+        self,
+        broker: FakeBroker,
+        protocol_version: MqttProtocolVersion = MqttProtocolVersion.V50,
+        maximum_qos: int = 2,
+    ) -> None:
         self.broker = broker
+        self.protocol_version = protocol_version
+        self.maximum_qos = maximum_qos
+        self.requested_qos: list[int] = []
         self.will: MqttMessage | None = None
         self.connected = False
         self.own: list[tuple[str, MqttHandler]] = []
 
-    async def connect(self, will: MqttMessage | None = None) -> None:
+    async def connect(self, settings: MqttSettings, publisher_id: str, will: MqttMessage | None = None) -> None:
         self.will = will
         self.connected = True
 
@@ -56,13 +77,15 @@ class FakeMqttClient:
     async def publish(self, message: MqttMessage) -> None:
         await self.broker.deliver(message)
 
-    async def subscribe(self, topic: str, qos: int, handler: MqttHandler) -> None:
+    async def subscribe(self, topic: str, qos: int, handler: MqttHandler) -> int:
+        self.requested_qos.append(qos)
         entry = (topic, handler)
         self.own.append(entry)
         self.broker.subscriptions.append(entry)
         for retained in list(self.broker.retained.values()):
             if topic_matches(topic, retained.topic):
                 await handler(retained)
+        return min(qos, self.maximum_qos)
 
     async def unsubscribe(self, topic: str) -> None:
         for entry in [e for e in self.own if e[0] == topic]:
@@ -86,6 +109,75 @@ def test_topics() -> None:
     assert not topic_matches("opcua/json/data/p", "opcua/json/data/p/g")
 
 
+def test_mqtt_settings_roundtrip_standard_connection_properties() -> None:
+    settings = MqttSettings(prefix="plant/line", mqtt_version="5.0", client_id="publisher")
+
+    restored = MqttSettings.from_key_value(settings.url, settings.get_key_value())
+
+    assert restored.prefix == settings.prefix
+    assert restored.mqtt_version == settings.mqtt_version
+    assert restored.client_id == settings.client_id
+
+
+def test_mqtt311_connection_properties_only_include_client_id() -> None:
+    settings = MqttSettings(prefix="plant/line", mqtt_version="3.1.1", client_id="publisher")
+
+    properties = settings.get_key_value()
+
+    assert [str(property.Key.Name) for property in properties] == ["connection-ClientID"]
+
+
+def test_topic_prefix_and_publish_queue_are_validated() -> None:
+    assert build_topic(MqttSettings(prefix="plant/line"), "data", "pub") == "plant/line/json/data/pub"
+    assert validate_topic_filter("plant/json/data/+/#") == "plant/json/data/+/#"
+    for invalid_filter in ("plant/data/#/writer", "plant/data/a#"):
+        with pytest.raises(UaError):
+            validate_topic_filter(invalid_filter)
+    for prefix in ("", "bad#prefix", "bad\x7f", "bad\u00a0prefix"):
+        with pytest.raises(UaError):
+            build_topic(MqttSettings(prefix=prefix), "data", "pub")
+
+
+def test_json_qos_configuration_is_validated() -> None:
+    reader = pubsub.DataSetReader.new_json(
+        ua.Variant("pub", ua.VariantType.String),
+        ua.UInt16(1),
+    )
+    assert reader._cfg.TransportSettings.RequestedDeliveryGuarantee == ua.BrokerTransportQualityOfService.AtLeastOnce
+    with pytest.raises(UaError):
+        pubsub.DataSetReader.new_json(
+            ua.Variant("pub", ua.VariantType.String),
+            ua.UInt16(1),
+            qos=ua.BrokerTransportQualityOfService.NotSpecified,
+        )
+    with pytest.raises(UaError):
+        pubsub.DataSetWriter.new_json(
+            "W",
+            "D",
+            ua.UInt16(1),
+            qos=ua.BrokerTransportQualityOfService.AtLeastOnce,
+        )
+
+
+async def test_reader_enters_error_when_broker_downgrades_requested_qos() -> None:
+    broker = FakeBroker()
+    client = FakeMqttClient(broker, maximum_qos=0)
+    settings = MqttSettings(qos=0)
+    reader = pubsub.DataSetReader.new_json(
+        ua.Variant("Pub", ua.VariantType.String),
+        ua.UInt16(1),
+        qos=ua.BrokerTransportQualityOfService.AtLeastOnce,
+    )
+    connection = pubsub.PubSubConnection.mqtt_json("sub", "Sub", client, settings=settings)
+    transport = pubsub.MqttJsonTransport(client, settings, "Sub")
+
+    with pytest.raises(UaError, match="granted QoS 0"):
+        await connection._subscribe_reader(transport, settings, "Pub", reader)
+
+    assert client.requested_qos[-1] == 1
+    assert await reader.get_state() == ua.PubSubState.Error
+
+
 def test_compact_and_verbose_scalars() -> None:
     compact = JsonEncoder(JsonContext(JsonEncoding.COMPACT))
     verbose = JsonEncoder(JsonContext(JsonEncoding.VERBOSE))
@@ -96,6 +188,17 @@ def test_compact_and_verbose_scalars() -> None:
     status = ua.Variant(ua.StatusCode(0x80AB0000), ua.VariantType.StatusCode)
     assert "Symbol" not in compact.encode_variant(status)["Value"]
     assert verbose.encode_variant(status)["Value"]["Symbol"] == "BadInvalidArgument"
+
+
+def test_datetime_min_value_is_encoded_as_null() -> None:
+    value = ua.Variant(datetime.min.replace(tzinfo=UTC), ua.VariantType.DateTime)
+    encoder = JsonEncoder()
+    decoder = JsonDecoder()
+
+    encoded = encoder.encode_variant(value)
+
+    assert encoded == {"UaType": int(ua.VariantType.DateTime)}
+    assert decoder.decode_variant(encoded, ua.VariantType.DateTime) == ua.Variant(None, ua.VariantType.DateTime)
 
 
 def test_variant_roundtrip() -> None:
@@ -128,6 +231,22 @@ def test_metadata_structure_roundtrip() -> None:
     meta = ua.DataSetMetaDataType(Name="x", Fields=[ua.FieldMetaData(Name="a", BuiltInType=6, DataType=ua.NodeId(6))])
     encoded = JsonEncoder().encode_structure(meta)
     assert JsonDecoder().decode_structure(ua.DataSetMetaDataType, encoded) == meta
+
+
+def test_metadata_uses_its_namespace_array_for_nodeids() -> None:
+    metadata = ua.DataSetMetaDataType(
+        Name="custom",
+        Namespaces=["http://opcfoundation.org/UA/", "urn:example"],
+        Fields=[ua.FieldMetaData(Name="Value", BuiltInType=int(ua.VariantType.Int32), DataType=ua.NodeId(1234, 1))],
+    )
+    message = JsonMetaDataMsg("pub", 1, "group", "writer", metadata)
+
+    encoded = encode_metadata_message(message)
+    decoded = decode_message(to_bytes(encoded))
+
+    assert encoded["MetaData"]["Fields"][0]["DataType"].startswith("nsu=")
+    assert isinstance(decoded, JsonMetaDataMsg)
+    assert decoded.MetaData.Fields[0].DataType == ua.NodeId(1234, 1)
 
 
 def _dataset_msg(mask: ua.JsonDataSetMessageContentMask) -> JsonDataSetMsg:
@@ -164,6 +283,59 @@ def test_network_message_layouts() -> None:
         encode_network_message(msg, NW.DataSetMessageHeader | NW.PublisherId)
 
 
+async def test_writer_includes_dataset_class_id_when_masked() -> None:
+    pds = await _published_dataset()
+    class_id = ua.Guid("3a9d77c5-1436-4d54-8a43-4203f2a4a343")
+    pds.dataset._meta.DataSetClassId = class_id
+    writer = pubsub.DataSetWriter.new_json("W", "Simple", ua.UInt16(1))
+    group = pubsub.WriterGroup.new_json(
+        "G",
+        ua.UInt16(1),
+        writer=[writer],
+        network_mask=NW.NetworkMessageHeader | NW.DataSetMessageHeader | NW.DataSetClassId,
+    )
+    publisher = pubsub.PubSub.new(datasets=[pds])
+    sender = Mock()
+    sender.get_publisher_id.return_value = "P"
+    sender.send_json_metadata = AsyncMock()
+    sender.send_json_data = AsyncMock()
+
+    await group._generate_json(sender, publisher, {})
+
+    encoded = sender.send_json_data.await_args.args[2]
+    assert encoded["DataSetClassId"] == str(class_id)
+
+
+async def test_writer_splits_network_messages_for_different_dataset_class_ids() -> None:
+    first = await _published_dataset("First")
+    second = await _published_dataset("Second")
+    first_id = ua.Guid("3a9d77c5-1436-4d54-8a43-4203f2a4a343")
+    second_id = ua.Guid("4a9d77c5-1436-4d54-8a43-4203f2a4a343")
+    first.dataset._meta.DataSetClassId = first_id
+    second.dataset._meta.DataSetClassId = second_id
+    writers = [
+        pubsub.DataSetWriter.new_json("W1", "First", ua.UInt16(1)),
+        pubsub.DataSetWriter.new_json("W2", "Second", ua.UInt16(2)),
+    ]
+    group = pubsub.WriterGroup.new_json(
+        "G",
+        ua.UInt16(1),
+        writer=writers,
+        network_mask=NW.NetworkMessageHeader | NW.DataSetMessageHeader | NW.DataSetClassId,
+    )
+    publisher = pubsub.PubSub.new(datasets=[first, second])
+    sender = Mock()
+    sender.get_publisher_id.return_value = "P"
+    sender.send_json_metadata = AsyncMock()
+    sender.send_json_data = AsyncMock()
+
+    await group._generate_json(sender, publisher, {})
+
+    encoded_messages = [call.args[2] for call in sender.send_json_data.await_args_list]
+    assert {message["DataSetClassId"] for message in encoded_messages} == {str(first_id), str(second_id)}
+    assert all(len(message["Messages"]) == 1 for message in encoded_messages)
+
+
 def test_verbose_payload_is_collapsed_per_spec() -> None:
     mask = DS.DataSetWriterId | DS.FieldEncoding2
     fields = {
@@ -185,6 +357,40 @@ def test_verbose_payload_is_collapsed_per_spec() -> None:
     encoded = encode_network_message(JsonNetworkMsg(Messages=[msg]), NW.DataSetMessageHeader)
     assert isinstance(encoded, list)
     assert encoded[0]["Payload"]["Temp"] == {"Value": 25.5, "SourceTimestamp": "2024-01-01T00:00:00Z"}
+
+
+def test_compact_encoding_ignores_raw_data_flag_for_abstract_fields() -> None:
+    fields = {
+        "Any": ua.FieldMetaData(Name="Any", BuiltInType=int(ua.VariantType.Variant), ValueRank=-1),
+    }
+    dataset_message = JsonDataSetMsg(
+        Payload={"Any": ua.DataValue(ua.Variant("Apple", ua.VariantType.String))},
+        fields=fields,
+        content_mask=DS.FieldEncoding1 | DS.FieldEncoding2,
+        field_mask=ua.DataSetFieldContentMask.RawData,
+    )
+
+    encoded = encode_network_message(JsonNetworkMsg(Messages=[dataset_message]), NW.DataSetMessageHeader)
+
+    assert isinstance(encoded, list)
+    assert encoded[0]["Payload"]["Any"] == {"UaType": int(ua.VariantType.String), "Value": "Apple"}
+
+
+async def test_datavalue_status_is_not_promoted_to_dataset_header() -> None:
+    pds = await _published_dataset()
+    uncertain = ua.StatusCode(ua.StatusCodes.UncertainLastUsableValue)
+    pds.get_source().datasources["Simple"]["String"] = ua.DataValue(
+        ua.Variant("hello", ua.VariantType.String), uncertain
+    )
+    writer = pubsub.DataSetWriter.new_json("W", "Simple", ua.UInt16(1), datavalue=True)
+
+    message = await writer.generate_json_dataset(pds, "P", "G")
+    encoded = encode_network_message(JsonNetworkMsg(Messages=[message]), NW.DataSetMessageHeader)
+
+    assert message.Status is not None and message.Status.is_good()
+    assert isinstance(encoded, list)
+    assert "Status" not in encoded[0]
+    assert encoded[0]["Payload"]["String"]["Status"]["Code"] == uncertain.value
 
 
 def test_a3_layouts() -> None:
@@ -238,7 +444,7 @@ def test_a3_layouts() -> None:
     assert "PublisherId" not in multi["Messages"][0]
 
 
-def test_metadata_without_optional_fields_is_decoded() -> None:
+def test_metadata_decoder_rejects_missing_required_fields() -> None:
     msg = JsonMetaDataMsg(
         PublisherId="p",
         DataSetWriterId=1,
@@ -249,10 +455,9 @@ def test_metadata_without_optional_fields_is_decoded() -> None:
     raw = encode_metadata_message(msg)
     del raw["WriterGroupName"]
     del raw["Timestamp"]
-    decoded = decode_message(raw)
-    assert isinstance(decoded, JsonMetaDataMsg)
-    assert decoded.WriterGroupName == ""
-    assert decoded.MetaData.Name == "m"
+
+    with pytest.raises(UaError):
+        decode_message(raw)
 
 
 def test_decode_message_variants() -> None:
@@ -288,13 +493,13 @@ class Sink:
         pass
 
 
-async def _published_dataset() -> pubsub.PublishedDataSet:
-    meta = pubsub.DataSetMeta.Create(ua.String("Simple"))
+async def _published_dataset(name: str = "Simple") -> pubsub.PublishedDataSet:
+    meta = pubsub.DataSetMeta.Create(ua.String(name))
     meta.add_field(pubsub.DataSetField.CreateScalar(ua.String("Int32"), ua.VariantType.Int32))
     meta.add_field(pubsub.DataSetField.CreateScalar(ua.String("String"), ua.VariantType.String))
     meta.add_field(pubsub.DataSetField.CreateScalar(ua.String("Double"), ua.VariantType.Double))
-    pds = pubsub.PublishedDataSet.Create("Simple", meta)
-    pds.get_source().datasources["Simple"] = {
+    pds = pubsub.PublishedDataSet.Create(name, meta)
+    pds.get_source().datasources[name] = {
         "Int32": ua.DataValue(ua.Variant(ua.Int32(42), ua.VariantType.Int32)),
         "String": ua.DataValue(ua.Variant("hello", ua.VariantType.String)),
         "Double": ua.DataValue(ua.Variant(1.5, ua.VariantType.Double)),
@@ -409,6 +614,55 @@ async def test_connection_announcement_is_retained_and_decodable() -> None:
     assert isinstance(decoded, JsonConnectionMsg)
     assert decoded.PublisherId == "PubA"
     assert decoded.Connection.Name == "pub"
+
+
+async def test_mqtt311_clears_stale_and_current_retained_topics() -> None:
+    broker = FakeBroker()
+    stale_topic = "opcua/json/metadata/PubA/Removed/Writer"
+    broker.retained[stale_topic] = MqttMessage(stale_topic, b"{}", retain=True)
+    client = FakeMqttClient(broker, MqttProtocolVersion.V311)
+    connection = pubsub.PubSubConnection.mqtt_json(
+        "pub", "PubA", client, settings=MqttSettings(announce_connection=True)
+    )
+    publisher = pubsub.PubSub.new(connections=[connection])
+
+    async with publisher:
+        pass
+
+    assert broker.retained == {}
+
+
+async def test_mqtt5_refreshes_retained_messages_before_expiry() -> None:
+    broker = FakeBroker()
+    settings = MqttSettings(metadata_expiry=1, announce_connection=True)
+    connection = pubsub.PubSubConnection.mqtt_json("pub", "PubA", FakeMqttClient(broker), settings=settings)
+    publisher = pubsub.PubSub.new(connections=[connection])
+
+    async with publisher:
+        await asyncio.sleep(0.6)
+
+    statuses = [message for message in broker.published if message.topic == "opcua/json/status/PubA"]
+    assert len(statuses) >= 3
+    assert all(message.message_expiry == 1 for message in statuses)
+    assert json.loads(statuses[0].payload)["MessageId"] != json.loads(statuses[1].payload)["MessageId"]
+
+
+async def test_cyclic_status_messages_include_report_times() -> None:
+    broker = FakeBroker()
+    client = FakeMqttClient(broker)
+    settings = MqttSettings(status_interval=0.01)
+    connection = pubsub.PubSubConnection.mqtt_json("pub", "PubA", client, settings=settings)
+    publisher = pubsub.PubSub.new(connections=[connection])
+
+    async with publisher:
+        await asyncio.sleep(0.025)
+
+    statuses = [json.loads(message.payload) for message in broker.published if message.topic.endswith("/status/PubA")]
+    cyclic = [message for message in statuses if message["IsCyclic"]]
+    assert client.will is None
+    assert cyclic
+    assert "Timestamp" in cyclic[0]
+    assert "NextReportTime" in cyclic[0]
 
 
 async def test_start_without_client_fails() -> None:

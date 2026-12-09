@@ -8,7 +8,8 @@ import asyncio
 import logging
 
 from asyncua import pubsub, ua
-from asyncua.pubsub.mqtt import MqttHandler, MqttMessage, topic_matches
+from asyncua.pubsub.dataset import PubSubDataSourceDict
+from asyncua.pubsub.mqtt import MqttHandler, MqttMessage, MqttProtocolVersion, MqttSettings, topic_matches
 
 
 class InMemoryBroker:
@@ -18,10 +19,12 @@ class InMemoryBroker:
 
 
 class InMemoryMqttClient:
+    protocol_version = MqttProtocolVersion.V50
+
     def __init__(self, broker: InMemoryBroker) -> None:
         self.broker = broker
 
-    async def connect(self, will: MqttMessage | None = None) -> None:
+    async def connect(self, settings: MqttSettings, publisher_id: str, will: MqttMessage | None = None) -> None:
         pass
 
     async def disconnect(self) -> None:
@@ -29,16 +32,20 @@ class InMemoryMqttClient:
 
     async def publish(self, message: MqttMessage) -> None:
         if message.retain:
-            self.broker.retained[message.topic] = message
+            if message.payload:
+                self.broker.retained[message.topic] = message
+            else:
+                self.broker.retained.pop(message.topic, None)
         for topic_filter, handler in list(self.broker.subscriptions):
             if topic_matches(topic_filter, message.topic):
                 await handler(message)
 
-    async def subscribe(self, topic: str, qos: int, handler: MqttHandler) -> None:
+    async def subscribe(self, topic: str, qos: int, handler: MqttHandler) -> int:
         self.broker.subscriptions.append((topic, handler))
         for retained in list(self.broker.retained.values()):
             if topic_matches(topic, retained.topic):
                 await handler(retained)
+        return qos
 
     async def unsubscribe(self, topic: str) -> None:
         self.broker.subscriptions = [s for s in self.broker.subscriptions if s[0] != topic]
@@ -46,7 +53,11 @@ class InMemoryMqttClient:
 
 class Sink:
     async def on_dataset_received(self, meta: pubsub.DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
-        print({f.Name: f.Value.Value.Value for f in fields})
+        values = []
+        for field in fields:
+            variant = field.Value.Value
+            values.append((field.Name, None if variant is None else variant.Value))
+        print(dict(values))
 
     async def on_state_change(self, meta: pubsub.DataSetMeta, state: ua.PubSubState) -> None:
         pass
@@ -59,6 +70,8 @@ async def main() -> None:
     meta.add_scalar("Counter", ua.VariantType.Int32)
     pds = pubsub.PublishedDataSet.Create("SimpleDataSet", meta)
     source = pds.get_source()
+    if not isinstance(source, PubSubDataSourceDict):
+        raise TypeError("The in-memory example requires a dictionary DataSet source")
     publisher = pubsub.PubSubConnection.mqtt_json(
         "Publisher",
         "PublisherA",

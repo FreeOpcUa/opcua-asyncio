@@ -12,39 +12,27 @@ from .uadp import UadpNetworkMessage
 
 
 class PubSubSender(Protocol):
-    """
-    Implements sending Messages
-    """
-
-    def send_uadp(self, msgs: list[UadpNetworkMessage]) -> None:
-        """
-        Sends a UadpMessage if supported!
-        """
-        raise NotImplementedError
-
     def get_publisher_id(self) -> Byte | UInt16 | UInt32 | UInt64 | String:
-        """
-        Returns the publisher id for creating messages
-        """
         raise NotImplementedError
 
+
+class UadpPubSubSender(PubSubSender, Protocol):
+    def send_uadp(self, msgs: list[UadpNetworkMessage]) -> None:
+        raise NotImplementedError
+
+
+class JsonPubSubSender(PubSubSender, Protocol):
     async def send_json_data(
         self,
         group: WriterGroupDataType,
         writer: DataSetWriterDataType | None,
         message: dict[str, Any] | list[Any],
     ) -> None:
-        """
-        Sends a JSON NetworkMessage if supported!
-        """
         raise NotImplementedError
 
     async def send_json_metadata(
         self, group: WriterGroupDataType, writer: DataSetWriterDataType, message: JsonMetaDataMsg
     ) -> None:
-        """
-        Sends a JSON DataSetMetaData message if supported!
-        """
         raise NotImplementedError
 
 
