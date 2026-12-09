@@ -153,20 +153,20 @@ as shown in the following short example:
     [Node(NodeId(Identifier=2, NamespaceIndex=2, NodeIdType=<NodeIdType.FourByte: 1>))]
 
     >>> # Get a specific child (by browse name) of a node
-    >>> await parent.get_child(ua.QualifiedName("MyVariable", 2))
+    >>> await parent.get_child_from_string("2:MyVariable")
     Node(NodeId(Identifier=2, NamespaceIndex=2, NodeIdType=<NodeIdType.FourByte: 1>))
 
 Note that in the last example we use the browse name of the child as argument to
-:meth:`~asyncua.common.node.Node.get_child`. With :meth:`~asyncua.common.node.Node.get_descendant`
-it's also possible to access a node several levels deeper than the current node:
+:meth:`~asyncua.common.node.Node.get_child_from_string`. The same method also accesses
+a node several levels deeper than the current node:
 
 .. code-block::
 
-    >>> await c.nodes.objects.get_descendant(ua.RelativePath.from_string("2:MyObject/2:MyVariable"))
+    >>> await c.nodes.objects.get_child_from_string("2:MyObject/2:MyVariable")
     Node(NodeId(Identifier=2, NamespaceIndex=2, NodeIdType=<NodeIdType.FourByte: 1>))
 
-:meth:`~asyncua.common.node.Node.translate_path` takes a full :class:`~asyncua.ua.RelativePath`, for example
-:code:`ua.RelativePath.from_string("/2:MyObject/2:MyVariable")`, and returns all nodes the path leads to.
+:meth:`~asyncua.common.node.Node.get_child` takes a :class:`~asyncua.ua.RelativePath` instead, for example
+:code:`ua.RelativePath.from_browse_names([ua.QualifiedName("MyObject", 2), ua.QualifiedName("MyVariable", 2)])`.
 
 Here we start at the objects node an traverse via MyObject to MyVariable. Always keep in
 mind that browsing through the nodes will create network traffic and server load. If
