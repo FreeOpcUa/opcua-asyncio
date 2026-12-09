@@ -193,7 +193,7 @@ class DataSetWriter(PubSubInformationModel):
         metadata_queue_name: String | None = None,
         qos: BrokerTransportQualityOfService = BrokerTransportQualityOfService.NotSpecified,
         key_frame_count: int = 1,
-    ):
+    ) -> Self:
         """
         Create a DataSetWriter for JSON with sane defaults
         key_frame_count: a keyframe is sent every n-th message, in between delta frames or keep-alives are sent
@@ -497,7 +497,7 @@ class WriterGroup(PubSubInformationModel):
         queue_name: String | None = None,
         qos: BrokerTransportQualityOfService = BrokerTransportQualityOfService.NotSpecified,
         header_layout_uri: String | None = None,
-    ):
+    ) -> Self:
         """
         Create a WriterGroup for JSON with sane defaults
         header_layout_uri: one of the JSON_LAYOUT_* constants of json_message, informational only
