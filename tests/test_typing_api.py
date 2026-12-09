@@ -101,6 +101,10 @@ async def check_client_signatures(client: Client, node: Node) -> None:
     params = ua.CreateSubscriptionParameters()
     assert_type(client.get_node(ua.NodeIds.Server), Node)
     assert_type(client.get_node_from_string("ns=2;i=3"), Node)
+    assert_type(
+        await client.translate_browsepaths(ua.NodeIds.Server, [ua.RelativePath.from_string("0:ServiceLevel")]),
+        list[ua.BrowsePathResult],
+    )
     assert_type(await client.import_xml("nodes.xml"), list[ua.NodeId])
     assert_type(await client.import_xml_string("<UANodeSet/>"), list[ua.NodeId])
     assert_type(await client.create_subscription(100.0, _Handler()), Subscription)

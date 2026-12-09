@@ -615,7 +615,7 @@ class Client:
 
     @syncmethod
     def translate_browsepaths(
-        self, starting_node: ua.NodeId, relative_paths: Iterable[ua.RelativePath | str]
+        self, starting_node: ua.NodeId, relative_paths: Sequence[ua.RelativePath]
     ) -> list[ua.BrowsePathResult]: ...
 
     def __enter__(self) -> Self:

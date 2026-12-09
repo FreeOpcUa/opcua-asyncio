@@ -244,6 +244,8 @@ Browsing
       - ``node.translate_path(ua.RelativePath.from_string("0:Objects/2:MyObj")) -> list[Node]``; the path needs no leading ``/`` (``"/0:Objects/2:MyObj"`` is the same path)
     * - ``get_children_by_path([["2:A", "2:B"]])``
       - ``get_children_by_path([ua.RelativePath.from_string("2:A/2:B")])``: paths are ``ua.RelativePath`` objects; ``raise_on_partial_error`` is removed: a failed path is a ``ua.UaStatusCodeError`` object in the result and never raises. ``get_descendant(path)`` raises for one path.
+    * - ``client.translate_browsepaths(nodeid, ["/2:A/2:B"])``
+      - ``client.translate_browsepaths(nodeid, [ua.RelativePath.from_string("/2:A/2:B")])``: paths are ``ua.RelativePath`` objects
     * - ``get_path(as_string=True)``
       - ``get_path(max_length=20) -> list[Node]``; build strings from ``read_browse_name()``
     * - ``get_children(refs=ua.ObjectIds.HasComponent)``, same for ``get_references``, ``get_referenced_nodes``, ``get_children_descriptions``
