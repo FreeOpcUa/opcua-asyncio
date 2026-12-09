@@ -534,25 +534,9 @@ async def test_bad_attribute(opc):
 
 async def test_get_node_by_nodeid(opc):
     root = opc.opc.nodes.root
-    [server_time_node] = await root.translate_path(
-        ua.RelativePath.from_string("/Objects/Server/ServerStatus.CurrentTime")
-    )
+    server_time_node = await root.get_child_from_string("/Objects/Server/ServerStatus.CurrentTime")
     correct = opc.opc.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
     assert server_time_node == correct
-
-
-async def test_get_children_by_path(opc):
-    root = opc.opc.nodes.root
-    current_time = ua.RelativePath.from_string("0:Objects/0:Server/0:ServerStatus/0:CurrentTime")
-    [server_time_nodes] = await root.get_children_by_path([current_time])
-    correct = opc.opc.get_node(ua.NodeIds.Server_ServerStatus_CurrentTime)
-    assert len(server_time_nodes) == 1
-    assert server_time_nodes[0] == correct
-    [server_time_nodes, unknown] = await root.get_children_by_path(
-        [current_time, ua.RelativePath.from_string("0:Objects/0:Unknown")]
-    )
-    assert server_time_nodes == [correct]
-    assert isinstance(unknown, ua.uaerrors.BadNoMatch)
 
 
 async def test_datetime_read_value(opc):
@@ -791,19 +775,19 @@ async def test_add_method_declares_arguments(opc):
     await opc.opc.delete_nodes([method])
 
 
-async def test_get_descendant_and_translate_path(opc):
+async def test_get_child_by_path(opc):
     objects = opc.opc.nodes.objects
     folder = await objects.add_folder(3, "DescendantFolder")
     var = await folder.add_variable(3, "DescendantVariable", 1)
     found = await opc.opc.nodes.root.get_child_from_string("0:Objects/3:DescendantFolder/3:DescendantVariable")
     assert var == found
-    assert [var] == await objects.translate_path(
-        ua.RelativePath.from_string("/3:DescendantFolder/3:DescendantVariable")
+    assert var == await objects.get_child_from_string("/3:DescendantFolder/3:DescendantVariable")
+    assert var == await objects.get_child(
+        ua.RelativePath.from_browse_names(
+            [ua.QualifiedName("DescendantFolder", 3), ua.QualifiedName("DescendantVariable", 3)]
+        )
     )
-    assert var == await objects.get_child_from_string("3:DescendantFolder/3:DescendantVariable")
-    with pytest.raises(ua.UaStatusCodeError):
-        await objects.get_child_from_string("3:DescendantFolder/3:Missing")
-    with pytest.raises(ua.UaStatusCodeError):
+    with pytest.raises(ua.uaerrors.BadNoMatch):
         await objects.get_child_from_string("3:DescendantFolder/3:Missing")
     await opc.opc.delete_nodes([var, folder])
 
@@ -837,30 +821,6 @@ async def test_add_find_node_(opc):
     o2 = await objects.get_child_from_string("2:AddFindObject")
     assert o == o2
     await opc.opc.delete_nodes([o, o2])
-
-
-async def test_same_browse_name(opc):
-    objects = opc.opc.nodes.objects
-    f = await objects.add_folder_with_id(ua.NodeId.from_string("ns=2;i=201;"), ua.QualifiedName("MyBNameFolder", 2))
-    o = await f.add_object_with_id(ua.NodeId.from_string("ns=2;i=202;"), ua.QualifiedName("MyBName", 2))
-    v = await o.add_variable_with_id(
-        ua.NodeId.from_string("ns=2;i=203;"), ua.QualifiedName("MyBNameTarget", 2), ua.Variant.from_python(2.0)
-    )
-    o2 = await f.add_object_with_id(ua.NodeId.from_string("ns=2;i=204;"), ua.QualifiedName("MyBName", 2))
-    v2 = await o2.add_variable_with_id(
-        ua.NodeId.from_string("ns=2;i=205;"), ua.QualifiedName("MyBNameTarget", 2), ua.Variant.from_python(2.0)
-    )
-    nodes = await objects.translate_path(ua.RelativePath.from_string("/2:MyBNameFolder/2:MyBName/2:MyBNameTarget"))
-    assert len(nodes) == 2
-    assert nodes[0] == v
-    assert nodes[1] == v2
-    [nodes] = await objects.get_children_by_path(
-        [ua.RelativePath.from_string("2:MyBNameFolder/2:MyBName/2:MyBNameTarget")]
-    )
-    assert len(nodes) == 2
-    assert nodes[0] == v
-    assert nodes[1] == v2
-    await opc.opc.delete_nodes([f, o, o2, v, v2])
 
 
 async def test_node_path(opc):

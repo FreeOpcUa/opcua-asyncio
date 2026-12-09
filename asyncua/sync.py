@@ -1207,12 +1207,6 @@ class SyncNode:
     def get_child_from_string(self, path: str) -> SyncNode: ...
 
     @syncmethod
-    def translate_path(self, path: ua.RelativePath) -> list[SyncNode]: ...
-
-    @syncmethod
-    def get_children_by_path(self, paths: Iterable[ua.RelativePath]) -> list[list[SyncNode] | ua.UaStatusCodeError]: ...
-
-    @syncmethod
     def read_raw_history(
         self,
         starttime: datetime | None = None,
