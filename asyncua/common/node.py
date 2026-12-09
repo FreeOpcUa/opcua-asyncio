@@ -553,18 +553,16 @@ class Node:
             return Node(self.session, refs[0].NodeId)
         return None
 
-    async def get_child(self, bname: ua.QualifiedName) -> Node:
+    async def get_child(self, path: ua.RelativePath) -> Node:
         """
-        get the child with the given browse name, following hierarchical references
-        """
-        return await self.get_descendant(ua.RelativePath.from_browse_names([bname]))
-
-    async def get_descendant(self, path: ua.RelativePath) -> Node:
-        """
-        get the first node reached from this node by a relative path
+        Get the node a relative path from this node leads to; a direct child is a path of one element.
+        Raises `ua.UaStatusCodeError` (BadNoMatch) when no node matches.
         """
         nodes = await self.translate_path(path)
         return nodes[0]
+
+    async def get_child_from_string(self, path: str) -> Node:
+        return await self.get_child(ua.RelativePath.from_string(path))
 
     async def translate_path(self, path: ua.RelativePath) -> list[Node]:
         """

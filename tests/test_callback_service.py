@@ -2,7 +2,7 @@ import logging
 
 import pytest
 
-from asyncua import Client, Server, ua
+from asyncua import Client, Server
 from asyncua.common.callback import CallbackService, CallbackType
 
 from .conftest import find_free_port
@@ -75,9 +75,7 @@ async def test_write_callback(mocker):
 
     client = Client(opc_url)
     async with client:
-        var = await client.nodes.objects.get_descendant(
-            ua.RelativePath.from_browse_names([ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)])
-        )
+        var = await client.nodes.objects.get_child_from_string(f"{idx}:MyObject/{idx}:MyVariable")
         handler = SubscriptionHandler()
         # We create a Client Subscription.
         subscription = await client.create_subscription(500, handler)

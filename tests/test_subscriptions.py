@@ -958,8 +958,8 @@ async def test_get_event_from_type_node_CustomEvent(opc):
         assert child in properties
     for child in await opc.opc.get_node(etype.nodeid).get_properties():
         assert child in properties
-    assert await etype.get_child(ua.QualifiedName("PropertyNum", 2)) in properties
-    assert await etype.get_child(ua.QualifiedName("PropertyString", 2)) in properties
+    assert await etype.get_child_from_string("2:PropertyNum") in properties
+    assert await etype.get_child_from_string("2:PropertyString") in properties
     await opc.opc.delete_nodes([etype])
 
 
@@ -1300,11 +1300,7 @@ async def test_internal_server_subscription(opc):
     sub = await opc.server.create_subscription(1, sub_handler)
     # Server subscribes to own variable data changes
     await sub.subscribe_data_change(sub_var)
-    client_var = await opc.opc.nodes.objects.get_descendant(
-        ua.RelativePath.from_browse_names(
-            [ua.QualifiedName("SubTestObject", idx), ua.QualifiedName("SubTestVariable", idx)]
-        )
-    )
+    client_var = await opc.opc.nodes.objects.get_child_from_string(f"{idx}:SubTestObject/{idx}:SubTestVariable")
     for i in range(10):
         await client_var.write_value(i)
         await asyncio.sleep(0.01)

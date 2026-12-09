@@ -54,8 +54,8 @@ async def check_node_signatures(node: Node) -> None:
     assert_type(await node.write_data_value(ua.DataValue.from_python(1.0)), None)
     assert_type(await node.call_method(nodeid, 1, "a"), list[Any])
     assert_type(await node.call_method_with_variants(nodeid, [ua.Variant.int64(1)]), list[ua.Variant])
-    assert_type(await node.get_child(qname), Node)
-    assert_type(await node.get_descendant(ua.RelativePath.from_browse_names([qname, qname])), Node)
+    assert_type(await node.get_child(ua.RelativePath.from_browse_names([qname, qname])), Node)
+    assert_type(await node.get_child_from_string("2:Name/2:Other"), Node)
     assert_type(await node.translate_path(ua.RelativePath.from_string("/2:Name")), list[Node])
     assert_type(
         await node.get_children_by_path([ua.RelativePath.from_browse_names([qname])]),
@@ -172,7 +172,8 @@ def check_sync_signatures(client: sync.Client, server: sync.Server, node: sync.S
     assert_type(node.read_value_as(int), int)
     assert_type(node.write_value(1.0, ua.VariantType.Double), None)
     assert_type(node.call_method(ua.NodeIds.Server, 1), list[Any])
-    assert_type(node.get_child(qname), sync.SyncNode)
+    assert_type(node.get_child(ua.RelativePath.from_browse_names([qname])), sync.SyncNode)
+    assert_type(node.get_child_from_string("2:Name"), sync.SyncNode)
     assert_type(node.get_children(), list[sync.SyncNode])
     assert_type(node.get_parent(), sync.SyncNode | None)
     assert_type(sync.new_struct(server, 2, "Struct", []), tuple[sync.SyncNode, list[sync.SyncNode]])

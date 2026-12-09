@@ -32,8 +32,8 @@ async def main() -> None:
     nodes = await instantiate(server.nodes.objects, dev, bname=ua.QualifiedName("Device0001", 2))
     mydevice = nodes[0]  # the first node created is our main object
     # mydevice = server.nodes.objects.add_object(2, "Device0001", objecttype=dev.nodeid)  # specificying objecttype to add_object also instanciate a node type
-    mydevice_var = await mydevice.get_descendant(
-        ua.RelativePath.from_browse_names([ua.QualifiedName("controller", 0), ua.QualifiedName("state", 0)])
+    mydevice_var = await mydevice.get_child_from_string(
+        "0:controller/0:state"
     )  # get proxy to our device state variable
 
     # starting!
