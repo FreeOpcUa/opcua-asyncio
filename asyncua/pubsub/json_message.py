@@ -63,6 +63,7 @@ class JsonDataSetMsg:
     Payload: dict[str, DataValue] | None = None
     RawPayload: dict[str, Any] | None = None
     fields: dict[str, FieldMetaData] = field(default_factory=dict)
+    namespaces: tuple[str, ...] = ()
     content_mask: JsonDataSetMessageContentMask = field(default_factory=lambda: JsonDataSetMessageContentMask(0))
     field_mask: DataSetFieldContentMask = field(default_factory=lambda: DataSetFieldContentMask(0))
 
@@ -132,7 +133,7 @@ def context_for(
     namespaces: tuple[str, ...] = (),
 ) -> JsonContext:
     encoding = encoding_from_mask(ds_mask)
-    raw = DataSetFieldContentMask.RawData in field_mask
+    raw = encoding is JsonEncoding.VERBOSE and DataSetFieldContentMask.RawData in field_mask
     return JsonContext(encoding, raw_data=raw, namespaces=namespaces)
 
 
@@ -208,7 +209,7 @@ def encode_dataset_message(
     network_mask: JsonNetworkMessageContentMask,
     namespaces: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    ctx = context_for(msg.content_mask, msg.field_mask, namespaces)
+    ctx = context_for(msg.content_mask, msg.field_mask, msg.namespaces or namespaces)
     keepalive = msg.Payload is None
     payload = {} if keepalive else _encode_payload(msg, ctx)
     if NWMask.DataSetMessageHeader not in network_mask:
@@ -247,7 +248,8 @@ def encode_network_message(
 
 
 def encode_metadata_message(msg: JsonMetaDataMsg, namespaces: tuple[str, ...] = ()) -> dict[str, Any]:
-    encoder = JsonEncoder(JsonContext(JsonEncoding.COMPACT, namespaces=namespaces))
+    namespace_array = namespaces or tuple(msg.MetaData.Namespaces)
+    encoder = JsonEncoder(JsonContext(JsonEncoding.COMPACT, namespaces=namespace_array))
     return {
         "MessageId": msg.MessageId,
         "MessageType": MESSAGE_TYPE_METADATA,
@@ -341,6 +343,12 @@ def _has_header_keys(obj: dict[str, Any]) -> bool:
     return "Payload" in obj or (bool(obj) and obj.keys() <= _HEADER_KEYS)
 
 
+def _require_fields(message: dict[str, Any], names: set[str], message_type: str) -> None:
+    missing = names.difference(message)
+    if missing:
+        raise UaError(f"{message_type} message is missing required fields: {', '.join(sorted(missing))}")
+
+
 def decode_message(
     data: bytes | str | dict[str, Any] | list[Any], namespaces: tuple[str, ...] = ()
 ) -> JsonNetworkMsg | JsonMetaDataMsg | JsonStatusMsg | JsonConnectionMsg:
@@ -355,16 +363,34 @@ def decode_message(
         raise UaError("JSON NetworkMessage must be an object or an array")
     message_type = obj.get("MessageType")
     if message_type == MESSAGE_TYPE_METADATA:
+        _require_fields(
+            obj,
+            {
+                "MessageId",
+                "MessageType",
+                "PublisherId",
+                "DataSetWriterId",
+                "WriterGroupName",
+                "DataSetWriterName",
+                "Timestamp",
+                "MetaData",
+            },
+            MESSAGE_TYPE_METADATA,
+        )
+        metadata_obj = obj["MetaData"]
+        namespace_array = namespaces or tuple(metadata_obj.get("Namespaces", ()))
+        metadata_decoder = JsonDecoder(JsonContext(JsonEncoding.COMPACT, namespaces=namespace_array))
         return JsonMetaDataMsg(
-            MessageId=obj.get("MessageId", ""),
+            MessageId=obj["MessageId"],
             PublisherId=obj["PublisherId"],
             DataSetWriterId=obj["DataSetWriterId"],
-            WriterGroupName=obj.get("WriterGroupName", ""),
-            DataSetWriterName=obj.get("DataSetWriterName", ""),
-            Timestamp=parse_datetime(obj["Timestamp"]) if "Timestamp" in obj else datetime.now(UTC),
-            MetaData=decoder.decode_structure(DataSetMetaDataType, obj["MetaData"]),
+            WriterGroupName=obj["WriterGroupName"],
+            DataSetWriterName=obj["DataSetWriterName"],
+            Timestamp=parse_datetime(obj["Timestamp"]),
+            MetaData=metadata_decoder.decode_structure(DataSetMetaDataType, metadata_obj),
         )
     if message_type == MESSAGE_TYPE_STATUS:
+        _require_fields(obj, {"MessageId", "MessageType", "PublisherId", "IsCyclic", "Status"}, MESSAGE_TYPE_STATUS)
         return JsonStatusMsg(
             MessageId=obj.get("MessageId", ""),
             PublisherId=obj["PublisherId"],
@@ -374,10 +400,15 @@ def decode_message(
             NextReportTime=parse_datetime(obj["NextReportTime"]) if "NextReportTime" in obj else None,
         )
     if message_type == MESSAGE_TYPE_CONNECTION:
+        _require_fields(
+            obj,
+            {"MessageId", "MessageType", "PublisherId", "Timestamp", "Connection"},
+            MESSAGE_TYPE_CONNECTION,
+        )
         return JsonConnectionMsg(
-            MessageId=obj.get("MessageId", ""),
+            MessageId=obj["MessageId"],
             PublisherId=obj["PublisherId"],
-            Timestamp=parse_datetime(obj["Timestamp"]) if "Timestamp" in obj else datetime.now(UTC),
+            Timestamp=parse_datetime(obj["Timestamp"]),
             Connection=decoder.decode_structure(PubSubConnectionDataType, obj["Connection"]),
         )
     if message_type == MESSAGE_TYPE_DATA:

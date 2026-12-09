@@ -138,7 +138,7 @@ class DataSetReader(PubSubInformationModel):
         message_mask: JsonDataSetMessageContentMask | None = None,
         queue_name: String | None = None,
         metadata_queue_name: String | None = None,
-        qos: BrokerTransportQualityOfService = BrokerTransportQualityOfService.NotSpecified,
+        qos: BrokerTransportQualityOfService = BrokerTransportQualityOfService.AtLeastOnce,
     ) -> Self:
         """
         Create a DataSetReader for JSON
@@ -149,14 +149,15 @@ class DataSetReader(PubSubInformationModel):
         """
         o = cls.new(publisher_id, writer_group_id, dataset_writer_id, meta, name, enabled, subscribed)
         o._cfg.MessageSettings = JsonDataSetReaderMessageDataType(
-            DataSetMessageContentMask=message_mask or JsonDataSetMessageContentMask(0)
+            DataSetMessageContentMask=message_mask if message_mask is not None else JsonDataSetMessageContentMask(0)
         )
-        if queue_name or metadata_queue_name or qos != BrokerTransportQualityOfService.NotSpecified:
-            o._cfg.TransportSettings = BrokerDataSetReaderTransportDataType(
-                QueueName=queue_name,
-                MetaDataQueueName=metadata_queue_name,
-                RequestedDeliveryGuarantee=qos,
-            )
+        if qos == BrokerTransportQualityOfService.NotSpecified:
+            raise UaError("A DataSetReader requires a RequestedDeliveryGuarantee")
+        o._cfg.TransportSettings = BrokerDataSetReaderTransportDataType(
+            QueueName=queue_name,
+            MetaDataQueueName=metadata_queue_name,
+            RequestedDeliveryGuarantee=qos,
+        )
         return o
 
     @classmethod
@@ -250,7 +251,12 @@ class DataSetReader(PubSubInformationModel):
     async def handle_json_dataset(self, ds: JsonDataSetMsg) -> None:
         if ds.RawPayload is None:
             return
-        values = decode_payload(ds.RawPayload, self._meta._meta.Fields, self._json_mask)
+        values = decode_payload(
+            ds.RawPayload,
+            self._meta._meta.Fields,
+            self._json_mask,
+            tuple(self._meta._meta.Namespaces),
+        )
         fields = []
         for name, value in values.items():
             meta_field = self._meta.get_field(name) or DataSetField(FieldMetaData(Name=name))
