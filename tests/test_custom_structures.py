@@ -219,7 +219,9 @@ async def test_data_type_dict_create_data_type(srv):
 
     # Test description node
     n = srv.srv.get_node(srv.dict_builder.dict_id)
-    desc_node = await n.get_child(ua.QualifiedName(type_name, srv.dict_builder._idx))
+    desc_node = await n.get_child(
+        ua.RelativePath.from_browse_names([ua.QualifiedName(type_name, srv.dict_builder._idx)])
+    )
     assert await desc_node.read_browse_name() == ua.QualifiedName(type_name, srv.idx)
     assert await desc_node.read_node_class() == ua.NodeClass.Variable
     assert (await desc_node.get_parent()).nodeid == srv.dict_builder.dict_id

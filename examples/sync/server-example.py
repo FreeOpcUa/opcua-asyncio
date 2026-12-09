@@ -80,9 +80,7 @@ if __name__ == "__main__":
 
         myfolder = server.nodes.objects.add_folder(idx, "myEmptyFolder")
         mydevice = server.nodes.objects.add_object(idx, "Device0001", dev.nodeid)
-        mydevice_var = mydevice.get_descendant(
-            ua.RelativePath.from_browse_names([ua.QualifiedName("controller", idx), ua.QualifiedName("state", idx)])
-        )
+        mydevice_var = mydevice.get_child_from_string(f"{idx}:controller/{idx}:state")
         myobj = server.nodes.objects.add_object(idx, "MyObject")
         myvar = myobj.add_variable(idx, "MyVariable", 6.7)
         mysin = myobj.add_variable(idx, "MySin", 0, ua.VariantType.Float)

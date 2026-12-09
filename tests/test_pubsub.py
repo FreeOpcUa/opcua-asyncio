@@ -517,7 +517,7 @@ async def test_remove_connection_forgets_the_connection_and_deletes_its_node(ser
     assert ps.get_connection(String("Removed connection")) is None
     with pytest.raises(UaStatusCodeError):
         await con._node.read_browse_name()
-    await server.nodes.server.get_child(ua.QualifiedName("PublishSubscribe", 0))
+    await server.nodes.server.get_child_from_string("0:PublishSubscribe")
 
 
 async def test_remove_published_dataset_forgets_the_dataset(server: Server) -> None:
@@ -544,7 +544,7 @@ async def test_add_reader_group_method_adds_a_reader_group(server: Server) -> No
     con = _udp_connection("Connection with method calls")
     await ps.add_connection(con)
     assert con._node is not None
-    method = await con._node.get_child(ua.QualifiedName("AddReaderGroup", 0))
+    method = await con._node.get_child_from_string("0:AddReaderGroup")
 
     [nodeid] = await con._node.call_method(method.nodeid, ua.ReaderGroupDataType(Name="Added by method"))
 
@@ -561,7 +561,7 @@ async def test_add_writer_group_method_adds_a_writer_group(server: Server) -> No
     con = _udp_connection("Connection with a writer group method call")
     await ps.add_connection(con)
     assert con._node is not None
-    method = await con._node.get_child(ua.QualifiedName("AddWriterGroup", 0))
+    method = await con._node.get_child_from_string("0:AddWriterGroup")
     cfg = ua.WriterGroupDataType(Name="Writer added by method", MessageSettings=ua.UadpWriterGroupMessageDataType())
 
     [nodeid] = await con._node.call_method(method.nodeid, cfg)
@@ -599,7 +599,7 @@ async def test_remove_group_method_deletes_the_group_node(server: Server) -> Non
     await con.add_reader_group(group)
     assert con._node is not None
     assert group._node is not None
-    method = await con._node.get_child(ua.QualifiedName("RemoveGroup", 0))
+    method = await con._node.get_child_from_string("0:RemoveGroup")
 
     await con._node.call_method(method.nodeid, group._node.nodeid)
 

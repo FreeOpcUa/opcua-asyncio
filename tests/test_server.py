@@ -197,7 +197,7 @@ async def test_method_called_with_wrong_argument_type_is_refused(server):
             ua.Argument.scalar(ua.NodeIds.Int64),
         ],
     )
-    await (await m.get_child(ua.QualifiedName("InputArguments"))).write_value(
+    await (await m.get_child_from_string("0:InputArguments")).write_value(
         [
             ua.Argument(Name="text", DataType=ua.NodeId(ua.ObjectIds.String)),
             ua.Argument(Name="anything", DataType=ua.NodeId(ua.ObjectIds.BaseDataType)),
@@ -492,24 +492,19 @@ async def test_create_custom_object_type_object_id(server):
     )
     await check_custom_type(node_type, ua.ObjectIds.BaseObjectType, server)
     variables = await node_type.get_variables()
-    assert await node_type.get_child(ua.QualifiedName("VariableString", 2)) in variables
+    assert await node_type.get_child_from_string("2:VariableString") in variables
     assert (
         ua.VariantType.String
-        == (
-            await (await node_type.get_child(ua.QualifiedName("VariableString", 2))).read_data_value()
-        ).Value.VariantType
+        == (await (await node_type.get_child_from_string("2:VariableString")).read_data_value()).Value.VariantType
     )
-    assert await node_type.get_child(ua.QualifiedName("MyEnumVar", 2)) in variables
+    assert await node_type.get_child_from_string("2:MyEnumVar") in variables
     assert (
         ua.VariantType.Int32
-        == (await (await node_type.get_child(ua.QualifiedName("MyEnumVar", 2))).read_data_value()).Value.VariantType
+        == (await (await node_type.get_child_from_string("2:MyEnumVar")).read_data_value()).Value.VariantType
     )
-    assert (
-        ua.NodeIds.ApplicationType
-        == await (await node_type.get_child(ua.QualifiedName("MyEnumVar", 2))).read_data_type()
-    )
+    assert ua.NodeIds.ApplicationType == await (await node_type.get_child_from_string("2:MyEnumVar")).read_data_type()
     methods = await node_type.get_methods()
-    assert await node_type.get_child(ua.QualifiedName("MyMethod", 2)) in methods
+    assert await node_type.get_child_from_string("2:MyMethod") in methods
 
 
 async def test_create_custom_variable_type_object_id(server):
@@ -789,13 +784,13 @@ async def check_custom_type(ntype, base_type, server: Server, node_class=None):
     properties = await ntype.get_properties()
     assert properties is not None
     assert len(properties) == 2
-    assert await ntype.get_child(ua.QualifiedName("PropertyNum", 2)) in properties
+    assert await ntype.get_child_from_string("2:PropertyNum") in properties
     assert (
-        await (await ntype.get_child(ua.QualifiedName("PropertyNum", 2))).read_data_value()
+        await (await ntype.get_child_from_string("2:PropertyNum")).read_data_value()
     ).Value.VariantType == ua.VariantType.Int32
-    assert await ntype.get_child(ua.QualifiedName("PropertyString", 2)) in properties
+    assert await ntype.get_child_from_string("2:PropertyString") in properties
     assert (
-        await (await ntype.get_child(ua.QualifiedName("PropertyString", 2))).read_data_value()
+        await (await ntype.get_child_from_string("2:PropertyString")).read_data_value()
     ).Value.VariantType == ua.VariantType.String
 
 
@@ -1265,8 +1260,8 @@ async def test_state_machine_install_reuses_an_existing_transition_time(server):
 
     await state_machine.install(optionals=True)
 
-    node = await server.nodes.objects.get_child(ua.QualifiedName("ProgramStateMachine", 0))
-    last_transition = await node.get_child(ua.QualifiedName("LastTransition", 0))
+    node = await server.nodes.objects.get_child_from_string("0:ProgramStateMachine")
+    last_transition = await node.get_child_from_string("0:LastTransition")
     names = [(await child.read_browse_name()).Name for child in await last_transition.get_children()]
     assert names.count("TransitionTime") == 1
     await server.delete_nodes([node], recursive=True)
@@ -1296,13 +1291,9 @@ async def test_statemachine_change_state(server: Server) -> None:
     transition = Transition("Transition-Id-1", "to Idle", 1)
     await statemachine.add_transition(transition)
     await statemachine.change_state(state, transition)
-    statemachine_node = await server.nodes.objects.get_child(ua.QualifiedName("TestStateMachine", idx))
-    current_state_id = await statemachine_node.get_descendant(
-        ua.RelativePath.from_browse_names([ua.QualifiedName("CurrentState", 0), ua.QualifiedName("Id", 0)])
-    )
-    last_transition_id = await statemachine_node.get_descendant(
-        ua.RelativePath.from_browse_names([ua.QualifiedName("LastTransition", 0), ua.QualifiedName("Id", 0)])
-    )
+    statemachine_node = await server.nodes.objects.get_child_from_string(f"{idx}:TestStateMachine")
+    current_state_id = await statemachine_node.get_child_from_string("0:CurrentState/0:Id")
+    last_transition_id = await statemachine_node.get_child_from_string("0:LastTransition/0:Id")
     assert await current_state_id.read_value() == state.node.nodeid
     assert await last_transition_id.read_value() == transition.node.nodeid
     await server.delete_nodes([statemachine_node], recursive=True)

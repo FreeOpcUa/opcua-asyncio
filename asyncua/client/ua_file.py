@@ -30,21 +30,21 @@ class UaFile:
 
     async def open(self, open_mode: int) -> int:
         """open file method"""
-        open_node = await self._file_node.get_child(ua.QualifiedName("Open"))
+        open_node = await self._file_node.get_child_from_string("0:Open")
         arg = ua.Variant(open_mode, ua.VariantType.Byte)
         [handle] = await self._file_node.call_method_with_variants(open_node.nodeid, [arg])
         return handle.Value
 
     async def close(self) -> None:
         """close file method"""
-        read_node = await self._file_node.get_child(ua.QualifiedName("Close"))
+        read_node = await self._file_node.get_child_from_string("0:Close")
         arg1 = ua.Variant(self._handle, ua.VariantType.UInt32)
         await self._file_node.call_method_with_variants(read_node.nodeid, [arg1])
 
     async def read(self) -> bytes:
         """reads file contents"""
         size = await self.get_size()
-        read_node = await self._file_node.get_child(ua.QualifiedName("Read"))
+        read_node = await self._file_node.get_child_from_string("0:Read")
         arg1 = ua.Variant(self._handle, ua.VariantType.UInt32)
         arg2 = ua.Variant(size, ua.VariantType.Int32)
         [data] = await self._file_node.call_method_with_variants(read_node.nodeid, [arg1, arg2])
@@ -52,12 +52,12 @@ class UaFile:
 
     async def write(self, data: bytes) -> None:
         """writes file contents"""
-        write_node = await self._file_node.get_child(ua.QualifiedName("Write"))
+        write_node = await self._file_node.get_child_from_string("0:Write")
         arg1 = ua.Variant(self._handle, ua.VariantType.UInt32)
         arg2 = ua.Variant(data, ua.VariantType.ByteString)
         await self._file_node.call_method_with_variants(write_node.nodeid, [arg1, arg2])
 
     async def get_size(self) -> Any:
         """gets size of file"""
-        size_node = await self._file_node.get_child(ua.QualifiedName("Size"))
+        size_node = await self._file_node.get_child_from_string("0:Size")
         return await size_node.read_value()

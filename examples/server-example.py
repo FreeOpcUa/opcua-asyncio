@@ -49,9 +49,7 @@ async def main() -> None:
 
     await server.nodes.objects.add_folder(idx, "myEmptyFolder")
     mydevice = await server.nodes.objects.add_object(idx, "Device0001", dev.nodeid)
-    mydevice_var = await mydevice.get_descendant(
-        ua.RelativePath.from_browse_names([ua.QualifiedName("controller", idx), ua.QualifiedName("state", idx)])
-    )
+    mydevice_var = await mydevice.get_child_from_string(f"{idx}:controller/{idx}:state")
     myobj = await server.nodes.objects.add_object(idx, "MyObject")
     myvar = await myobj.add_variable(idx, "MyVariable", 6.7)
     await myvar.set_writable()
