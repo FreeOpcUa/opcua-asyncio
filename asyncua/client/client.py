@@ -1614,17 +1614,7 @@ class Client:
             result.ContinuationPoint = next_results[0].ContinuationPoint
 
     async def translate_browsepaths(
-        self, starting_node: ua.NodeId, relative_paths: Iterable[ua.RelativePath | str]
+        self, starting_node: ua.NodeId, relative_paths: Sequence[ua.RelativePath]
     ) -> list[ua.BrowsePathResult]:
-        bpaths = []
-        for p in relative_paths:
-            try:
-                rpath = ua.RelativePath.from_string(p) if isinstance(p, str) else p
-            except ValueError as e:
-                raise ua.UaStringParsingError(f"Failed to parse one of RelativePath: {p}") from e
-            bpath = ua.BrowsePath()
-            bpath.StartingNode = starting_node
-            bpath.RelativePath = rpath
-            bpaths.append(bpath)
-
+        bpaths = [ua.BrowsePath(StartingNode=starting_node, RelativePath=path) for path in relative_paths]
         return await self.uaclient.translate_browsepaths_to_nodeids(bpaths)

@@ -295,7 +295,10 @@ async def test_browse_nodes(server, client):
 async def test_translate_browsepaths(server, client: Client):
     server_node = await client.nodes.objects.get_child(ua.QualifiedName("Server"))
 
-    relative_paths = ["/0:ServiceLevel", "/0:ServerStatus/0:State"]
+    relative_paths = [
+        ua.RelativePath.from_string("/0:ServiceLevel"),
+        ua.RelativePath.from_string("/0:ServerStatus/0:State"),
+    ]
     results = await client.translate_browsepaths(server_node.nodeid, relative_paths)
     assert len(results) == 2
     assert isinstance(results, list)
@@ -306,14 +309,11 @@ async def test_translate_browsepaths(server, client: Client):
     for result in results:
         assert isinstance(result, ua.BrowsePathResult)
 
-    results2 = await client.translate_browsepaths(server_node.nodeid, ["/0:UnknownPath"])
+    results2 = await client.translate_browsepaths(server_node.nodeid, [ua.RelativePath.from_string("/0:UnknownPath")])
     assert len(results2) == 1
     assert isinstance(results2, list)
     assert results2[0].StatusCode.value == ua.StatusCodes.BadNoMatch
     assert len(results2[0].Targets) == 0
-
-    with pytest.raises(ua.UaStringParsingError):
-        await client.translate_browsepaths(server_node.nodeid, ["/1:<Boiler"])
 
 
 async def test_strip_credentials_in_url():
