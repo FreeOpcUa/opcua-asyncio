@@ -648,6 +648,36 @@ def test_nodeid_string():
     # nid1 = ua.StringNodeId(1, 2)
 
 
+@pytest.mark.parametrize(
+    "nid",
+    [
+        ua.ExpandedNodeId("y", NamespaceUri="urn:x"),
+        ua.ExpandedNodeId("foo;nsu=bar", NamespaceUri="http://example.com/q?=foo;bar"),
+        ua.ExpandedNodeId("a;b", 2, ServerIndex=3),
+        ua.ExpandedNodeId(5, 0, ua.NodeIdType.Numeric, NamespaceUri="urn:100%;done", ServerIndex=1),
+    ],
+)
+def test_expanded_nodeid_string_roundtrip(nid):
+    parsed = ua.ExpandedNodeId.from_string(nid.to_string())
+    assert isinstance(parsed, ua.ExpandedNodeId)
+    assert (parsed.Identifier, parsed.NamespaceIndex, parsed.NodeIdType) == (
+        nid.Identifier,
+        nid.NamespaceIndex,
+        nid.NodeIdType,
+    )
+    assert parsed.NamespaceUri == nid.NamespaceUri
+    assert parsed.ServerIndex == nid.ServerIndex
+
+
+def test_expanded_nodeid_string_spec_format():
+    nid = ua.ExpandedNodeId("hello", NamespaceUri="tag:acme.com,2023:schemas:data#off;", ServerIndex=1)
+    assert nid.to_string() == "svr=1;nsu=tag:acme.com,2023:schemas:data#off%3B;s=hello"
+    parsed = ua.ExpandedNodeId.from_string("svr=1;nsu=http://widgets.com/schemas/hello;s=\u6c34 World")
+    assert parsed.ServerIndex == 1
+    assert parsed.NamespaceUri == "http://widgets.com/schemas/hello"
+    assert parsed.Identifier == "\u6c34 World"
+
+
 def test_qualifiedname_string():
     qname1 = ua.QualifiedName.from_string("Name")
     assert (0, "Name") == (qname1.NamespaceIndex, qname1.Name)

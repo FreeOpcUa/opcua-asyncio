@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import IntEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Self, TypeAlias, TypeVar, get_args, get_origin
+from urllib.parse import unquote
 
 from asyncua.ua.object_ids import ObjectIds
 
@@ -541,10 +542,10 @@ def _split_nodeid_string(string: str) -> _ParsedNodeIdString:
                 except (binascii.Error, ValueError):
                     # fallback for backwards compatiblity just use the bytestring
                     identifier = v.encode("ascii")
-        elif k == "srv":
+        elif k in ("svr", "srv"):
             srv = int(v.strip())
         elif k == "nsu":
-            nsu = v
+            nsu = unquote(v)
     if identifier is None:
         raise UaStringParsingError(f"Could not find identifier in string: {string}")
     return identifier, namespace, ntype, nsu, srv
@@ -813,12 +814,12 @@ class ExpandedNodeId(NodeId):
         return ExpandedNodeId(identifier, namespace, ntype, NamespaceUri=nsu, ServerIndex=srv or 0)
 
     def to_string(self) -> str:
-        nid_string = NodeId.to_string(self)
-        string = [nid_string]
+        string = []
         if self.ServerIndex:
-            string.append(f"srv={self.ServerIndex}")
+            string.append(f"svr={self.ServerIndex}")
         if self.NamespaceUri:
-            string.append(f"nsu={self.NamespaceUri}")
+            string.append(f"nsu={self.NamespaceUri.replace('%', '%25').replace(';', '%3B')}")
+        string.append(NodeId.to_string(self))
         return ";".join(string)
 
 
