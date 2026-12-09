@@ -317,7 +317,7 @@ async def test_translate_browsepaths(server, client: Client):
 
 
 async def test_translate_browsepaths_empty_relative_path(server, client: Client):
-    server_node = await client.nodes.objects.get_child(ua.QualifiedName("Server"))
+    server_node = await client.nodes.objects.get_child_from_string("0:Server")
     empty = ua.RelativePath(Elements=[])
     results = await client.translate_browsepaths(
         server_node.nodeid, [empty, ua.RelativePath.from_string("/0:ServiceLevel")]
@@ -325,6 +325,23 @@ async def test_translate_browsepaths_empty_relative_path(server, client: Client)
     assert len(results) == 2
     assert results[0].StatusCode.value == ua.StatusCodes.BadNothingToDo
     assert results[1].StatusCode.value == ua.StatusCodes.Good
+
+
+async def test_translate_browsepaths_returns_all_matches(server, client: Client):
+    folder = await server.nodes.objects.add_folder(2, "MyBNameFolder")
+    o = await folder.add_object(2, "MyBName")
+    v = await o.add_variable(2, "MyBNameTarget", 2.0)
+    o2 = await folder.add_object(2, "MyBName")
+    v2 = await o2.add_variable(2, "MyBNameTarget", 2.0)
+    paths = [
+        ua.RelativePath.from_string("2:MyBNameFolder/2:MyBName/2:MyBNameTarget"),
+        ua.RelativePath.from_string("2:MyBNameFolder/2:Unknown"),
+    ]
+    found, unknown = await client.translate_browsepaths(ua.NodeId(ua.ObjectIds.ObjectsFolder), paths)
+    assert found.StatusCode.is_good()
+    assert [target.TargetId for target in found.Targets] == [v.nodeid, v2.nodeid]
+    assert unknown.StatusCode.value == ua.StatusCodes.BadNoMatch
+    await server.delete_nodes([folder, o, o2, v, v2])
 
 
 async def test_strip_credentials_in_url():

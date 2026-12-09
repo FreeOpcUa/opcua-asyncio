@@ -7,7 +7,7 @@ from ..common.node import Node
 from ..ua.status_codes import StatusCodes
 from ..ua.uaerrors import UaStatusCodeError
 from ..ua.uaprotocol_auto import PubSubState
-from ..ua.uatypes import DataValue, RelativePath, String, Variant
+from ..ua.uatypes import DataValue, String, Variant
 
 if TYPE_CHECKING:
     from ..server import Server
@@ -64,7 +64,7 @@ class PubSubInformationModel:
         Sets the value of the node at the relative path, e.g. "0:Status/0:State"
         """
         if self._node is not None:
-            [n] = await self._node.translate_path(RelativePath.from_string(path))
+            n = await self._node.get_child_from_string(path)
             variant = value if isinstance(value, Variant) else Variant.from_python(value)
             await n.write_data_value(DataValue(variant))
 
@@ -73,7 +73,7 @@ class PubSubInformationModel:
         Get value of child node value returns `None` if no information model is used
         """
         if self._node is not None:
-            [n] = await self._node.translate_path(RelativePath.from_string(path))
+            n = await self._node.get_child_from_string(path)
             return await n.read_value()
         return None
 

@@ -143,13 +143,8 @@ def test_sync_client_get_node(client, idx):
     assert client.nodes.server in nodes
     assert isinstance(nodes[0], SyncNode)
 
-    results = node.get_children_by_path(
-        [ua.RelativePath.from_browse_names([ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)])]
-    )
-    assert len(results) == 1
-    vars = results[0]
-    assert len(vars) == 1
-    assert vars[0].read_value() == 6.7
+    var = node.get_child_from_string(f"{idx}:MyObject/{idx}:MyVariable")
+    assert var.read_value() == 6.7
 
 
 def test_sync_delete_nodes(client):
@@ -228,13 +223,8 @@ def test_sync_server_get_node(server, idx):
     assert server.nodes.server in nodes
     assert isinstance(nodes[0], SyncNode)
 
-    results = node.get_children_by_path(
-        [ua.RelativePath.from_browse_names([ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)])]
-    )
-    assert len(results) == 1
-    vars = results[0]
-    assert len(vars) == 1
-    assert vars[0].read_value() == 6.7
+    var = node.get_child_from_string(f"{idx}:MyObject/{idx}:MyVariable")
+    assert var.read_value() == 6.7
 
 
 def test_sync_server_get_node_from_string(server):
