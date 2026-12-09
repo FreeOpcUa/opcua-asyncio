@@ -316,6 +316,23 @@ async def test_translate_browsepaths(server, client: Client):
     assert len(results2[0].Targets) == 0
 
 
+async def test_translate_browsepaths_returns_all_matches(server, client: Client):
+    folder = await server.nodes.objects.add_folder(2, "MyBNameFolder")
+    o = await folder.add_object(2, "MyBName")
+    v = await o.add_variable(2, "MyBNameTarget", 2.0)
+    o2 = await folder.add_object(2, "MyBName")
+    v2 = await o2.add_variable(2, "MyBNameTarget", 2.0)
+    paths = [
+        ua.RelativePath.from_string("2:MyBNameFolder/2:MyBName/2:MyBNameTarget"),
+        ua.RelativePath.from_string("2:MyBNameFolder/2:Unknown"),
+    ]
+    found, unknown = await client.translate_browsepaths(ua.NodeId(ua.ObjectIds.ObjectsFolder), paths)
+    assert found.StatusCode.is_good()
+    assert [target.TargetId for target in found.Targets] == [v.nodeid, v2.nodeid]
+    assert unknown.StatusCode.value == ua.StatusCodes.BadNoMatch
+    await server.delete_nodes([folder, o, o2, v, v2])
+
+
 async def test_strip_credentials_in_url():
     """Check that the credentials are correctly stripped in the server url"""
 

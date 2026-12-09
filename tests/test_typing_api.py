@@ -56,11 +56,6 @@ async def check_node_signatures(node: Node) -> None:
     assert_type(await node.call_method_with_variants(nodeid, [ua.Variant.int64(1)]), list[ua.Variant])
     assert_type(await node.get_child(ua.RelativePath.from_browse_names([qname, qname])), Node)
     assert_type(await node.get_child_from_string("2:Name/2:Other"), Node)
-    assert_type(await node.translate_path(ua.RelativePath.from_string("/2:Name")), list[Node])
-    assert_type(
-        await node.get_children_by_path([ua.RelativePath.from_browse_names([qname])]),
-        list[list[Node] | ua.UaStatusCodeError],
-    )
     assert_type(await node.get_path(), list[Node])
     assert_type(await node.get_children(ua.NodeIds.HasComponent), list[Node])
     assert_type(await node.get_references(ua.NodeIds.HasComponent), list[ua.ReferenceDescription])
