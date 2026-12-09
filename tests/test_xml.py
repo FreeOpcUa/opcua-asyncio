@@ -49,20 +49,32 @@ async def test_xml_import(opc):
     nodes = await opc.opc.import_xml(CUSTOM_NODES_XML_PATH)
     o = opc.opc.nodes.objects
     v = await o.get_descendant(
-        [ua.QualifiedName("MyXMLFolder", 1), ua.QualifiedName("MyXMLObject", 1), ua.QualifiedName("MyXMLVariable", 1)]
+        ua.RelativePath.from_browse_names(
+            [
+                ua.QualifiedName("MyXMLFolder", 1),
+                ua.QualifiedName("MyXMLObject", 1),
+                ua.QualifiedName("MyXMLVariable", 1),
+            ]
+        )
     )
     val = await v.read_value()
     assert "StringValue" == val
     node_path = ["Types", "DataTypes", "BaseDataType", "Enumeration", "1:MyEnum", "0:EnumStrings"]
-    o = await opc.opc.nodes.root.get_descendant([ua.QualifiedName.from_string(name) for name in node_path])
+    o = await opc.opc.nodes.root.get_descendant(
+        ua.RelativePath.from_browse_names([ua.QualifiedName.from_string(name) for name in node_path])
+    )
     assert 3 == len(await o.read_value())
     # Check if method is imported
     node_path = ["Types", "ObjectTypes", "BaseObjectType", "1:MyObjectType", "1:MyMethod"]
-    o = await opc.opc.nodes.root.get_descendant([ua.QualifiedName.from_string(name) for name in node_path])
+    o = await opc.opc.nodes.root.get_descendant(
+        ua.RelativePath.from_browse_names([ua.QualifiedName.from_string(name) for name in node_path])
+    )
     assert 4 == len(await o.get_referenced_nodes())
     # Check if InputArgs are imported and can be read
     node_path = ["Types", "ObjectTypes", "BaseObjectType", "1:MyObjectType", "1:MyMethod", "InputArguments"]
-    o = await opc.opc.nodes.root.get_descendant([ua.QualifiedName.from_string(name) for name in node_path])
+    o = await opc.opc.nodes.root.get_descendant(
+        ua.RelativePath.from_browse_names([ua.QualifiedName.from_string(name) for name in node_path])
+    )
     input_arg = (await o.read_data_value()).Value.Value[0]
     assert "Context" == input_arg.Name
     await opc.opc.delete_nodes([v])
@@ -93,7 +105,9 @@ async def test_xml_import_additional_ns(opc):
     o = opc.opc.nodes.objects
     o2 = await o.get_child(ua.QualifiedName("MyBaseObject", ns))
     assert o2 is not None
-    v1 = await o.get_descendant([ua.QualifiedName("MyBaseObject", ns), ua.QualifiedName("MyVar", ns)])
+    v1 = await o.get_descendant(
+        ua.RelativePath.from_browse_names([ua.QualifiedName("MyBaseObject", ns), ua.QualifiedName("MyVar", ns)])
+    )
     assert v1 is not None
     r1 = (await o2.get_references(refs=ua.NodeIds.HasComponent))[0]
     assert ns == r1.NodeId.NamespaceIndex

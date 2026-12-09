@@ -557,20 +557,13 @@ class Node:
         """
         get the child with the given browse name, following hierarchical references
         """
-        return await self.get_descendant([bname])
+        return await self.get_descendant(ua.RelativePath.from_browse_names([bname]))
 
-    async def get_descendant(self, path: Sequence[ua.QualifiedName]) -> Node:
+    async def get_descendant(self, path: ua.RelativePath) -> Node:
         """
-        get the node at the end of a path of browse names, following hierarchical references
+        get the first node reached from this node by a relative path
         """
-        nodes = await self.translate_path(ua.RelativePath.from_browse_names(path))
-        return nodes[0]
-
-    async def get_descendant_from_string(self, path: str) -> Node:
-        """
-        get the node at the end of a relative path given as a string, such as "0:Objects/2:MyObject"
-        """
-        nodes = await self.translate_path(ua.RelativePath.from_string(path))
+        nodes = await self.translate_path(path)
         return nodes[0]
 
     async def translate_path(self, path: ua.RelativePath) -> list[Node]:
@@ -582,14 +575,12 @@ class Node:
         result.StatusCode.check()
         return [Node(self.session, target.TargetId) for target in result.Targets]
 
-    async def get_children_by_path(
-        self, paths: Iterable[Sequence[ua.QualifiedName]]
-    ) -> list[list[Node] | ua.UaStatusCodeError]:
+    async def get_children_by_path(self, paths: Iterable[ua.RelativePath]) -> list[list[Node] | ua.UaStatusCodeError]:
         """
-        Get, for each path of browse names, all nodes reached from this node by following
-        hierarchical references, or a `UaStatusCodeError` object for a path that cannot be resolved.
+        Get, for each relative path, all nodes reached from this node,
+        or a `UaStatusCodeError` object for a path that cannot be resolved.
         """
-        bpaths = [self._browse_path(ua.RelativePath.from_browse_names(path)) for path in paths]
+        bpaths = [self._browse_path(path) for path in paths]
         results = await self.session.translate_browsepaths_to_nodeids(bpaths)
         return [self._path_targets_or_error(result) for result in results]
 

@@ -25,9 +25,13 @@ if __name__ == "__main__":
 
         # Now getting a variable node using its browse path
         myvar = client.nodes.root.get_descendant(
-            [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", 2), ua.QualifiedName("MyVariable", 2)]
+            ua.RelativePath.from_browse_names(
+                [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", 2), ua.QualifiedName("MyVariable", 2)]
+            )
         )
-        obj = client.nodes.root.get_descendant([ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", 2)])
+        obj = client.nodes.root.get_descendant(
+            ua.RelativePath.from_browse_names([ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", 2)])
+        )
         print("myvar is: ", myvar)
         print("myobj is: ", obj)
 

@@ -16,7 +16,13 @@ async def main() -> None:
 
         # Get the variable node for read / write
         var = await client.nodes.root.get_descendant(
-            [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", nsidx), ua.QualifiedName("MyVariable", nsidx)]
+            ua.RelativePath.from_browse_names(
+                [
+                    ua.QualifiedName("Objects", 0),
+                    ua.QualifiedName("MyObject", nsidx),
+                    ua.QualifiedName("MyVariable", nsidx),
+                ]
+            )
         )
         print("READ!!!!!!!!!!!!!!!!!")
         value = await var.read_value()

@@ -16,16 +16,20 @@ async def main() -> None:
         _logger.info("Objects node is: %r", client.nodes.root)
 
         # Now getting a variable node using its browse path
-        obj = await client.nodes.root.get_descendant([ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", 2)])
+        obj = await client.nodes.root.get_descendant(
+            ua.RelativePath.from_browse_names([ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", 2)])
+        )
         _logger.info("MyObject is: %r", obj)
 
         myevent = await client.nodes.root.get_descendant(
-            [
-                ua.QualifiedName("Types", 0),
-                ua.QualifiedName("EventTypes", 0),
-                ua.QualifiedName("BaseEventType", 0),
-                ua.QualifiedName("MyFirstEvent", 2),
-            ]
+            ua.RelativePath.from_browse_names(
+                [
+                    ua.QualifiedName("Types", 0),
+                    ua.QualifiedName("EventTypes", 0),
+                    ua.QualifiedName("BaseEventType", 0),
+                    ua.QualifiedName("MyFirstEvent", 2),
+                ]
+            )
         )
         _logger.info("MyFirstEventType is: %r", myevent)
 

@@ -91,7 +91,9 @@ def idx(client):
 def test_sync_client(client, idx):
     client.load_type_definitions()
     myvar = client.nodes.root.get_descendant(
-        [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+        ua.RelativePath.from_browse_names(
+            [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+        )
     )
     assert myvar.read_value() == 6.7
 
@@ -122,7 +124,9 @@ def test_sync_server_set_application_uri(tloop):
 def test_sync_uaclient_method(client, idx):
     client.load_type_definitions()
     myvar = client.nodes.root.get_descendant(
-        [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+        ua.RelativePath.from_browse_names(
+            [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+        )
     )
     read_attributes = sync_uaclient_method(UaClient.read_attributes)(client)
     results = read_attributes([myvar.nodeid], attr=ua.AttributeIds.Value)
@@ -133,7 +137,9 @@ def test_sync_uaclient_method(client, idx):
 def test_sync_async_client_method(client, idx):
     client.load_type_definitions()
     myvar = client.nodes.root.get_descendant(
-        [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+        ua.RelativePath.from_browse_names(
+            [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+        )
     )
     read_attributes = sync_async_client_method(AsyncClient.read_attributes)(client)
     results = read_attributes([myvar], attr=ua.AttributeIds.Value)
@@ -149,7 +155,9 @@ def test_sync_client_get_node(client, idx):
     assert client.nodes.server in nodes
     assert isinstance(nodes[0], SyncNode)
 
-    results = node.get_children_by_path([[ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]])
+    results = node.get_children_by_path(
+        [ua.RelativePath.from_browse_names([ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)])]
+    )
     assert len(results) == 1
     vars = results[0]
     assert len(vars) == 1
@@ -178,7 +186,9 @@ async def test_sync_import_xml(client):
 def test_sync_read_attributes(client: Client, idx):
     client.load_type_definitions()
     myvar = client.nodes.root.get_descendant(
-        [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+        ua.RelativePath.from_browse_names(
+            [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+        )
     )
     assert isinstance(myvar, SyncNode)
     results = client.read_attributes([myvar], attr=ua.AttributeIds.Value)
@@ -189,7 +199,9 @@ def test_sync_read_attributes(client: Client, idx):
 def test_sync_read_values(client: Client, idx):
     client.load_type_definitions()
     myvar = client.nodes.root.get_descendant(
-        [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+        ua.RelativePath.from_browse_names(
+            [ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+        )
     )
     assert isinstance(myvar, SyncNode)
     results = client.read_values([myvar])
@@ -236,7 +248,9 @@ def test_sync_server_get_node(server, idx):
     assert server.nodes.server in nodes
     assert isinstance(nodes[0], SyncNode)
 
-    results = node.get_children_by_path([[ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]])
+    results = node.get_children_by_path(
+        [ua.RelativePath.from_browse_names([ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)])]
+    )
     assert len(results) == 1
     vars = results[0]
     assert len(vars) == 1

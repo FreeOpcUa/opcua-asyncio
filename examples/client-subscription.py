@@ -21,7 +21,7 @@ async def main() -> None:
     try:
         idx = await client.get_namespace_index(uri="http://examples.freeopcua.github.io")
         var = await client.nodes.objects.get_descendant(
-            [ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)]
+            ua.RelativePath.from_browse_names([ua.QualifiedName("MyObject", idx), ua.QualifiedName("MyVariable", idx)])
         )
         async with await client.create_subscription(500) as subscription:
             nodes = [

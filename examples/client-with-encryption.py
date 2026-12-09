@@ -65,7 +65,9 @@ async def task() -> None:
     try:
         async with client:
             objects = client.nodes.objects
-            child = await objects.get_descendant([ua.QualifiedName("MyObject", 0), ua.QualifiedName("MyVariable", 0)])
+            child = await objects.get_descendant(
+                ua.RelativePath.from_browse_names([ua.QualifiedName("MyObject", 0), ua.QualifiedName("MyVariable", 0)])
+            )
             print(await child.get_value())
             await child.write_value(42)
             print(await child.get_value())

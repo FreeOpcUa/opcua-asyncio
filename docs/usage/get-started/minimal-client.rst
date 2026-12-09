@@ -34,7 +34,7 @@ Read / Write Variables
 
 To read or write a variable of an object, we first need to get the :class:`~asyncua.common.node.Node`
 of the variable. The :meth:`~asyncua.common.node.Node.get_descendant` method of the root node
-(which is just a regular node) is used to transform the known path of browse names to a Node.
+(which is just a regular node) is used to resolve a known :class:`~asyncua.ua.RelativePath` to a Node.
 
 .. note:: Using :meth:`~asyncua.common.node.Node.get_descendant` will perform a server request
     in the background to resolve the path to a node. Extensive usage of this method can
