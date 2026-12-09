@@ -115,6 +115,14 @@ def _resolve_type(name: str) -> type | None:
     return getattr(ua, name, None)
 
 
+def _is_null_datetime(value: Any) -> bool:
+    if not isinstance(value, datetime):
+        return False
+    if value.tzinfo is None:
+        return value == datetime.min
+    return value == MIN_DATETIME
+
+
 def format_datetime(value: datetime) -> str:
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
@@ -280,7 +288,7 @@ class JsonEncoder:
         if vt in (VariantType.String, VariantType.XmlElement):
             return str(value)
         if vt is VariantType.DateTime:
-            return format_datetime(value)
+            return None if _is_null_datetime(value) else format_datetime(value)
         if vt is VariantType.Guid:
             return str(value)
         if vt is VariantType.ByteString:
@@ -419,6 +427,8 @@ class JsonEncoder:
             if fld.name == "Encoding" or (not fld.init and fld.name != "Value"):
                 continue
             value = getattr(obj, fld.name)
+            if _is_null_datetime(value):
+                value = None
             if value is None:
                 if not self.ctx.is_compact:
                     result[fld.name] = None
@@ -526,7 +536,8 @@ class JsonDecoder:
         if vt in (VariantType.String, VariantType.XmlElement):
             return str(obj)
         if vt is VariantType.DateTime:
-            return parse_datetime(obj)
+            value = parse_datetime(obj)
+            return None if _is_null_datetime(value) else value
         if vt is VariantType.Guid:
             return uatypes.Guid(obj)
         if vt is VariantType.ByteString:
@@ -654,8 +665,11 @@ class JsonDecoder:
             return obj
         nodeid = self.decode_nodeid(type_id)
         body = obj.get("UaBody", obj.get("Body"))
-        encoding = int(obj.get("UaEncoding", obj.get("Encoding", 0)))
+        encoding_value = obj.get("UaEncoding", obj.get("Encoding", 0))
+        encoding = int(encoding_value) if encoding_value is not None else 0
         if encoding == 1:
+            if not isinstance(body, (str, bytes)):
+                raise UaError("Binary ExtensionObject requires a Base64 body")
             return ExtensionObject(nodeid, uatypes.ByteString(base64.b64decode(body)))
         cls = uatypes.extension_objects_by_datatype.get(nodeid)
         if cls is None:
