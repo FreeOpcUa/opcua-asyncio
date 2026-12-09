@@ -2,7 +2,7 @@ import asyncio
 import logging
 from types import TracebackType
 
-from asyncua import Client, ua
+from asyncua import Client
 
 
 class HelloClient:
@@ -29,18 +29,18 @@ async def main() -> None:
         objects = client.nodes.objects
         print("Objects node is: ", objects)
 
-        hellower = await objects.get_child(ua.QualifiedName("Hellower", 0))
+        hellower = await objects.get_child_from_string("0:Hellower")
         print("Hellower is: ", hellower)
 
-        method = await hellower.get_child(ua.QualifiedName("SayHello", 0))
+        method = await hellower.get_child_from_string("0:SayHello")
         [resulting_text] = await hellower.call_method(method.nodeid, False)
         print(resulting_text)
 
-        method = await hellower.get_child(ua.QualifiedName("SayHello2", 1))
+        method = await hellower.get_child_from_string("1:SayHello2")
         [resulting_text] = await hellower.call_method(method.nodeid, True)
         print(resulting_text)
 
-        method = await hellower.get_child(ua.QualifiedName("SayHelloArray", 1))
+        method = await hellower.get_child_from_string("1:SayHelloArray")
         [resulting_array] = await hellower.call_method(method.nodeid, False)
         print(resulting_array)
 

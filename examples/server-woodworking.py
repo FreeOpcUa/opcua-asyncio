@@ -31,8 +31,8 @@ class HelloServer:
 
         # instantiate mandatory objects in server
         self.device = await instantiate(
-            await self.server.nodes.objects.get_child(ua.QualifiedName("Machines", 3)),
-            await self.server.nodes.base_object_type.get_child(ua.QualifiedName("WwMachineType", 4)),
+            await self.server.nodes.objects.get_child_from_string("3:Machines"),
+            await self.server.nodes.base_object_type.get_child_from_string("4:WwMachineType"),
             bname=ua.QualifiedName("test_Server_OPC_UA"),
             dname=ua.LocalizedText("Planing Machine"),
             ns=4,

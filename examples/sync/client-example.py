@@ -4,7 +4,6 @@ import sys
 sys.path.insert(0, "..")
 
 
-from asyncua import ua
 from asyncua.common.subscription import DataChangeEvent, OpcEvent
 from asyncua.sync import Client, ThreadLoop
 
@@ -19,25 +18,15 @@ if __name__ == "__main__":
 
             uri = "http://examples.freeopcua.github.io"
             idx = client.get_namespace_index(uri)
-            myvar = client.nodes.root.get_descendant(
-                ua.RelativePath.from_browse_names(
-                    [
-                        ua.QualifiedName("Objects", 0),
-                        ua.QualifiedName("MyObject", idx),
-                        ua.QualifiedName("MyVariable", idx),
-                    ]
-                )
-            )
-            obj = client.nodes.root.get_descendant(
-                ua.RelativePath.from_browse_names([ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObject", idx)])
-            )
+            myvar = client.nodes.root.get_child_from_string(f"0:Objects/{idx}:MyObject/{idx}:MyVariable")
+            obj = client.nodes.root.get_child_from_string(f"0:Objects/{idx}:MyObject")
             print("myvar is: ", myvar)
 
             with client.create_subscription(500) as sub:
                 sub.subscribe_data_change(myvar)
                 sub.subscribe_events()
 
-                multiply = obj.get_child(ua.QualifiedName("multiply", idx))
+                multiply = obj.get_child_from_string(f"{idx}:multiply")
                 res = obj.call_method(multiply.nodeid, 3, 4)
                 print("method result is: ", res)
 

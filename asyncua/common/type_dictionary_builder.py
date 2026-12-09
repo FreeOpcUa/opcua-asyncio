@@ -146,7 +146,9 @@ class DataTypeDictionaryBuilder:
 
     async def _add_dictionary(self, name: str) -> ua.NodeId:
         try:
-            existing_node = await self._server.nodes.opc_binary.get_child(ua.QualifiedName(name, self._idx))
+            existing_node = await self._server.nodes.opc_binary.get_child(
+                ua.RelativePath.from_browse_names([ua.QualifiedName(name, self._idx)])
+            )
         except ua.uaerrors.BadNoMatch:
             new_node = ua.AddNodesItem()
             new_node.RequestedNewNodeId = ua.NodeId(0, self._idx)

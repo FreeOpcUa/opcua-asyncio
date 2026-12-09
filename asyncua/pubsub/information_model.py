@@ -7,7 +7,7 @@ from ..common.node import Node
 from ..ua.status_codes import StatusCodes
 from ..ua.uaerrors import UaStatusCodeError
 from ..ua.uaprotocol_auto import PubSubState
-from ..ua.uatypes import DataValue, QualifiedName, RelativePath, String, Variant
+from ..ua.uatypes import DataValue, RelativePath, String, Variant
 
 if TYPE_CHECKING:
     from ..server import Server
@@ -48,9 +48,7 @@ class PubSubInformationModel:
         self._server = server
         if self._has_state:
             try:
-                self._state_node = await node.get_descendant(
-                    RelativePath.from_browse_names([QualifiedName("Status", 0), QualifiedName("State", 0)])
-                )
+                self._state_node = await node.get_child_from_string("0:Status/0:State")
             except UaStatusCodeError:
                 pass
             # @TODO fill methods

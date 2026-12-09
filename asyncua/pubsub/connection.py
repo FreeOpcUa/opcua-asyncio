@@ -309,7 +309,7 @@ class PubSubConnection(PubSubInformationModel):
             Variant(Value=self._cfg.ConnectionProperties, VariantType=VariantType.ExtensionObject),
         )
         if self._node is not None:
-            addr = await self._node.get_child(QualifiedName("Address", 0))
+            addr = await self._node.get_child_from_string("0:Address")
             await addr.delete()
         object_type_id = NodeId(Int32(ObjectIds.NetworkAddressUrlType))
         await instantiate(
