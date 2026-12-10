@@ -16,7 +16,7 @@ from asyncua.ua.uaerrors import UaInvalidParameterError
 
 from . import manage_nodes, methods
 from .events import Event, get_default_filter_from_event_type
-from .ua_utils import data_type_to_variant_type
+from .ua_utils import data_type_to_variant_type, require_nodeid
 
 _logger = logging.getLogger(__name__)
 
@@ -69,6 +69,8 @@ class Node:
     """
 
     def __init__(self, session: AbstractSession, nodeid: ua.NodeId) -> None:
+        if not isinstance(nodeid, ua.NodeId):
+            require_nodeid(nodeid, "nodeid")
         self.session: AbstractSession = session
         self.nodeid: ua.NodeId = nodeid
         self.basenodeid: ua.NodeId | None = None
