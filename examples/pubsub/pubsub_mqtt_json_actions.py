@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import uuid
 
 from asyncua import pubsub, ua
 from asyncua.pubsub.json_message import (
@@ -16,9 +15,8 @@ from asyncua.pubsub.json_message import (
 
 
 async def main() -> None:
-    suffix = uuid.uuid4().hex[:8]
-    responder_id = f"responder-{suffix}"
-    requestor_id = f"requestor-{suffix}"
+    responder_id = "asyncua-action-server"
+    requestor_id = "pubsub-mqtt-json-action-client-py"
     settings = pubsub.MqttSettings(
         url=os.getenv("ASYNCUA_MQTT_URL", "mqtt://localhost:1883"),
         prefix="asyncua/examples/actions",

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import uuid
 
 from asyncua import Server, pubsub, ua
 
@@ -13,7 +12,7 @@ async def main() -> None:
     server = Server()
     await server.init()
     server.set_endpoint("opc.tcp://127.0.0.1:4840/event-publisher/")
-    publisher_id = f"events-{uuid.uuid4().hex[:12]}"
+    publisher_id = f"pubsub-mqtt-json-events-py"
     settings = pubsub.MqttSettings(
         url=os.getenv("ASYNCUA_MQTT_URL", "mqtt://localhost:1883"),
         prefix="asyncua/examples/events",
