@@ -11,6 +11,7 @@ from asyncua.client.ha import (
     HaSecurityConfig,
 )
 from asyncua.client.ha.common import ClientNotFound
+from asyncua.client.ha.ha_client import HaConfig
 from asyncua.client.ua_client import UaClientState, UASocketState
 from asyncua.crypto import security_policies
 from asyncua.ua.uaerrors import BadSessionClosed
@@ -23,6 +24,17 @@ from .conftest import (
     wait_sub_in_real_map,
 )
 from .test_subscriptions import MySubHandler
+
+
+@pytest.mark.parametrize("nodeid", ["ns=2;s=Var", "node"])
+async def test_ha_client_rejects_a_2x_nodeid(nodeid):
+    ha_client = HaClient(HaConfig(HaMode.WARM, urls=["opc.tcp://127.0.0.1:4840"]))
+    if nodeid == "node":
+        nodeid = Client("opc.tcp://127.0.0.1:4840").nodes.objects
+    with pytest.raises(TypeError, match="from_string"):
+        await ha_client.subscribe_data_change("sub", [nodeid])
+    with pytest.raises(TypeError, match="from_string"):
+        await ha_client.unsubscribe([nodeid])
 
 
 class TestHaClient:
