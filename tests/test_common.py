@@ -783,6 +783,24 @@ async def test_get_node_rejects_a_2x_nodeid(opc, nodeid):
         opc.opc.get_node(nodeid)
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda node: node.get_children(refs=ua.ObjectIds.HasComponent),
+        lambda node: node.get_references(refs="i=47"),
+        lambda node: node.get_referenced_nodes(refs=node),
+        lambda node: node.get_children_descriptions(refs=ua.ObjectIds.Organizes),
+        lambda node: node.add_reference(ua.NodeIds.Server, ua.ObjectIds.Organizes),
+        lambda node: node.add_reference(node, ua.NodeIds.Organizes),
+        lambda node: node.delete_reference(node, ua.NodeIds.Organizes),
+        lambda node: node.delete_reference(ua.NodeIds.Server, ua.ObjectIds.Organizes),
+    ],
+)
+async def test_reference_methods_reject_a_2x_nodeid(opc, call):
+    with pytest.raises(TypeError, match="from_string"):
+        await call(opc.opc.nodes.objects)
+
+
 @pytest.mark.parametrize("path", ["0:Server", ["0:Server"], ua.QualifiedName("Server", 0)])
 async def test_get_child_rejects_a_2x_path(opc, path):
     with pytest.raises(TypeError, match="get_child_from_string"):

@@ -450,6 +450,7 @@ class Node:
         includesubtypes = If true subtypes of the reference (ref) are also included
         result_mask = define what results information are requested
         """
+        require_nodeid(refs, "refs")
         desc = ua.BrowseDescription()
         desc.BrowseDirection = direction
         desc.ReferenceTypeId = refs
@@ -745,6 +746,7 @@ class Node:
         """
         Delete given node's references from address space
         """
+        require_nodeid(target, "target")
         known_refs = await self.get_references(reftype, includesubtypes=False)
         for r in known_refs:
             if r.NodeId == target and r.IsForward == forward:
@@ -765,6 +767,8 @@ class Node:
         """
         Add reference to node
         """
+        require_nodeid(target, "target")
+        require_nodeid(reftype, "reftype")
         aitem = ua.AddReferencesItem()
         aitem.SourceNodeId = self.nodeid
         aitem.TargetNodeId = target
