@@ -8,7 +8,7 @@ import pytest
 from pytz import timezone
 
 from asyncua import Client, Node, XmlExporter, new_enum, new_struct, new_struct_field, ua, uamethod
-from asyncua.common.structures104 import new_enum_field
+from asyncua.common.structures104 import new_enum_field, new_enum_with_id
 from asyncua.ua import uaerrors
 
 _logger = logging.getLogger("asyncua.common.xmlimporter")
@@ -1067,6 +1067,74 @@ async def test_xml_struct_statuscode_fields(opc, tmpdir):
     node2 = await _test_xml_var_type(opc, tmpdir, valnode, "struct_statuscode")
     assert (await node2.read_value()) == value
     await opc.opc.delete_nodes([node2])
+
+
+async def test_xml_struct_custom_enum_fields(opc: Any, tmpdir: Any, restore_ua_registry: Any) -> None:
+    idx1 = await opc.opc.register_namespace("http://examples.freeopcua.github.io/custom_enum_a")
+    idx2 = await opc.opc.register_namespace("http://examples.freeopcua.github.io/custom_enum_b")
+    suffix = type(opc.opc).__name__
+    enum_name = f"SharedModeEnum{suffix}"
+    opt_set_name = f"MyOptionSetFlags{suffix}"
+    struct_name = f"MyCustomEnumStruct{suffix}"
+    first_enum = await new_enum(opc.opc, idx1, enum_name, ["Zero", "One"])
+    second_enum = await new_enum_with_id(
+        opc.opc,
+        ua.NodeId(enum_name, idx2),
+        ua.QualifiedName(enum_name, idx2),
+        ["Alpha", "Beta", "Gamma"],
+    )
+    opt_set = await new_enum_with_id(
+        opc.opc,
+        ua.NodeId(opt_set_name, idx2),
+        ua.QualifiedName(opt_set_name, idx2),
+        ["FlagA", "FlagB", "FlagC"],
+        option_set=True,
+    )
+    my_struct, encodings = await new_struct(
+        opc.opc,
+        idx2,
+        struct_name,
+        [
+            new_struct_field("MyEnum", second_enum.nodeid),
+            new_struct_field("MyOptEnum", second_enum.nodeid, optional=True),
+            new_struct_field("MyUnsetOptEnum", second_enum.nodeid, optional=True),
+            new_struct_field("MyEnumList", second_enum.nodeid, array=True),
+            new_struct_field("MyFlags", opt_set.nodeid),
+            new_struct_field("MyFlagsList", opt_set.nodeid, array=True),
+            new_struct_field("AfterEnum", ua.NodeIds.Int32),
+        ],
+    )
+    created_nodes: list[Node] = [first_enum, second_enum, opt_set, my_struct, *encodings]
+    try:
+        await opc.opc.load_data_type_definitions()
+        enum_cls = ua.enums_by_datatype[second_enum.nodeid]
+        opt_set_cls = ua.enums_by_datatype[opt_set.nodeid]
+        struct_cls = ua.extension_objects_by_datatype[my_struct.nodeid]
+        value = struct_cls(
+            MyEnum=enum_cls.Gamma,
+            MyOptEnum=enum_cls.Beta,
+            MyUnsetOptEnum=None,
+            MyEnumList=[enum_cls.Alpha, enum_cls.Gamma],
+            MyFlags=opt_set_cls.FlagA | opt_set_cls.FlagC,
+            MyFlagsList=[opt_set_cls.FlagB, opt_set_cls.FlagA | opt_set_cls.FlagC],
+            AfterEnum=42,
+        )
+        valnode = await opc.opc.nodes.objects.add_variable(
+            idx2, f"my_custom_enum_struct_{suffix}", value, ua.VariantType.ExtensionObject
+        )
+        created_nodes.append(valnode)
+        node2 = await _test_xml_var_type(opc, tmpdir, valnode, "struct_custom_enum")
+        created_nodes.append(node2)
+        imported = await node2.read_value()
+        assert imported == value
+        assert isinstance(imported.MyEnum, enum_cls)
+        assert isinstance(imported.MyOptEnum, enum_cls)
+        assert imported.MyUnsetOptEnum is None
+        assert [type(item) for item in imported.MyEnumList] == [enum_cls, enum_cls]
+        assert isinstance(imported.MyFlags, opt_set_cls)
+        assert [type(item) for item in imported.MyFlagsList] == [opt_set_cls, opt_set_cls]
+    finally:
+        await opc.opc.delete_nodes(created_nodes, recursive=True)
 
 
 async def test_xml_struct_statuscode_field_needs_a_code_element():
