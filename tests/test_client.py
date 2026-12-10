@@ -316,6 +316,12 @@ async def test_translate_browsepaths(server, client: Client):
     assert len(results2[0].Targets) == 0
 
 
+@pytest.mark.parametrize("method", ["register_nodes", "unregister_nodes", "browse_nodes", "delete_nodes"])
+async def test_node_batch_methods_reject_a_generator(server, client, method):
+    with pytest.raises(TypeError, match="list or tuple"):
+        await getattr(client, method)(node for node in [client.nodes.server])
+
+
 async def test_translate_browsepaths_rejects_2x_arguments(server, client):
     with pytest.raises(TypeError, match="RelativePath"):
         await client.translate_browsepaths(ua.NodeIds.Server, ["/0:ServiceLevel"])

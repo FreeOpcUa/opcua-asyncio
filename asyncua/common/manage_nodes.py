@@ -555,6 +555,7 @@ async def delete_nodes(
     downward hierachic references to the node
     return the list of deleted node and the result
     """
+    require_type(nodes, Sequence, "nodes", "pass a list or tuple of nodes")
     nodestodelete: list[ua.DeleteNodesItem] = []
     if recursive:
         nodes = await _add_childs(nodes)
