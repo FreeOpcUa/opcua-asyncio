@@ -7,7 +7,6 @@ it only exchanges PubSub JSON Action messages over MQTT. Install the adapter wit
 from __future__ import annotations
 
 import asyncio
-import uuid
 
 from asyncua import pubsub, ua
 from asyncua.pubsub.json_message import JsonActionMetaDataMsg, JsonActionRequestMsg
@@ -26,7 +25,7 @@ def int32_field(name: str) -> ua.FieldMetaData:
 
 
 async def main() -> None:
-    requestor_id = f"pubsub-mqtt-json-action-client-py"
+    requestor_id = "pubsub-mqtt-json-action-client-py"
     settings = pubsub.MqttSettings(
         url="mqtt://127.0.0.1:1883",
         prefix="asyncua/examples/action-method",
