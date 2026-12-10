@@ -801,6 +801,46 @@ async def test_reference_methods_reject_a_2x_nodeid(opc, call):
         await call(opc.opc.nodes.objects)
 
 
+@pytest.mark.parametrize(
+    ("call", "hint"),
+    [
+        (lambda top: top.nodes.objects.add_object("ns=2;s=Obj2x", "2:Obj2x"), "_with_id"),
+        (
+            lambda top: top.nodes.objects.add_variable(ua.NodeId("Var2x", 2), ua.QualifiedName("Var2x", 2), 1),
+            "_with_id",
+        ),
+        (lambda top: top.nodes.objects.add_folder(2, ua.QualifiedName("Folder2x", 2)), "_with_id"),
+        (lambda top: top.nodes.objects.add_object_with_id("ns=2;s=Obj2x", "2:Obj2x"), "from_string"),
+        (
+            lambda top: top.nodes.objects.add_variable_with_id(ua.NodeId("V2x", 2), "2:V2x", ua.Variant.int64(1)),
+            "from_string",
+        ),
+        (
+            lambda top: top.nodes.objects.add_variable_with_id(ua.NodeId("V2x", 2), ua.QualifiedName("V2x", 2), 1),
+            "from_python",
+        ),
+        (
+            lambda top: top.nodes.objects.add_variable(2, "V2x", 1, ua.VariantType.UInt16, ua.ObjectIds.UInt16),
+            "from_string",
+        ),
+        (lambda top: top.nodes.objects.add_property(2, "P2x", 1, ua.VariantType.UInt16, "i=5"), "from_string"),
+        (lambda top: top.nodes.objects.add_object(2, "Obj2x", ua.ObjectIds.BaseObjectType), "from_string"),
+        (lambda top: top.nodes.objects.add_method(2, "M2x", lambda parent: [], [ua.VariantType.Int64]), "Argument"),
+        (lambda top: instantiate(top.nodes.objects, top.nodes.base_object_type, bname="2:Inst2x"), "from_string"),
+        (lambda top: new_struct(top, ua.NodeId("S2x", 2), ua.QualifiedName("S2x", 2), []), "_with_id"),
+    ],
+)
+async def test_node_creation_rejects_2x_arguments(opc, call, hint):
+    with pytest.raises(TypeError, match=hint):
+        await call(opc.opc)
+
+
+@pytest.mark.parametrize("datatype", [ua.VariantType.Int32, ua.ObjectIds.Int32, "i=6"])
+async def test_new_struct_field_rejects_a_2x_datatype(datatype):
+    with pytest.raises(TypeError, match="from_string"):
+        new_struct_field("Field", datatype)
+
+
 @pytest.mark.parametrize("path", ["0:Server", ["0:Server"], ua.QualifiedName("Server", 0)])
 async def test_get_child_rejects_a_2x_path(opc, path):
     with pytest.raises(TypeError, match="get_child_from_string"):

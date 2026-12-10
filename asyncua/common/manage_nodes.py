@@ -14,22 +14,25 @@ from asyncua.common.session_interface import AbstractSession
 
 from .instantiate_util import instantiate
 from .node_factory import make_node
+from .ua_utils import require_nodeid, require_nodeid_and_bname, require_ns_and_name, require_type
 
 _logger = logging.getLogger(__name__)
 
 
-def _server_assigned_id(ns: int) -> ua.NodeId:
-    return ua.NodeId(0, ns)
+def _server_assigned_ids(ns: int, name: str) -> tuple[ua.NodeId, ua.QualifiedName]:
+    require_ns_and_name(ns, name)
+    return ua.NodeId(0, ns), ua.QualifiedName(name, ns)
 
 
 async def create_folder(parent: asyncua.Node, ns: int, name: str) -> asyncua.Node:
     """
     create a child folder; the server assigns its NodeId in namespace ns
     """
-    return await create_folder_with_id(parent, _server_assigned_id(ns), ua.QualifiedName(name, ns))
+    return await create_folder_with_id(parent, *_server_assigned_ids(ns, name))
 
 
 async def create_folder_with_id(parent: asyncua.Node, nodeid: ua.NodeId, bname: ua.QualifiedName) -> asyncua.Node:
+    require_nodeid_and_bname(nodeid, bname)
     return make_node(
         parent.session, await _create_object(parent.session, parent.nodeid, nodeid, bname, ua.NodeIds.FolderType)
     )
@@ -46,9 +49,7 @@ async def create_object(
     create a child object; the server assigns its NodeId in namespace ns
     if objecttype is given, the type node is instantiated including its child nodes
     """
-    return await create_object_with_id(
-        parent, _server_assigned_id(ns), ua.QualifiedName(name, ns), objecttype, instantiate_optional
-    )
+    return await create_object_with_id(parent, *_server_assigned_ids(ns, name), objecttype, instantiate_optional)
 
 
 async def create_object_with_id(
@@ -58,6 +59,7 @@ async def create_object_with_id(
     objecttype: ua.NodeId | None = None,
     instantiate_optional: bool = True,
 ) -> asyncua.Node:
+    require_nodeid_and_bname(nodeid, bname)
     if objecttype is not None:
         objecttype_node = make_node(parent.session, objecttype)
         dname = ua.LocalizedText(bname.Name)
@@ -84,8 +86,7 @@ async def create_property(
     """
     return await create_property_with_id(
         parent,
-        _server_assigned_id(ns),
-        ua.QualifiedName(name, ns),
+        *_server_assigned_ids(ns, name),
         ua.Variant.from_python(value, varianttype),
         datatype,
     )
@@ -98,6 +99,7 @@ async def create_property_with_id(
     value: ua.Variant,
     datatype: ua.NodeId | None = None,
 ) -> asyncua.Node:
+    require_nodeid_and_bname(nodeid, bname)
     return make_node(
         parent.session,
         await _create_variable(parent.session, parent.nodeid, nodeid, bname, value, datatype=datatype, isproperty=True),
@@ -117,8 +119,7 @@ async def create_variable(
     """
     return await create_variable_with_id(
         parent,
-        _server_assigned_id(ns),
-        ua.QualifiedName(name, ns),
+        *_server_assigned_ids(ns, name),
         ua.Variant.from_python(value, varianttype),
         datatype,
     )
@@ -131,6 +132,7 @@ async def create_variable_with_id(
     value: ua.Variant,
     datatype: ua.NodeId | None = None,
 ) -> asyncua.Node:
+    require_nodeid_and_bname(nodeid, bname)
     return make_node(
         parent.session,
         await _create_variable(
@@ -143,12 +145,13 @@ async def create_variable_type(parent: asyncua.Node, ns: int, name: str, datatyp
     """
     create a new variable type; the server assigns its NodeId in namespace ns
     """
-    return await create_variable_type_with_id(parent, _server_assigned_id(ns), ua.QualifiedName(name, ns), datatype)
+    return await create_variable_type_with_id(parent, *_server_assigned_ids(ns, name), datatype)
 
 
 async def create_variable_type_with_id(
     parent: asyncua.Node, nodeid: ua.NodeId, bname: ua.QualifiedName, datatype: ua.NodeId
 ) -> asyncua.Node:
+    require_nodeid_and_bname(nodeid, bname)
     return make_node(
         parent.session, await _create_variable_type(parent.session, parent.nodeid, nodeid, bname, datatype)
     )
@@ -164,9 +167,7 @@ async def create_reference_type(
     """
     create a new reference type; the server assigns its NodeId in namespace ns
     """
-    return await create_reference_type_with_id(
-        parent, _server_assigned_id(ns), ua.QualifiedName(name, ns), symmetric, inversename
-    )
+    return await create_reference_type_with_id(parent, *_server_assigned_ids(ns, name), symmetric, inversename)
 
 
 async def create_reference_type_with_id(
@@ -176,6 +177,7 @@ async def create_reference_type_with_id(
     symmetric: bool = True,
     inversename: str | None = None,
 ) -> asyncua.Node:
+    require_nodeid_and_bname(nodeid, bname)
     return make_node(
         parent.session,
         await _create_reference_type(parent.session, parent.nodeid, nodeid, bname, symmetric, inversename),
@@ -186,10 +188,11 @@ async def create_object_type(parent: asyncua.Node, ns: int, name: str) -> asyncu
     """
     create a new object type; the server assigns its NodeId in namespace ns
     """
-    return await create_object_type_with_id(parent, _server_assigned_id(ns), ua.QualifiedName(name, ns))
+    return await create_object_type_with_id(parent, *_server_assigned_ids(ns, name))
 
 
 async def create_object_type_with_id(parent: asyncua.Node, nodeid: ua.NodeId, bname: ua.QualifiedName) -> asyncua.Node:
+    require_nodeid_and_bname(nodeid, bname)
     return make_node(parent.session, await _create_object_type(parent.session, parent.nodeid, nodeid, bname))
 
 
@@ -206,9 +209,7 @@ async def create_method(
     inputs and outputs describe the arguments the method takes and returns.
     the callback receives the parent nodeid then the input variants and returns a list of variants
     """
-    return await create_method_with_id(
-        parent, _server_assigned_id(ns), ua.QualifiedName(name, ns), callback, inputs, outputs
-    )
+    return await create_method_with_id(parent, *_server_assigned_ids(ns, name), callback, inputs, outputs)
 
 
 async def create_method_with_id(
@@ -219,6 +220,7 @@ async def create_method_with_id(
     inputs: Sequence[ua.Argument] = (),
     outputs: Sequence[ua.Argument] = (),
 ) -> asyncua.Node:
+    require_nodeid_and_bname(nodeid, bname)
     _logger.info("create_method %r", parent)
     return make_node(parent.session, await _create_method(parent, nodeid, bname, callback, inputs, outputs))
 
@@ -313,6 +315,9 @@ async def _create_variable(
     datatype: ua.NodeId | None = None,
     isproperty: bool = False,
 ) -> ua.NodeId:
+    require_type(var, ua.Variant, "value", "use ua.Variant.from_python(value), or the method taking ns and name")
+    if datatype is not None:
+        require_nodeid(datatype, "datatype")
     addnode = ua.AddNodesItem()
     addnode.RequestedNewNodeId = nodeid
     addnode.BrowseName = qname
@@ -359,6 +364,7 @@ async def _create_variable_type(
     datatype: ua.NodeId,
     value: Any = None,
 ) -> ua.NodeId:
+    require_nodeid(datatype, "datatype")
     addnode = ua.AddNodesItem()
     addnode.RequestedNewNodeId = nodeid
     addnode.BrowseName = qname
@@ -390,7 +396,7 @@ async def create_data_type(parent: asyncua.Node, ns: int, name: str, description
     """
     create a new data type; the server assigns its NodeId in namespace ns
     """
-    return await create_data_type_with_id(parent, _server_assigned_id(ns), ua.QualifiedName(name, ns), description)
+    return await create_data_type_with_id(parent, *_server_assigned_ids(ns, name), description)
 
 
 async def create_data_type_with_id(
@@ -399,6 +405,7 @@ async def create_data_type_with_id(
     bname: ua.QualifiedName,
     description: str | None = None,
 ) -> asyncua.Node:
+    require_nodeid_and_bname(nodeid, bname)
     addnode = ua.AddNodesItem()
     addnode.RequestedNewNodeId = nodeid
     addnode.BrowseName = bname
@@ -473,6 +480,8 @@ async def _create_method(
     inputs: Sequence[ua.Argument],
     outputs: Sequence[ua.Argument],
 ) -> ua.NodeId:
+    for argument in [*inputs, *outputs]:
+        require_type(argument, ua.Argument, "method argument", "use ua.Argument.scalar(ua.NodeIds.X)")
     addnode = ua.AddNodesItem()
     addnode.RequestedNewNodeId = nodeid
     addnode.BrowseName = qname
