@@ -475,7 +475,7 @@ class DataSetWriter(PubSubInformationModel):
                 bname=QualifiedName("MessageSettings", 0),
                 dname=LocalizedText("MessageSettings"),
             )
-            n = await nodes[0].get_child(QualifiedName("DataSetMessageContentMask", 0))
+            n = await nodes[0].get_child_from_string("0:DataSetMessageContentMask")
             await n.write_data_value(DataValue(Variant(msg_cfg.DataSetMessageContentMask, VariantType.UInt32)))
 
 
@@ -884,7 +884,7 @@ class WriterGroup(PubSubInformationModel):
                 bname=QualifiedName("MessageSettings", 0),
                 dname=LocalizedText("MessageSettings"),
             )
-            mask = await nodes[0].get_child(QualifiedName("NetworkMessageContentMask", 0))
+            mask = await nodes[0].get_child_from_string("0:NetworkMessageContentMask")
             await mask.write_data_value(DataValue(Variant(msg_cfg.NetworkMessageContentMask, VariantType.UInt32)))
         else:
             await self._init_uadp_message_settings(writer_gp_obj, server, msg_cfg)
