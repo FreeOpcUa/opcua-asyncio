@@ -1520,6 +1520,7 @@ class Client:
         Rmw: This call modifies the nodeid of the nodes, the original nodeid is
         available as node.basenodeid
         """
+        require_type(nodes, Sequence, "nodes", "pass a list or tuple of nodes")
         nodeids = [node.nodeid for node in nodes]
         nodeids = await self.uaclient.register_nodes(nodeids)
         for node, nodeid in zip(nodes, nodeids):
@@ -1531,6 +1532,7 @@ class Client:
         """
         Unregister nodes
         """
+        require_type(nodes, Sequence, "nodes", "pass a list or tuple of nodes")
         nodeids = [node.nodeid for node in nodes]
         await self.uaclient.unregister_nodes(nodeids)
         for node in nodes:
@@ -1592,6 +1594,7 @@ class Client:
         Browses multiple nodes in one ua call
         returns a List of Tuples(Node, BrowseResult)
         """
+        require_type(nodes, Sequence, "nodes", "pass a list or tuple of nodes")
         nodestobrowse = []
         for node in nodes:
             desc = ua.BrowseDescription()
