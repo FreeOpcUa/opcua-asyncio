@@ -186,7 +186,7 @@ async def main() -> None:
         array=True,
     )
 
-    publisher_id = f"asyncua-{uuid.uuid4().hex[:12]}"
+    publisher_id = f"pubsub-mqtt-json-server-py"
     settings = MqttSettings(
         url="mqtt://127.0.0.1:1883",
         prefix="asyncua/examples",
