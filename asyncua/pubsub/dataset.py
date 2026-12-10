@@ -4,12 +4,14 @@ A DataSet (ds) describes the data of pubsub
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from ..common import instantiate_util
+from ..common.events import Event
 from ..common.methods import uamethod
 from ..common.node import Node
 from ..pubsub.information_model import PubSubInformationModel
@@ -20,10 +22,14 @@ from ..ua.ua_binary import pack_uatype
 from ..ua.uaerrors import UaError, UaStatusCodeError
 from ..ua.uaprotocol_auto import (
     ConfigurationVersionDataType,
+    ContentFilter,
     DataSetFieldFlags,
+    EventFilter,
     PublishedDataItemsDataType,
     PublishedDataSetDataType,
+    PublishedEventsDataType,
     PublishedVariableDataType,
+    SimpleAttributeOperand,
 )
 from ..ua.uatypes import (
     Boolean,
@@ -348,6 +354,46 @@ class PubSubDataSourceServer(PubSubDataSource):
         self.data_items.PublishedData.append(published_variable)
 
 
+class PubSubDataSourceEvents(PubSubDataSource):
+    def __init__(self, server: Server, config: PublishedEventsDataType) -> None:
+        super().__init__()
+        self._server = server
+        self._config = config
+        self._subscription: Any | None = None
+        self._events: asyncio.Queue[Event] = asyncio.Queue(maxsize=1024)
+
+    async def start(self) -> None:
+        if self._subscription is not None:
+            return
+        self._subscription = await self._server.create_subscription(100, self, queue_maxsize=1024)
+        event_filter = EventFilter(SelectClauses=self._config.SelectedFields, WhereClause=self._config.Filter)
+        try:
+            await self._subscription.subscribe_events_with_filter(
+                self._config.EventNotifier, event_filter, queuesize=1024
+            )
+        except BaseException:
+            await self._subscription.delete()
+            self._subscription = None
+            raise
+
+    async def event_notification(self, event: Event) -> None:
+        await self._events.put(event)
+
+    async def drain_events(self) -> list[Event]:
+        events: list[Event] = []
+        while not self._events.empty():
+            events.append(self._events.get_nowait())
+        return events
+
+    async def stop(self) -> None:
+        subscription = self._subscription
+        self._subscription = None
+        if subscription is not None:
+            await subscription.delete()
+        while not self._events.empty():
+            self._events.get_nowait()
+
+
 class PublishedDataSet(PubSubInformationModel):
     """
     Defines a PublishedDataSet for use with a custom datasource (Name => Value via dict)
@@ -372,7 +418,9 @@ class PublishedDataSet(PubSubInformationModel):
             self._source = PubSubDataSourceDict(self.dataset)
 
     async def _init_information_model(self, parent: Node, server: Server) -> None:
-        pds_type = server.get_node(NodeIds.PublishedDataItemsType)
+        is_events = isinstance(self._data.DataSetSource, PublishedEventsDataType)
+        source_type_id = NodeIds.PublishedEventsType if is_events else NodeIds.PublishedDataItemsType
+        pds_type = server.get_node(source_type_id)
         instance = await instantiate_util.instantiate(
             parent,
             pds_type,
@@ -392,6 +440,13 @@ class PublishedDataSet(PubSubInformationModel):
             )
         else:
             raise RuntimeError("self._node is not initialized")
+        if is_events:
+            event_source = self._data.DataSetSource
+            if not isinstance(event_source, PublishedEventsDataType):
+                raise RuntimeError("Event DataSet has invalid source settings")
+            await self.set_node_value("0:EventNotifier", event_source.EventNotifier)
+            await self.set_node_value("0:SelectedFields", event_source.SelectedFields)
+            await self.set_node_value("0:Filter", event_source.Filter)
         # @TODO ExtensionFields
         # @TODO fill method
         # await self.set_node_value("0:PublishedData", self._pubdata)
@@ -426,6 +481,73 @@ class PublishedDataSet(PubSubInformationModel):
     async def get_meta(self) -> DataSetMeta:
         # @TODO return node value
         return self.dataset
+
+
+class PublishedEvents(PublishedDataSet):
+    def __init__(self, cfg: PublishedDataSetDataType, server: Server) -> None:
+        if not isinstance(cfg.DataSetSource, PublishedEventsDataType):
+            raise UaError("PublishedEvents requires PublishedEventsDataType as DataSetSource")
+        source = PubSubDataSourceEvents(server, cfg.DataSetSource)
+        super().__init__(cfg, source)
+        self._events_server = server
+
+    @classmethod
+    def CreateEvents(
+        cls,
+        name: String,
+        server: Server,
+        event_notifier: NodeId,
+        selected_fields: list[SimpleAttributeOperand],
+        event_filter: ContentFilter | None = None,
+    ) -> Self:
+        if not selected_fields:
+            raise UaError("PublishedEvents requires at least one selected field")
+        field_names = [Event.select_clause_name(item) for item in selected_fields]
+        if len(field_names) != len(set(field_names)):
+            raise UaError("PublishedEvents selected field names must be unique")
+        meta_fields = [
+            FieldMetaData(
+                Name=field_name,
+                FieldFlags=DataSetFieldFlags(0),
+                BuiltInType=Byte(VariantType.Variant),
+                DataType=NodeId(Int32(VariantType.Variant)),
+                ValueRank=Int32(-2),
+            )
+            for field_name in field_names
+        ]
+        metadata = DataSetMetaDataType(
+            Name=name,
+            Fields=meta_fields,
+            DataSetClassId=uuid.uuid4(),
+            ConfigurationVersion=ConfigurationVersionDataType(
+                MajorVersion=version_time_now(), MinorVersion=version_time_now()
+            ),
+        )
+        source = PublishedEventsDataType(
+            EventNotifier=event_notifier,
+            SelectedFields=selected_fields,
+            Filter=event_filter or ContentFilter(),
+        )
+        return cls(PublishedDataSetDataType(Name=name, DataSetMetaData=metadata, DataSetSource=source), server)
+
+    async def start(self) -> None:
+        source = self.get_source()
+        if not isinstance(source, PubSubDataSourceEvents):
+            raise RuntimeError("PublishedEvents source is not initialized")
+        if not self.dataset._meta.Namespaces:
+            self.dataset._meta.Namespaces = await self._events_server.get_namespace_array()
+        await source.start()
+
+    async def stop(self) -> None:
+        source = self.get_source()
+        if isinstance(source, PubSubDataSourceEvents):
+            await source.stop()
+
+    async def drain_events(self) -> list[Event]:
+        source = self.get_source()
+        if not isinstance(source, PubSubDataSourceEvents):
+            raise RuntimeError("PublishedEvents source is not initialized")
+        return await source.drain_events()
 
 
 @dataclass
@@ -479,7 +601,9 @@ class PublishedDataItems(PubSubInformationModel):
         self._server = server
 
     async def _init_information_model(self, parent: Node, server: Server) -> None:
-        pds_type = server.get_node(NodeIds.PublishedDataItemsType)
+        is_events = isinstance(self._data.DataSetSource, PublishedEventsDataType)
+        source_type_id = NodeIds.PublishedEventsType if is_events else NodeIds.PublishedDataItemsType
+        pds_type = server.get_node(source_type_id)
         instance = await instantiate_util.instantiate(
             parent,
             pds_type,
@@ -500,6 +624,13 @@ class PublishedDataItems(PubSubInformationModel):
             )
         else:
             raise RuntimeError("self._node is not initialized")
+        if is_events:
+            event_source = self._data.DataSetSource
+            if not isinstance(event_source, PublishedEventsDataType):
+                raise RuntimeError("Event DataSet has invalid source settings")
+            await self.set_node_value("0:EventNotifier", event_source.EventNotifier)
+            await self.set_node_value("0:SelectedFields", event_source.SelectedFields)
+            await self.set_node_value("0:Filter", event_source.Filter)
         # @TODO ExtensionFields
         # @TODO fill method
         await self.set_node_value(

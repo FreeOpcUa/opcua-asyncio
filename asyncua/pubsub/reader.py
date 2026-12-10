@@ -31,6 +31,7 @@ from ..ua.uaerrors import UaError
 from ..ua.uaprotocol_auto import (
     BrokerDataSetReaderTransportDataType,
     BrokerTransportQualityOfService,
+    DataSetFieldFlags,
     DataSetReaderDataType,
     FieldMetaData,
     JsonDataSetMessageContentMask,
@@ -56,7 +57,7 @@ from ..ua.uatypes import (
 )
 from .dataset import DataSetField, DataSetMeta, DataSetValue
 from .information_model import PubSubInformationModel
-from .json_message import JsonDataSetMsg, JsonMetaDataMsg, JsonNetworkMsg, decode_payload
+from .json_message import JsonDataSetMsg, JsonMetaDataMsg, JsonNetworkMsg, decode_payload, decode_promoted_field
 from .protocols import SubscribedDataSet
 from .subscribed_dataset import (
     SubscribedDataSetMirror,
@@ -244,19 +245,20 @@ class DataSetReader(PubSubInformationModel):
                 if self.timeout_ev is not None:
                     self.timeout_ev.set()
                 continue
-            await self.handle_json_dataset(ds)
+            await self.handle_json_dataset(ds, msg.promoted_fields)
             delivered = True
         return delivered
 
-    async def handle_json_dataset(self, ds: JsonDataSetMsg) -> None:
+    async def handle_json_dataset(self, ds: JsonDataSetMsg, promoted_fields: dict[str, str] | None = None) -> None:
         if ds.RawPayload is None:
             return
-        values = decode_payload(
-            ds.RawPayload,
-            self._meta._meta.Fields,
-            self._json_mask,
-            tuple(self._meta._meta.Namespaces),
-        )
+        namespaces = tuple(self._meta._meta.Namespaces)
+        values = decode_payload(ds.RawPayload, self._meta._meta.Fields, self._json_mask, namespaces)
+        metadata_fields = {str(field.Name): field for field in self._meta._meta.Fields if field.Name is not None}
+        for name, encoded in (promoted_fields or {}).items():
+            metadata_field = metadata_fields.get(name)
+            if metadata_field is not None and DataSetFieldFlags.PromotedField in metadata_field.FieldFlags:
+                values[name] = decode_promoted_field(encoded, metadata_field, namespaces)
         fields = []
         for name, value in values.items():
             meta_field = self._meta.get_field(name) or DataSetField(FieldMetaData(Name=name))

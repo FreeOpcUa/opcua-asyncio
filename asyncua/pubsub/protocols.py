@@ -4,9 +4,9 @@ Protocols which are used to decouple components from pubsub
 
 from typing import Any, Protocol
 
-from ..ua.uaprotocol_auto import DataSetWriterDataType, PubSubState, WriterGroupDataType
-from ..ua.uatypes import Byte, String, UInt16, UInt32, UInt64
-from .dataset import DataSetMeta, DataSetValue, PublishedDataItems, PublishedDataSet
+from ..ua.uaprotocol_auto import DataSetWriterDataType, FieldMetaData, PubSubState, WriterGroupDataType
+from ..ua.uatypes import Byte, String, UInt16, UInt32, UInt64, Variant
+from .dataset import DataSetMeta, DataSetValue, PublishedDataItems, PublishedDataSet, PublishedEvents
 from .json_message import JsonMetaDataMsg
 from .uadp import UadpNetworkMessage
 
@@ -27,6 +27,7 @@ class JsonPubSubSender(PubSubSender, Protocol):
         group: WriterGroupDataType,
         writer: DataSetWriterDataType | None,
         message: dict[str, Any] | list[Any],
+        promoted_fields: dict[str, tuple[Variant, FieldMetaData]] | None = None,
     ) -> None:
         raise NotImplementedError
 
@@ -41,7 +42,9 @@ class IPubSub(Protocol):
     Interface to glue PublishedDataSet and Connection together
     """
 
-    def get_published_dataset(self, name: String | None) -> PublishedDataSet | PublishedDataItems | None:
+    def get_published_dataset(
+        self, name: String | None
+    ) -> PublishedDataSet | PublishedDataItems | PublishedEvents | None:
         raise NotImplementedError
 
 
