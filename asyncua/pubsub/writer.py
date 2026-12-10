@@ -16,6 +16,7 @@ from datetime import UTC
 from typing import TYPE_CHECKING, Any, Self, cast
 
 from ..common import instantiate_util
+from ..common.events import Event
 from ..common.node import Node
 from ..ua import WriterGroupDataType, status_codes
 from ..ua.node_ids import NodeIds
@@ -27,6 +28,7 @@ from ..ua.uaprotocol_auto import (
     BrokerTransportQualityOfService,
     BrokerWriterGroupTransportDataType,
     DataSetFieldContentMask,
+    DataSetFieldFlags,
     DataSetOrderingType,
     DataSetWriterDataType,
     Duration,
@@ -56,10 +58,11 @@ from ..ua.uatypes import (
     UInt32,
     VariantType,
 )
-from .dataset import PublishedDataItems, PublishedDataSet
+from .dataset import PublishedDataItems, PublishedDataSet, PublishedEvents
 from .information_model import PubSubInformationModel
 from .json_message import (
     DATASET_DELTAFRAME,
+    DATASET_EVENT,
     DATASET_KEEPALIVE,
     DATASET_KEYFRAME,
     JsonDataSetMsg,
@@ -267,7 +270,9 @@ class DataSetWriter(PubSubInformationModel):
         # @TODO
         pass
 
-    async def generate_uadp_dataset(self, pds: PublishedDataSet | PublishedDataItems) -> UadpDataSetMessage:
+    async def generate_uadp_dataset(
+        self, pds: PublishedDataSet | PublishedDataItems | PublishedEvents
+    ) -> UadpDataSetMessage:
         msg_cfg = self._cfg.MessageSettings
         if not isinstance(msg_cfg, UadpDataSetWriterMessageDataType):
             raise UaError(f"DataSetWriter {self._cfg.Name} needs UADP message settings, got {msg_cfg}")
@@ -305,7 +310,7 @@ class DataSetWriter(PubSubInformationModel):
         return ds
 
     async def generate_json_dataset(
-        self, pds: PublishedDataSet | PublishedDataItems, publisher_id: str, group_name: str
+        self, pds: PublishedDataSet | PublishedDataItems | PublishedEvents, publisher_id: str, group_name: str
     ) -> JsonDataSetMsg:
         msg_cfg = self._cfg.MessageSettings
         if not isinstance(msg_cfg, JsonDataSetWriterMessageDataType):
@@ -348,9 +353,55 @@ class DataSetWriter(PubSubInformationModel):
             MessageType=message_type,
             Payload=payload if message_type != DATASET_KEEPALIVE else None,
             fields={str(f.Name): f for f in fields},
+            promoted_fields={
+                str(field.Name): (value.Value if value.Value is not None else Variant(), field)
+                for field, value in zip(fields, values)
+                if DataSetFieldFlags.PromotedField in field.FieldFlags
+            },
             namespaces=tuple(pds.dataset._meta.Namespaces),
             content_mask=msg_cfg.DataSetMessageContentMask,
             field_mask=self._cfg.DataSetFieldContentMask,
+        )
+
+    async def generate_json_event_dataset(
+        self, pds: PublishedEvents, event: Event, publisher_id: str, group_name: str
+    ) -> JsonDataSetMsg:
+        msg_cfg = self._cfg.MessageSettings
+        if not isinstance(msg_cfg, JsonDataSetWriterMessageDataType):
+            raise UaError("Invalid message configuration type for JSON event generation")
+        if JsonDataSetMessageContentMask.MessageType not in msg_cfg.DataSetMessageContentMask:
+            raise UaError("JSON Event DataSetMessages require the MessageType content mask")
+        event_fields = event.event_fields or []
+        metadata_fields = pds.dataset._meta.Fields
+        if len(event_fields) != len(metadata_fields):
+            raise UaError("Published event field count does not match DataSetMetaData")
+        payload = {
+            str(metadata.Name): DataValue(value)
+            for metadata, value in zip(metadata_fields, event_fields, strict=True)
+            if metadata.Name is not None
+        }
+        self._seq_no = (self._seq_no % 0xFFFFFFFF) + 1
+        return JsonDataSetMsg(
+            DataSetWriterId=self._cfg.DataSetWriterId,
+            DataSetWriterName=self._cfg.Name,
+            PublisherId=publisher_id,
+            WriterGroupName=group_name,
+            SequenceNumber=self._seq_no,
+            MetaDataVersion=pds.dataset._meta.ConfigurationVersion,
+            MinorVersion=pds.dataset._meta.ConfigurationVersion.MinorVersion,
+            Timestamp=DateTime.now(UTC),
+            Status=StatusCode(UInt32(status_codes.StatusCodes.Good)),
+            MessageType=DATASET_EVENT,
+            Payload=payload,
+            fields={str(field.Name): field for field in metadata_fields if field.Name is not None},
+            promoted_fields={
+                str(metadata.Name): (value, metadata)
+                for metadata, value in zip(metadata_fields, event_fields, strict=True)
+                if metadata.Name is not None and DataSetFieldFlags.PromotedField in metadata.FieldFlags
+            },
+            namespaces=tuple(pds.dataset._meta.Namespaces),
+            content_mask=msg_cfg.DataSetMessageContentMask,
+            field_mask=DataSetFieldContentMask(0),
         )
 
     async def _init_information_model(self, parent: Node, server: Server, pubsub: IPubSub | None) -> None:
@@ -623,6 +674,8 @@ class WriterGroup(PubSubInformationModel):
                 if pds is None:
                     logger.error("Pds with name %s not found!", w._cfg.DataSetName)
                     raise UaError("Error in Connection!")
+                if isinstance(pds, PublishedEvents):
+                    raise UaError("Published event DataSets require JSON message mapping")
                 if isinstance(msg.Payload, list):
                     msg.Payload.append(await w.generate_uadp_dataset(pds))
                 else:
@@ -645,6 +698,7 @@ class WriterGroup(PubSubInformationModel):
             raise UaError("JSON WriterGroup requires a Name")
         group_name = str(self._cfg.Name)
         items: list[tuple[DataSetWriter, JsonDataSetMsg, str]] = []
+        event_items: list[tuple[DataSetWriter, JsonDataSetMsg, str]] = []
         for w in sorted(self._writer, key=lambda w: w.get_id()):
             if not w._cfg.Enabled:
                 continue
@@ -672,6 +726,18 @@ class WriterGroup(PubSubInformationModel):
                         MetaData=pds.dataset._meta,
                     ),
                 )
+            if isinstance(pds, PublishedEvents):
+                if JsonNetworkMessageContentMask.DataSetMessageHeader not in mask:
+                    raise UaError("JSON Event DataSetMessages require a DataSetMessageHeader")
+                for event in await pds.drain_events():
+                    event_items.append(
+                        (
+                            w,
+                            await w.generate_json_event_dataset(pds, event, publisher_id, group_name),
+                            str(pds.dataset._meta.DataSetClassId),
+                        )
+                    )
+                continue
             items.append(
                 (
                     w,
@@ -679,9 +745,12 @@ class WriterGroup(PubSubInformationModel):
                     str(pds.dataset._meta.DataSetClassId),
                 )
             )
-        if not items:
+        if not items and not event_items:
             return
-        if JsonNetworkMessageContentMask.SingleDataSetMessage in mask:
+        has_promoted_fields = any(dataset_message.promoted_fields for _, dataset_message, _ in items)
+        if not items:
+            batches: list[list[tuple[DataSetWriter, JsonDataSetMsg, str]]] = []
+        elif JsonNetworkMessageContentMask.SingleDataSetMessage in mask or has_promoted_fields:
             batches = [[item] for item in items]
         elif JsonNetworkMessageContentMask.DataSetClassId in mask:
             grouped: dict[str, list[tuple[DataSetWriter, JsonDataSetMsg, str]]] = {}
@@ -697,8 +766,33 @@ class WriterGroup(PubSubInformationModel):
                 DataSetClassId=batch[0][2],
                 Messages=[dataset_message for _, dataset_message, _ in batch],
             )
-            writer = batch[0][0]._cfg if len(batch) == 1 and len(batches) > 1 else None
-            await sender.send_json_data(self._cfg, writer, encode_network_message(msg, mask))
+            writer_transport = batch[0][0]._cfg.TransportSettings if len(batch) == 1 else None
+            writer_transport_override = isinstance(writer_transport, BrokerDataSetWriterTransportDataType) and (
+                writer_transport.QueueName is not None
+                or writer_transport.RequestedDeliveryGuarantee is not BrokerTransportQualityOfService.NotSpecified
+            )
+            writer = batch[0][0]._cfg if len(batch) == 1 and (len(batches) > 1 or writer_transport_override) else None
+            promoted_fields = batch[0][1].promoted_fields if len(batch) == 1 else None
+            await sender.send_json_data(self._cfg, writer, encode_network_message(msg, mask), promoted_fields)
+        for writer_config, event_message, class_id in event_items:
+            event_network_message = JsonNetworkMsg(
+                PublisherId=publisher_id,
+                WriterGroupName=group_name,
+                DataSetClassId=class_id,
+                Messages=[event_message],
+            )
+            transport_settings = writer_config._cfg.TransportSettings
+            writer_transport_override = isinstance(transport_settings, BrokerDataSetWriterTransportDataType) and (
+                transport_settings.QueueName is not None
+                or transport_settings.RequestedDeliveryGuarantee is not BrokerTransportQualityOfService.NotSpecified
+            )
+            writer_route = writer_config._cfg if writer_transport_override else None
+            await sender.send_json_data(
+                self._cfg,
+                writer_route,
+                encode_network_message(event_network_message, mask),
+                event_message.promoted_fields,
+            )
 
     async def run(self, sender: PubSubSender, ps: IPubSub) -> None:
         try:

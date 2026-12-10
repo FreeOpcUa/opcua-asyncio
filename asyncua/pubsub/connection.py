@@ -10,6 +10,7 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING, Any, Self
 
+from ..common.event_objects import PubSubTransportLimitsExceedEvent
 from ..common.instantiate_util import instantiate
 from ..common.methods import uamethod
 from ..common.node import Node
@@ -34,6 +35,7 @@ from ..ua import (
 from ..ua.status_codes import StatusCodes
 from ..ua.uaerrors import UaError, UaStatusCodeError
 from ..ua.uaprotocol_auto import (
+    BrokerConnectionTransportDataType,
     BrokerTransportQualityOfService,
     JsonWriterGroupMessageDataType,
     ReaderGroupDataType,
@@ -42,9 +44,12 @@ from ..ua.uaprotocol_auto import (
 from .json_message import JsonMetaDataMsg, JsonNetworkMsg
 from .mqtt import (
     MQTT_JSON_PROFILE,
+    TYPE_APPLICATION,
+    TYPE_ENDPOINTS,
     MqttClient,
     MqttMessage,
     MqttSettings,
+    build_topic,
     metadata_topic,
     qos_from_broker,
     reader_data_filter,
@@ -93,7 +98,12 @@ class PubSubConnection(PubSubInformationModel):
         self._network_settings: Any
         if self._cfg.TransportProfileUri == MQTT_JSON_PROFILE:
             url = str(getattr(self._cfg.Address, "Url", "") or MqttSettings.url)
-            self._network_settings = MqttSettings.from_key_value(url, self._cfg.ConnectionProperties)
+            transport_settings = self._cfg.TransportSettings
+            self._network_settings = MqttSettings.from_key_value(
+                url,
+                self._cfg.ConnectionProperties,
+                transport_settings if isinstance(transport_settings, BrokerConnectionTransportDataType) else None,
+            )
         else:
             self._network_settings = UdpSettings.from_cfg(self._cfg)
         self._writer_groups = [WriterGroup(cfg) for cfg in self._cfg.WriterGroups]
@@ -147,6 +157,10 @@ class PubSubConnection(PubSubInformationModel):
             TransportProfileUri=MQTT_JSON_PROFILE,
             Address=settings.get_address(),
             ConnectionProperties=settings.get_key_value(),
+            TransportSettings=BrokerConnectionTransportDataType(
+                ResourceUri=settings.resource_uri,
+                AuthenticationProfileUri=settings.authentication_profile_uri,
+            ),
         )
         o = cls(cfg)
         o._mqtt_client = mqtt_client
@@ -285,6 +299,10 @@ class PubSubConnection(PubSubInformationModel):
 
     def _retained_metadata_topics(self, settings: MqttSettings, publisher_id: str) -> set[str]:
         topics: set[str] = set()
+        if settings.announce_application:
+            topics.add(build_topic(settings, TYPE_APPLICATION, publisher_id))
+        if settings.announce_endpoints:
+            topics.add(build_topic(settings, TYPE_ENDPOINTS, publisher_id))
         for group in self._writer_groups:
             if not group._cfg.Enabled or not isinstance(group.get_msg_cfg(), JsonWriterGroupMessageDataType):
                 continue
@@ -306,16 +324,44 @@ class PubSubConnection(PubSubInformationModel):
                 )
         return topics
 
+    async def _report_mqtt_transport_limit(self, actual: int, maximum: int) -> None:
+        server = getattr(self, "_server", None)
+        if server is None or self._node is None:
+            return
+        event = PubSubTransportLimitsExceedEvent(sourcenode=self._node.nodeid)
+        event.Actual = actual
+        event.Maximum = maximum
+        event_generator = await server.get_event_generator_from_event(event, emitting_node=self._node.nodeid)
+        await event_generator.trigger(message=f"MQTT packet size {actual} exceeds maximum {maximum}")
+
     async def _start_mqtt(self) -> None:
         if self._mqtt_client is None:
             raise UaError("No MqttClient injected, use PubSubConnection.mqtt_json or set_mqtt_client")
         settings: MqttSettings = self._network_settings
         publisher_id = self._cfg.PublisherId.Value
-        transport = MqttJsonTransport(self._mqtt_client, settings, publisher_id)
+        transport = MqttJsonTransport(self._mqtt_client, settings, publisher_id, self._report_mqtt_transport_limit)
         retained_topics = self._retained_metadata_topics(settings, str(publisher_id))
         self._mqtt_transport = transport
         try:
-            await transport.start(self._cfg if settings.announce_connection else None, retained_topics)
+            application = None
+            endpoints = None
+            if settings.announce_application or settings.announce_endpoints:
+                server = getattr(self, "_server", None)
+                if server is None:
+                    raise UaError("Application and endpoint announcements require an initialized Server")
+                available_endpoints = await server.get_endpoints()
+                if settings.announce_application:
+                    if not available_endpoints:
+                        raise UaError("Cannot announce ApplicationDescription without an EndpointDescription")
+                    application = available_endpoints[0].Server
+                if settings.announce_endpoints:
+                    endpoints = available_endpoints
+            await transport.start(
+                self._cfg if settings.announce_connection else None,
+                retained_topics,
+                application,
+                endpoints,
+            )
             await asyncio.gather(*[reader.start() for reader in self._reader_groups])
             for group in self._reader_groups:
                 for reader in group._reader:

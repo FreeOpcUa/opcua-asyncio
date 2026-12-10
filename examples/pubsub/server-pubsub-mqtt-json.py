@@ -6,218 +6,12 @@ Install the optional MQTT adapter with `uv sync --extra mqtt`. The core package 
 from __future__ import annotations
 
 import asyncio
-import importlib
-import json
-import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit
 
 from asyncua import Server, new_struct, new_struct_field, pubsub, ua
-from asyncua.pubsub.mqtt import (
-    MqttClient,
-    MqttHandler,
-    MqttMessage,
-    MqttProtocolVersion,
-    MqttSettings,
-    topic_matches,
-)
-from asyncua.ua.ua_json import JsonContext, JsonEncoder, JsonEncoding
-
-logger = logging.getLogger(__name__)
-
-
-class GmqttClient(MqttClient):
-    def __init__(self) -> None:
-        self._client: Any | None = None
-        self._gmqtt: Any = None
-        self._constants: Any = None
-        self._handlers: dict[str, list[MqttHandler]] = {}
-        self._subscription_futures: dict[int, asyncio.Future[int]] = {}
-        self._protocol_version = MqttProtocolVersion.V50
-
-    @property
-    def protocol_version(self) -> MqttProtocolVersion:
-        return self._protocol_version
-
-    async def connect(self, settings: MqttSettings, publisher_id: str, will: MqttMessage | None = None) -> None:
-        try:
-            self._gmqtt = importlib.import_module("gmqtt")
-            self._constants = importlib.import_module("gmqtt.mqtt.constants")
-        except ImportError as exc:
-            raise RuntimeError("Install the optional MQTT adapter with `uv sync --extra mqtt`.") from exc
-
-        address = urlsplit(settings.url)
-        if address.scheme not in {"mqtt", "mqtts"} or address.hostname is None:
-            raise ValueError(f"Unsupported MQTT URL: {settings.url}")
-
-        if settings.mqtt_version == "3.1.1":
-            version = self._constants.MQTTv311
-            self._protocol_version = MqttProtocolVersion.V311
-        else:
-            version = self._constants.MQTTv50
-            self._protocol_version = MqttProtocolVersion.V50
-
-        will_message = None
-        if will is not None:
-            will_message = self._gmqtt.Message(
-                will.topic,
-                will.payload,
-                qos=will.qos,
-                retain=will.retain,
-                **self._message_properties(will),
-            )
-        client = self._gmqtt.Client(
-            settings.client_id or publisher_id,
-            will_message=will_message,
-            **self._connection_properties(settings),
-        )
-        self._client = client
-        client.on_message = self._on_message
-        client.on_subscribe = self._on_subscribe
-        address_port = address.port or (8883 if address.scheme == "mqtts" else 1883)
-        try:
-            await client.connect(
-                address.hostname,
-                address_port,
-                keepalive=60,
-                ssl=address.scheme == "mqtts",
-                version=version,
-            )
-        except BaseException:
-            await client.disconnect()
-            self._client = None
-            raise
-        negotiated_version = client._connection_state.protocol_version
-        self._protocol_version = (
-            MqttProtocolVersion.V311 if negotiated_version == self._constants.MQTTv311 else MqttProtocolVersion.V50
-        )
-
-    def _connection_properties(self, settings: MqttSettings) -> dict[str, Any]:
-        names = {
-            "ReceiveMaximum": "receive_maximum",
-            "MaximumPacketSize": "maximum_packet_size",
-            "SessionExpiryInterval": "session_expiry_interval",
-            "TopicAliasMaximum": "topic_alias_maximum",
-            "RequestResponseInformation": "request_response_info",
-            "RequestProblemInformation": "request_problem_info",
-        }
-        properties: dict[str, Any] = {}
-        user_properties: list[tuple[str, str]] = []
-        for pair in settings.connection_properties:
-            name = str(pair.Key.Name).removeprefix("connection-")
-            if name in {"MqttVersion", "MqttTopicPrefix", "ClientID"}:
-                continue
-            value = pair.Value.Value
-            if name in names:
-                properties[names[name]] = value
-            else:
-                user_properties.append((name, self._encode_user_property(pair.Value)))
-        if user_properties:
-            properties["user_property"] = user_properties
-        return properties
-
-    def _message_properties(self, message: MqttMessage) -> dict[str, Any]:
-        if self._protocol_version is MqttProtocolVersion.V311:
-            return {}
-        properties: dict[str, Any] = {}
-        if message.content_type is not None:
-            properties["content_type"] = message.content_type
-        if message.user_properties:
-            properties["user_property"] = list(message.user_properties.items())
-        if message.message_expiry is not None:
-            properties["message_expiry_interval"] = message.message_expiry
-        return properties
-
-    @staticmethod
-    def _encode_user_property(value: ua.Variant) -> str:
-        if value.VariantType is ua.VariantType.String:
-            return str(value.Value)
-        encoded = JsonEncoder(JsonContext(JsonEncoding.VERBOSE)).encode_variant(value)
-        return json.dumps(encoded, separators=(",", ":"), ensure_ascii=False)
-
-    @staticmethod
-    def _first_property(properties: dict[str, Any], name: str) -> Any:
-        value = properties.get(name)
-        if isinstance(value, list):
-            return value[0] if value else None
-        return value
-
-    async def _on_message(self, _client: Any, topic: str, payload: bytes, qos: int, properties: dict[str, Any]) -> int:
-        properties = properties or {}
-        received = MqttMessage(
-            topic=topic,
-            payload=bytes(payload),
-            qos=qos,
-            retain=bool(properties.get("retain", False)),
-            content_type=self._first_property(properties, "content_type"),
-            user_properties=dict(properties.get("user_property", [])),
-            message_expiry=self._first_property(properties, "message_expiry_interval"),
-        )
-        for topic_filter, handlers in list(self._handlers.items()):
-            if topic_matches(topic_filter, topic):
-                for handler in handlers:
-                    try:
-                        await handler(received)
-                    except Exception:
-                        logger.exception("MQTT message handler failed for topic %s", topic)
-                        return 128
-        return 0
-
-    def _on_subscribe(self, _client: Any, message_id: int, qos: tuple[int, ...], _properties: dict[str, Any]) -> None:
-        future = self._subscription_futures.pop(message_id, None)
-        if future is None or future.done():
-            return
-        granted_qos = qos[0] if qos else 128
-        if granted_qos > 2:
-            future.set_exception(ConnectionError(f"MQTT SUBSCRIBE rejected with reason code {granted_qos}"))
-        else:
-            future.set_result(granted_qos)
-
-    async def disconnect(self) -> None:
-        client = self._client
-        self._client = None
-        if client is not None:
-            await client.disconnect()
-        self._subscription_futures.clear()
-        self._handlers.clear()
-
-    async def publish(self, message: MqttMessage) -> None:
-        if self._client is None:
-            raise ConnectionError("MQTT client is not connected")
-        outgoing = self._gmqtt.Message(
-            message.topic,
-            message.payload,
-            qos=message.qos,
-            retain=message.retain,
-            **self._message_properties(message),
-        )
-        self._client.publish(outgoing)
-
-    async def subscribe(self, topic: str, qos: int, handler: MqttHandler) -> int:
-        if self._client is None:
-            raise ConnectionError("MQTT client is not connected")
-        future = asyncio.get_running_loop().create_future()
-        self._handlers.setdefault(topic, []).append(handler)
-        message_id = self._client.subscribe(topic, qos=qos)
-        self._subscription_futures[message_id] = future
-        try:
-            return await asyncio.wait_for(future, timeout=20)
-        except BaseException:
-            self._subscription_futures.pop(message_id, None)
-            handlers = self._handlers.get(topic, [])
-            if handler in handlers:
-                handlers.remove(handler)
-            if not handlers:
-                self._handlers.pop(topic, None)
-            raise
-
-    async def unsubscribe(self, topic: str) -> None:
-        if self._client is None:
-            return
-        self._client.unsubscribe(topic)
-        self._handlers.pop(topic, None)
+from asyncua.pubsub.mqtt import MqttSettings
 
 
 async def main() -> None:
@@ -394,7 +188,7 @@ async def main() -> None:
 
     publisher_id = f"asyncua-{uuid.uuid4().hex[:12]}"
     settings = MqttSettings(
-        url="mqtt://test.mosquitto.org:1883",
+        url="mqtt://127.0.0.1:1883",
         prefix="asyncua/examples",
         mqtt_version="5.0",
         client_id=publisher_id,
@@ -402,16 +196,28 @@ async def main() -> None:
         announce_connection=True,
     )
     dataset_name = "ExampleSignals"
+    event_dataset_name = "ExampleEvents"
+    event_filter = await server.get_default_event_filter([ua.NodeIds.BaseEventType])
+    events_dataset = pubsub.PublishedEvents.CreateEvents(
+        event_dataset_name,
+        server,
+        ua.NodeIds.Server,
+        event_filter.SelectClauses,
+        event_filter.WhereClause,
+    )
     writer_group = pubsub.WriterGroup.new_json(
         "ExampleWriterGroup",
         ua.UInt16(1),
         publishing_interval=1000,
-        writer=[pubsub.DataSetWriter.new_json("SignalsWriter", dataset_name, ua.UInt16(1))],
+        writer=[
+            pubsub.DataSetWriter.new_json("SignalsWriter", dataset_name, ua.UInt16(1)),
+            pubsub.DataSetWriter.new_json("EventsWriter", event_dataset_name, ua.UInt16(2)),
+        ],
     )
     connection = pubsub.PubSubConnection.mqtt_json(
         "Mosquitto JSON Publisher",
         publisher_id,
-        GmqttClient(),
+        pubsub.GmqttClient(),
         settings,
         writer_groups=[writer_group],
     )
@@ -420,13 +226,16 @@ async def main() -> None:
     async with server:
         dataset = await pubsub.PublishedDataItems.Create(dataset_name, server, target_variables)
         await pubsub_server.add_published_dataset(dataset)
+        await pubsub_server.add_published_dataset(events_dataset)
         await pubsub_server.add_connection(connection)
+        event_generator = await server.get_event_generator()
         try:
             await pubsub_server.start()
             print(f"OPC UA endpoint: {server.endpoint}")
             print(f"MQTT broker: {settings.url}")
             print(f"MQTT data topic: {settings.prefix}/json/data/{publisher_id}/ExampleWriterGroup")
             print(f"Published {len(target_variables)} fields in dataset {dataset_name!r}")
+            print(f"Publishing Server events from ua:Server in DataSet {event_dataset_name!r}")
             value = 0
             while True:
                 await signals["Counter"].write_value(ua.UInt32(value), ua.VariantType.UInt32)
@@ -438,6 +247,9 @@ async def main() -> None:
                 ]
                 await signals["Double"].write_value(ua.Double(sensor_reading.Temperature), ua.VariantType.Double)
                 await signals["CustomSensorReading"].write_value(sensor_reading, ua.VariantType.ExtensionObject)
+                event_generator.event.Message = ua.LocalizedText(f"PubSub JSON example event {value}")
+                event_generator.event.Severity = ua.UInt16(100 + value % 100)
+                await event_generator.trigger(message=f"PubSub JSON example event {value}")
                 value += 1
                 await asyncio.sleep(1)
         finally:
