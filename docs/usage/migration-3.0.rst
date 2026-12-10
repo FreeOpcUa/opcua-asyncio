@@ -16,6 +16,12 @@ visible. There is no deprecation release: code written for 2.x must be updated. 
 4. No ``Any`` or ``*args`` where a real type exists. A parameter that identifies another node (reference
    type, event type, base type, method) is a ``ua.NodeId``.
 
+A 2.x argument form passed to a 3.0 method raises ``TypeError`` with a hint naming the replacement (``UaError``
+for a ``Variant`` or ``DataValue`` where a Python value is expected), for example
+``nodeid must be of type NodeId, got str: use ua.NodeIds.X, ua.NodeId(...), ua.NodeId.from_string(text) or node.nodeid``.
+A few 2.x forms are still valid 3.0 calls with another meaning and raise nothing: ``add_object(idx, "2:Name")``
+creates a node whose browse name is the text ``2:Name``.
+
 Each section below lists the 2.x form and its 3.0 replacement.
 
 
@@ -260,8 +266,8 @@ reserved in the text form (``/ . < > : # ! &``) or when the ``ua.QualifiedName``
     * - ``ua_utils.get_node_children(node, nodes)``, ``get_node_subtypes(node, nodes)``
       - the accumulator parameter is removed: ``get_node_children(node)`` returns the node and all its descendants
 
-None of the ``ua.NodeId`` parameters is checked at run time: a string passed where a ``NodeId`` is expected
-fails later, when the request is encoded. Run a type checker to find these calls.
+The ``ua.NodeId`` parameters in the tables of this page raise ``TypeError`` for a ``Node``, string or int, except
+``Event(emitting_node=...)``. Run a type checker to find these calls before they run.
 
 
 Subscriptions
