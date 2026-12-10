@@ -558,6 +558,11 @@ class Node:
         Get the node a relative path from this node leads to; a direct child is a path of one element.
         Raises `ua.UaStatusCodeError` (BadNoMatch) when no node matches.
         """
+        if not isinstance(path, ua.RelativePath):
+            raise TypeError(
+                f"get_child takes a ua.RelativePath, got {type(path).__name__}: "
+                "use get_child_from_string or ua.RelativePath.from_browse_names"
+            )
         bpath = ua.BrowsePath(StartingNode=self.nodeid, RelativePath=path)
         [result] = await self.session.translate_browsepaths_to_nodeids([bpath])
         result.StatusCode.check()
