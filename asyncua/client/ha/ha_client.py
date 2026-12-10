@@ -13,6 +13,7 @@ from sortedcontainers import SortedDict  # type: ignore
 from asyncua import Client, ua
 from asyncua.client.ua_client import UaClientState
 from asyncua.common.subscription import SubscriptionHandler
+from asyncua.common.ua_utils import require_nodeid
 from asyncua.ua.uaerrors import BadSessionClosed, BadSessionNotActivated
 
 from ...crypto.security_policies import SecurityPolicy
@@ -90,6 +91,11 @@ class HaConfig:
     secure_channel_timeout: int = 3600
     session_name: str = "HaClient"
     urls: list[str] = field(default_factory=list)
+
+
+def _require_nodeids(nodeids: Iterable[object]) -> None:
+    for nodeid in nodeids:
+        require_nodeid(nodeid, "nodeids item")
 
 
 class HaClient:
@@ -268,6 +274,7 @@ class HaClient:
         attr: ua.AttributeIds = ua.AttributeIds.Value,
         queuesize: int = 0,
     ) -> None:
+        _require_nodeids(nodeids)
         async with self._ideal_map_lock:
             nodes = [nodeid.to_string() for nodeid in nodeids]
             for url in self.urls:
@@ -317,6 +324,7 @@ class HaClient:
         )
 
     async def unsubscribe(self, nodeids: Sequence[ua.NodeId]) -> None:
+        _require_nodeids(nodeids)
         async with self._ideal_map_lock:
             sub_to_nodes = {}
             first_url = self.urls[0]
