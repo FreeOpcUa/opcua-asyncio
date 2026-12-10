@@ -270,6 +270,30 @@ async def test_uamethod_output_follows_declared_output_argument_type(server):
         variant_to_binary(v)
 
 
+@pytest.mark.parametrize(
+    "method",
+    [
+        Server.historize_node_data_change,
+        Server.dehistorize_node_data_change,
+        Server.historize_node_event,
+        Server.dehistorize_node_event,
+    ],
+)
+async def test_historize_rejects_a_list_of_nodes(server, method):
+    with pytest.raises(TypeError, match="loop over several nodes"):
+        await method(server, [server.nodes.server])
+
+
+@pytest.mark.parametrize("etype", ["event", "node", ua.ObjectIds.BaseEventType])
+async def test_get_event_generator_rejects_a_2x_event_type(server, etype):
+    if etype == "event":
+        etype = BaseEvent()
+    elif etype == "node":
+        etype = server.get_node(ua.NodeIds.BaseEventType)
+    with pytest.raises(TypeError, match="get_event_generator_from_event"):
+        await server.get_event_generator(etype)
+
+
 async def test_historize_variable(server):
     o = server.nodes.objects
     var = await o.add_variable(3, "test_hist", 1.0)

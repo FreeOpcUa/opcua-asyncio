@@ -27,7 +27,7 @@ from ..common.shortcuts import Shortcuts
 from ..common.structures import StructGenerator, load_enums, load_type_definitions
 from ..common.structures104 import load_data_type_definitions
 from ..common.subscription import Subscription, SubscriptionHandler
-from ..common.ua_utils import get_nodes_of_namespace
+from ..common.ua_utils import get_nodes_of_namespace, require_type
 from ..common.xmlexporter import XmlExporter
 from ..common.xmlimporter import XmlImporter
 from ..crypto import security_policies, uacrypto, validator
@@ -871,12 +871,14 @@ class Server:
         :param period: time delta to store the history; older data will be deleted from the storage
         :param count: number of changes to store in the history
         """
+        require_type(node, Node, "node", "pass one Node and loop over several nodes")
         await self.iserver.enable_history_data_change(node, period, count)
 
     async def dehistorize_node_data_change(self, node: Node) -> None:
         """
         Stop historizing the value of a variable or property; see history module
         """
+        require_type(node, Node, "node", "pass one Node and loop over several nodes")
         await self.iserver.disable_history_data_change(node)
 
     async def historize_node_event(
@@ -887,12 +889,14 @@ class Server:
         :param period: time delta to store the history; older data will be deleted from the storage
         :param count: number of events to store in the history
         """
+        require_type(node, Node, "node", "pass one Node and loop over several nodes")
         await self.iserver.enable_history_event(node, period, count)
 
     async def dehistorize_node_event(self, node: Node) -> None:
         """
         Stop historizing the events a node (typically a UA object) emits; see history module
         """
+        require_type(node, Node, "node", "pass one Node and loop over several nodes")
         await self.iserver.disable_history_event(node)
 
     def subscribe_server_callback(self, event: CallbackType, handle: Callable[..., Any]) -> None:
