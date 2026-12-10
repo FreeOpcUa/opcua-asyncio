@@ -147,3 +147,27 @@ async def test_method_call_longer_than_watchdog_interval_keeps_the_connection():
             await asyncio.sleep(0.5)
             assert client.uaclient.state is UaClientState.CONNECTED
             assert await client.nodes.server_state.read_value() == ua.ServerState.Running
+
+
+async def test_create_session_server_certificate_is_none_without_cert():
+    port = find_free_port()
+    srv = Server()
+    await srv.init()
+    srv.set_endpoint(f"opc.tcp://127.0.0.1:{port}")
+    async with srv:
+        client = Client(f"opc.tcp://127.0.0.1:{port}")
+        await client.connect_socket()
+        try:
+            await client.send_hello()
+            await client.open_secure_channel()
+            endpoints = await client.get_endpoints()
+            assert endpoints
+            assert all(ep.ServerCertificate is None for ep in endpoints)
+            result = await client.create_session()
+            assert result.ServerCertificate is None
+            assert client.security_policy.host_certificate is None
+            assert client.security_policy.peer_certificate is None
+            await client.activate_session()
+            assert await client.nodes.server_state.read_value() == ua.ServerState.Running
+        finally:
+            await client.disconnect()
