@@ -61,3 +61,33 @@ async def test_combined_limit(history):
     assert 2 == await result_count(history)
     await add_value(history, 0)
     assert 2 == await result_count(history)
+
+
+async def test_value_without_timestamps_is_historized(history):
+    # clients such as UaExpert may write a value without SourceTimestamp
+    await history.new_historized_node(NODE_ID, period=None, count=3)
+    await history.save_node_value(NODE_ID, ua.DataValue(ua.Variant(1.0, ua.VariantType.Double)))
+    results, _cont = await history.read_node_history(NODE_ID, None, None, None)
+    assert [1.0] == [dv.Value.Value for dv in results]
+    assert results[0].SourceTimestamp is not None
+    start = datetime.now(UTC) - timedelta(hours=1)
+    results, _cont = await history.read_node_history(NODE_ID, start, datetime.now(UTC) + timedelta(hours=1), None)
+    assert 1 == len(results)
+
+
+async def test_value_without_timestamps_with_period(history):
+    await history.new_historized_node(NODE_ID, period=timedelta(hours=3))
+    await history.save_node_value(NODE_ID, ua.DataValue(ua.Variant(1.0, ua.VariantType.Double)))
+    await add_value(history, 0)
+    assert 2 == await result_count(history)
+
+
+async def test_value_without_source_timestamp_uses_server_timestamp(history):
+    await history.new_historized_node(NODE_ID, period=None)
+    server_ts = datetime.now(UTC) - timedelta(hours=2)
+    await history.save_node_value(
+        NODE_ID, ua.DataValue(ua.Variant(1.0, ua.VariantType.Double), ServerTimestamp=server_ts)
+    )
+    results, _cont = await history.read_node_history(NODE_ID, None, None, None)
+    # sqlite returns naive datetimes
+    assert server_ts.replace(tzinfo=None) == results[0].SourceTimestamp.replace(tzinfo=None)

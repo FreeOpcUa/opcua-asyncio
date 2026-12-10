@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from asyncua import Client, ua
+from asyncua import Client
 
 url = "opc.tcp://localhost:4840/freeopcua/server/"
 namespace = "http://examples.freeopcua.github.io"
@@ -15,15 +15,7 @@ async def main() -> None:
         print(f"Namespace Index for '{namespace}': {nsidx}")
 
         # Get the variable node for read / write
-        var = await client.nodes.root.get_descendant(
-            ua.RelativePath.from_browse_names(
-                [
-                    ua.QualifiedName("Objects", 0),
-                    ua.QualifiedName("MyObject", nsidx),
-                    ua.QualifiedName("MyVariable", nsidx),
-                ]
-            )
-        )
+        var = await client.nodes.root.get_child_from_string(f"0:Objects/{nsidx}:MyObject/{nsidx}:MyVariable")
         print("READ!!!!!!!!!!!!!!!!!")
         value = await var.read_value()
         print("Received value of length !!!!!!!!!!!!!!!!!!!!!", len(value))

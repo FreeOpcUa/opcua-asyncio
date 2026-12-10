@@ -457,15 +457,15 @@ class DataSetWriter(PubSubInformationModel):
                 dname=LocalizedText("MessageSettings"),
             )
             msg_settings = nodes[0]
-            n = await msg_settings.get_child(QualifiedName("ConfiguredSize", 0))
+            n = await msg_settings.get_child_from_string("0:ConfiguredSize")
             await n.write_data_value(DataValue(Variant(msg_cfg.ConfiguredSize, VariantType.UInt16)))
-            n = await msg_settings.get_child(QualifiedName("DataSetMessageContentMask", 0))
+            n = await msg_settings.get_child_from_string("0:DataSetMessageContentMask")
             await n.write_data_value(
                 DataValue(Variant(msg_cfg.DataSetMessageContentMask, VariantType.UInt32))
             )  # FIXME: subtype
-            n = await msg_settings.get_child(QualifiedName("DataSetOffset", 0))
+            n = await msg_settings.get_child_from_string("0:DataSetOffset")
             await n.write_data_value(DataValue(Variant(msg_cfg.DataSetOffset, VariantType.UInt16)))
-            n = await msg_settings.get_child(QualifiedName("NetworkMessageNumber", 0))
+            n = await msg_settings.get_child_from_string("0:NetworkMessageNumber")
             await n.write_data_value(DataValue(Variant(msg_cfg.NetworkMessageNumber, VariantType.UInt16)))
         elif isinstance(msg_cfg, JsonDataSetWriterMessageDataType):
             nodes = await instantiate_util.instantiate(
@@ -910,15 +910,15 @@ class WriterGroup(PubSubInformationModel):
             dname=LocalizedText("MessageSettings"),
         )
         msg_settings = nodes[0]
-        group_version = await msg_settings.get_child(QualifiedName("GroupVersion", 0))
+        group_version = await msg_settings.get_child_from_string("0:GroupVersion")
         await group_version.write_data_value(DataValue.from_python(msg_cfg.GroupVersion))
-        ordering = await msg_settings.get_child(QualifiedName("DataSetOrdering", 0))
+        ordering = await msg_settings.get_child_from_string("0:DataSetOrdering")
         await ordering.write_data_value(DataValue.from_python(msg_cfg.DataSetOrdering))
-        mask = await msg_settings.get_child(QualifiedName("NetworkMessageContentMask", 0))
+        mask = await msg_settings.get_child_from_string("0:NetworkMessageContentMask")
         await mask.write_data_value(DataValue.from_python(msg_cfg.NetworkMessageContentMask))
-        sampling_offset = await msg_settings.get_child(QualifiedName("SamplingOffset", 0))
+        sampling_offset = await msg_settings.get_child_from_string("0:SamplingOffset")
         await sampling_offset.write_data_value(DataValue.from_python(msg_cfg.SamplingOffset))
-        publishing_offset = await msg_settings.get_child(QualifiedName("PublishingOffset", 0))
+        publishing_offset = await msg_settings.get_child_from_string("0:PublishingOffset")
         await publishing_offset.write_data_value(
             DataValue(Variant(msg_cfg.PublishingOffset, VariantType.Double, is_array=True))
         )

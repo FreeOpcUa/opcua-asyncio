@@ -27,7 +27,7 @@ from ..common.shortcuts import Shortcuts
 from ..common.structures import StructGenerator, load_enums, load_type_definitions
 from ..common.structures104 import load_data_type_definitions
 from ..common.subscription import Subscription, SubscriptionHandler
-from ..common.ua_utils import copy_dataclass_attr
+from ..common.ua_utils import copy_dataclass_attr, require_nodeid, require_type
 from ..common.utils import ServiceError, create_nonce
 from ..common.xmlexporter import XmlExporter
 from ..common.xmlimporter import XmlImporter
@@ -1314,6 +1314,11 @@ class Client:
         :param handler: Optional callback handler. If None, iterator mode.
         :param queue_maxsize: Iterator-mode queue bound (default 1000).
         """
+        if not isinstance(period, int | float):
+            raise TypeError(
+                f"period must be a number of milliseconds, got {type(period).__name__}: "
+                "use create_subscription_with_params for ua.CreateSubscriptionParameters"
+            )
         params = ua.CreateSubscriptionParameters()
         params.RequestedPublishingInterval = period
         params.RequestedLifetimeCount = 10000
@@ -1515,6 +1520,7 @@ class Client:
         Rmw: This call modifies the nodeid of the nodes, the original nodeid is
         available as node.basenodeid
         """
+        require_type(nodes, Sequence, "nodes", "pass a list or tuple of nodes")
         nodeids = [node.nodeid for node in nodes]
         nodeids = await self.uaclient.register_nodes(nodeids)
         for node, nodeid in zip(nodes, nodeids):
@@ -1526,6 +1532,7 @@ class Client:
         """
         Unregister nodes
         """
+        require_type(nodes, Sequence, "nodes", "pass a list or tuple of nodes")
         nodeids = [node.nodeid for node in nodes]
         await self.uaclient.unregister_nodes(nodeids)
         for node in nodes:
@@ -1587,6 +1594,7 @@ class Client:
         Browses multiple nodes in one ua call
         returns a List of Tuples(Node, BrowseResult)
         """
+        require_type(nodes, Sequence, "nodes", "pass a list or tuple of nodes")
         nodestobrowse = []
         for node in nodes:
             desc = ua.BrowseDescription()
@@ -1616,5 +1624,8 @@ class Client:
     async def translate_browsepaths(
         self, starting_node: ua.NodeId, relative_paths: Sequence[ua.RelativePath]
     ) -> list[ua.BrowsePathResult]:
+        require_nodeid(starting_node, "starting_node")
+        for path in relative_paths:
+            require_type(path, ua.RelativePath, "relative path", "use ua.RelativePath.from_string(text)")
         bpaths = [ua.BrowsePath(StartingNode=starting_node, RelativePath=path) for path in relative_paths]
         return await self.uaclient.translate_browsepaths_to_nodeids(bpaths)

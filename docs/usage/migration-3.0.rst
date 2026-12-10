@@ -16,6 +16,12 @@ visible. There is no deprecation release: code written for 2.x must be updated. 
 4. No ``Any`` or ``*args`` where a real type exists. A parameter that identifies another node (reference
    type, event type, base type, method) is a ``ua.NodeId``.
 
+A 2.x argument form passed to a 3.0 method raises ``TypeError`` with a hint naming the replacement (``UaError``
+for a ``Variant`` or ``DataValue`` where a Python value is expected), for example
+``nodeid must be of type NodeId, got str: use ua.NodeIds.X, ua.NodeId(...), ua.NodeId.from_string(text) or node.nodeid``.
+A few 2.x forms are still valid 3.0 calls with another meaning and raise nothing: ``add_object(idx, "2:Name")``
+creates a node whose browse name is the text ``2:Name``.
+
 Each section below lists the 2.x form and its 3.0 replacement.
 
 
@@ -36,8 +42,8 @@ Common recipes
     ua.Variant.int32(5)                      # or name the type explicitly
     client.get_node_from_string("ns=2;i=3")
     ua.NodeIds.HasComponent                  # a ua.NodeId, not an int
-    await node.get_descendant(ua.RelativePath.from_string("0:Objects/2:MyObj"))
-    method = await node.get_child(ua.QualifiedName("multiply", 2))
+    await node.get_child_from_string("0:Objects/2:MyObj")
+    method = await node.get_child_from_string("2:multiply")
     [value] = await node.call_method(method.nodeid, 3, 4)   # always a list
 
 
@@ -224,9 +230,12 @@ Method calls
 Browsing
 ========
 
-``get_children()`` returns all direct children; ``get_child(bname)`` returns the direct child with that ``ua.QualifiedName``.
-``get_descendant(path)`` returns the node at the end of a ``ua.RelativePath`` of several steps.
-``translate_path(path)`` returns every node that ``ua.RelativePath`` reaches.
+``get_children()`` browses: it returns all nodes directly related to a node.
+``get_child(path)`` finds a node by name: it returns the node a ``ua.RelativePath`` leads to, a direct child being a path of one element,
+and raises ``ua.UaStatusCodeError`` (``BadNoMatch``) when nothing matches.
+``get_child_from_string(path)`` does the same from the text form of the path, such as ``"2:Motor"`` or ``"0:Objects/2:Motor"``.
+``ua.RelativePath.from_browse_names([...])`` builds the path from ``ua.QualifiedName`` objects: use it for names with characters
+reserved in the text form (``/ . < > : # ! &``) or when the ``ua.QualifiedName`` objects already exist.
 
 .. list-table::
     :header-rows: 1
@@ -235,15 +244,15 @@ Browsing
     * - 2.x
       - 3.0
     * - ``node.get_child("2:Name")``
-      - ``node.get_child(ua.QualifiedName("Name", 2))``
+      - ``node.get_child_from_string("2:Name")``
     * - ``node.get_child(["0:Objects", "2:MyObj"])``
-      - ``node.get_descendant(ua.RelativePath.from_string("0:Objects/2:MyObj"))``; ``ua.RelativePath.from_browse_names([ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObj", 2)])`` builds the same path from ``ua.QualifiedName`` objects, with no escaping of reserved characters such as ``/``, ``.`` or ``&``
+      - ``node.get_child_from_string("0:Objects/2:MyObj")``; ``node.get_child(ua.RelativePath.from_browse_names([ua.QualifiedName("Objects", 0), ua.QualifiedName("MyObj", 2)]))`` builds the same path from ``ua.QualifiedName`` objects, with no escaping of reserved characters
     * - ``node.get_child("0:Objects/2:MyObj")``
-      - ``node.get_descendant(ua.RelativePath.from_string("0:Objects/2:MyObj"))``
+      - ``node.get_child_from_string("0:Objects/2:MyObj")``; the path needs no leading ``/`` (``"/0:Objects/2:MyObj"`` is the same path)
     * - ``node.get_child("0:Objects/2:MyObj", return_all=True)``
-      - ``node.translate_path(ua.RelativePath.from_string("0:Objects/2:MyObj")) -> list[Node]``; the path needs no leading ``/`` (``"/0:Objects/2:MyObj"`` is the same path)
-    * - ``get_children_by_path([["2:A", "2:B"]])``
-      - ``get_children_by_path([ua.RelativePath.from_string("2:A/2:B")])``: paths are ``ua.RelativePath`` objects; ``raise_on_partial_error`` is removed: a failed path is a ``ua.UaStatusCodeError`` object in the result and never raises. ``get_descendant(path)`` raises for one path.
+      - ``client.translate_browsepaths(node.nodeid, [ua.RelativePath.from_string("0:Objects/2:MyObj")])``: every target is in ``result[0].Targets``
+    * - ``node.get_children_by_path([["2:A", "2:B"]])``
+      - ``client.translate_browsepaths(node.nodeid, [ua.RelativePath.from_string("2:A/2:B")])``: one ``ua.BrowsePathResult`` per path; ``raise_on_partial_error`` is removed: check each ``StatusCode``
     * - ``client.translate_browsepaths(nodeid, ["/2:A/2:B"])``
       - ``client.translate_browsepaths(nodeid, [ua.RelativePath.from_string("/2:A/2:B")])``: paths are ``ua.RelativePath`` objects
     * - ``get_path(as_string=True)``
@@ -257,8 +266,8 @@ Browsing
     * - ``ua_utils.get_node_children(node, nodes)``, ``get_node_subtypes(node, nodes)``
       - the accumulator parameter is removed: ``get_node_children(node)`` returns the node and all its descendants
 
-None of the ``ua.NodeId`` parameters is checked at run time: a string passed where a ``NodeId`` is expected
-fails later, when the request is encoded. Run a type checker to find these calls.
+The ``ua.NodeId`` parameters in the tables of this page raise ``TypeError`` for a ``Node``, string or int, except
+``Event(emitting_node=...)``. Run a type checker to find these calls before they run.
 
 
 Subscriptions

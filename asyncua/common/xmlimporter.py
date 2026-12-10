@@ -115,10 +115,10 @@ class XmlImporter:
         for model_node in server_namespaces_node:
             server_model_list.append(
                 {
-                    "ModelUri": await (await model_node.get_child(ua.QualifiedName("NamespaceUri"))).read_value(),
-                    "Version": await (await model_node.get_child(ua.QualifiedName("NamespaceVersion"))).read_value(),
+                    "ModelUri": await (await model_node.get_child_from_string("0:NamespaceUri")).read_value(),
+                    "Version": await (await model_node.get_child_from_string("0:NamespaceVersion")).read_value(),
                     "PublicationDate": (
-                        await (await model_node.get_child(ua.QualifiedName("NamespacePublicationDate"))).read_value()
+                        await (await model_node.get_child_from_string("0:NamespacePublicationDate")).read_value()
                     ).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 }
             )
@@ -162,13 +162,13 @@ class XmlImporter:
             if uri not in ns_objs:
                 idx = await self.session.register_namespace(uri)
                 obj = await self.session.nodes.namespaces.add_object(idx, uri, ua.NodeIds.NamespaceMetadataType, False)
-                ns_uri = await obj.get_child(ua.QualifiedName("NamespaceUri"))
+                ns_uri = await obj.get_child_from_string("0:NamespaceUri")
                 await ns_uri.write_value(uri, ua.VariantType.String)
-                ns_ver = await obj.get_child(ua.QualifiedName("NamespaceVersion"))
+                ns_ver = await obj.get_child_from_string("0:NamespaceVersion")
                 await ns_ver.write_value(version, ua.VariantType.String)
-                ns_date = await obj.get_child(ua.QualifiedName("NamespacePublicationDate"))
+                ns_date = await obj.get_child_from_string("0:NamespacePublicationDate")
                 await ns_date.write_value(pub_date)
-                ns_subset = await obj.get_child(ua.QualifiedName("IsNamespaceSubset"))
+                ns_subset = await obj.get_child_from_string("0:IsNamespaceSubset")
                 await ns_subset.write_value(True)
 
     async def import_xml(self, xmlpath: str | Path) -> list[ua.NodeId]:

@@ -48,31 +48,23 @@ def func(parent, value, string):
 async def test_xml_import(opc):
     nodes = await opc.opc.import_xml(CUSTOM_NODES_XML_PATH)
     o = opc.opc.nodes.objects
-    v = await o.get_descendant(
-        ua.RelativePath.from_browse_names(
-            [
-                ua.QualifiedName("MyXMLFolder", 1),
-                ua.QualifiedName("MyXMLObject", 1),
-                ua.QualifiedName("MyXMLVariable", 1),
-            ]
-        )
-    )
+    v = await o.get_child_from_string("1:MyXMLFolder/1:MyXMLObject/1:MyXMLVariable")
     val = await v.read_value()
     assert "StringValue" == val
     node_path = ["Types", "DataTypes", "BaseDataType", "Enumeration", "1:MyEnum", "0:EnumStrings"]
-    o = await opc.opc.nodes.root.get_descendant(
+    o = await opc.opc.nodes.root.get_child(
         ua.RelativePath.from_browse_names([ua.QualifiedName.from_string(name) for name in node_path])
     )
     assert 3 == len(await o.read_value())
     # Check if method is imported
     node_path = ["Types", "ObjectTypes", "BaseObjectType", "1:MyObjectType", "1:MyMethod"]
-    o = await opc.opc.nodes.root.get_descendant(
+    o = await opc.opc.nodes.root.get_child(
         ua.RelativePath.from_browse_names([ua.QualifiedName.from_string(name) for name in node_path])
     )
     assert 4 == len(await o.get_referenced_nodes())
     # Check if InputArgs are imported and can be read
     node_path = ["Types", "ObjectTypes", "BaseObjectType", "1:MyObjectType", "1:MyMethod", "InputArguments"]
-    o = await opc.opc.nodes.root.get_descendant(
+    o = await opc.opc.nodes.root.get_child(
         ua.RelativePath.from_browse_names([ua.QualifiedName.from_string(name) for name in node_path])
     )
     input_arg = (await o.read_data_value()).Value.Value[0]
@@ -103,11 +95,9 @@ async def test_xml_import_additional_ns(opc):
     z = await opc.opc.import_xml(CUSTOM_NODES_NS_XML_PATH)
     ns = await opc.opc.get_namespace_index("http://examples.freeopcua.github.io/")
     o = opc.opc.nodes.objects
-    o2 = await o.get_child(ua.QualifiedName("MyBaseObject", ns))
+    o2 = await o.get_child_from_string(f"{ns}:MyBaseObject")
     assert o2 is not None
-    v1 = await o.get_descendant(
-        ua.RelativePath.from_browse_names([ua.QualifiedName("MyBaseObject", ns), ua.QualifiedName("MyVar", ns)])
-    )
+    v1 = await o.get_child_from_string(f"{ns}:MyBaseObject/{ns}:MyVar")
     assert v1 is not None
     r1 = (await o2.get_references(refs=ua.NodeIds.HasComponent))[0]
     assert ns == r1.NodeId.NamespaceIndex
@@ -127,13 +117,13 @@ async def test_xml_import_ns_dependencies(opc):
     ns3 = await opc.opc.get_namespace_index("http://examples.freeopcua.github.io/xmlfile_2/")
     ns4 = await opc.opc.get_namespace_index("http://examples.freeopcua.github.io/xmlfile_3/")
     o = opc.opc.nodes.objects
-    o2 = await o.get_child(ua.QualifiedName("MyBaseObject", ns))
+    o2 = await o.get_child_from_string(f"{ns}:MyBaseObject")
     assert o2 is not None
-    o3 = await o2.get_child(ua.QualifiedName("MySecondLevel", ns2))
+    o3 = await o2.get_child_from_string(f"{ns2}:MySecondLevel")
     assert o3 is not None
-    o4 = await o3.get_child(ua.QualifiedName("MyThirdLevel", ns3))
+    o4 = await o3.get_child_from_string(f"{ns3}:MyThirdLevel")
     assert o4 is not None
-    o5 = await o4.get_child(ua.QualifiedName("MyForthLevel", ns4))
+    o5 = await o4.get_child_from_string(f"{ns4}:MyForthLevel")
     assert o5 is not None
     for imported_nodes in [a, b, c, d]:
         for nodeid in imported_nodes:
@@ -162,7 +152,7 @@ async def test_xml_method(opc, tmpdir):
         [ua.Argument.scalar(ua.NodeIds.Float)],
     )
     # set an arg dimension to a list to test list export
-    inputs = await m.get_child(ua.QualifiedName("InputArguments"))
+    inputs = await m.get_child_from_string("0:InputArguments")
     val = await inputs.read_value()
     val[0].ArrayDimensions = [2, 2]
     desc = "My nce description"
@@ -555,6 +545,18 @@ async def test_xml_expanded_nodeid_array(opc, tmpdir):
     )
     await _test_xml_var_type(opc, tmpdir, o, "expanded_nodeid_array")
     await opc.opc.delete_nodes([o])
+
+
+async def test_xml_expanded_nodeid_in_namespace_zero(opc, tmpdir):
+    # ns=0 is always in the export namespace table
+    o = await opc.opc.nodes.objects.add_variable(
+        2, "xmlexpandednodeid_ns0", ua.ExpandedNodeId(70000, 0, None, "urn://testxml", 1)
+    )
+    o2 = await _test_xml_var_type(opc, tmpdir, o, "expanded_nodeid_ns0")
+    # ExpandedNodeId equality ignores NamespaceUri and ServerIndex, so check them
+    val = await o2.read_value()
+    assert (val.NamespaceUri, val.ServerIndex) == ("urn://testxml", 1)
+    await opc.opc.delete_nodes([o2])
 
 
 async def test_xml_bytestring(opc, tmpdir):
@@ -1138,10 +1140,10 @@ async def test_xml_required_models_pass(opc):
     # check if missing namespace infos are added
     urn = "http://yourorganisation.org/testenum104/"
     idx = await opc.opc.register_namespace(urn)
-    o = await opc.opc.nodes.namespaces.get_child(ua.QualifiedName(urn, idx))
-    assert await (await o.get_child(ua.QualifiedName("NamespaceUri"))).read_value() == urn
-    assert await (await o.get_child(ua.QualifiedName("NamespaceVersion"))).read_value() == "1.0.0"
-    dt = await (await o.get_child(ua.QualifiedName("NamespacePublicationDate"))).read_value()
+    o = await opc.opc.nodes.namespaces.get_child(ua.RelativePath.from_browse_names([ua.QualifiedName(urn, idx)]))
+    assert await (await o.get_child_from_string("0:NamespaceUri")).read_value() == urn
+    assert await (await o.get_child_from_string("0:NamespaceVersion")).read_value() == "1.0.0"
+    dt = await (await o.get_child_from_string("0:NamespacePublicationDate")).read_value()
     assert dt.year == 2020
     assert dt.month == 8
     assert dt.day == 11

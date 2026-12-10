@@ -30,7 +30,13 @@ from asyncua.common.event_objects import (
 from asyncua.common.statemachine import State, StateMachine, Transition
 from asyncua.common.utils import Buffer
 from asyncua.server.uaprocessor import UaProcessor
-from asyncua.ua.ua_binary import nodeid_to_binary, struct_from_binary, struct_to_binary, uatcp_to_binary
+from asyncua.ua.ua_binary import (
+    nodeid_to_binary,
+    struct_from_binary,
+    struct_to_binary,
+    uatcp_to_binary,
+    variant_to_binary,
+)
 
 from .conftest import find_free_port
 
@@ -197,7 +203,7 @@ async def test_method_called_with_wrong_argument_type_is_refused(server):
             ua.Argument.scalar(ua.NodeIds.Int64),
         ],
     )
-    await (await m.get_child(ua.QualifiedName("InputArguments"))).write_value(
+    await (await m.get_child_from_string("0:InputArguments")).write_value(
         [
             ua.Argument(Name="text", DataType=ua.NodeId(ua.ObjectIds.String)),
             ua.Argument(Name="anything", DataType=ua.NodeId(ua.ObjectIds.BaseDataType)),
@@ -223,6 +229,69 @@ async def test_method_called_with_wrong_argument_type_is_refused(server):
     result = await call(ua.Variant.from_python("x"), ua.Variant(3, ua.VariantType.Int16), ua.Variant.from_python(2.5))
     assert result.StatusCode.is_good()
     assert called == ["x"]
+
+
+async def test_uamethod_output_follows_declared_output_argument_type(server):
+    @uamethod
+    def callback(parent):
+        return 5, 2.5, 3.0, 70000, 2.5, [1, 2], ua.Variant(7, ua.VariantType.Int32), "text", 1e300
+
+    o = server.nodes.objects
+    declared = [
+        ua.VariantType.Int16,
+        ua.VariantType.Float,
+        ua.VariantType.UInt16,
+        ua.VariantType.Int16,
+        ua.VariantType.Int16,
+        ua.VariantType.Int16,
+        ua.VariantType.Int16,
+        ua.VariantType.String,
+        ua.VariantType.Float,
+    ]
+    outputs = [ua.Argument.scalar(ua.NodeId(vtype.value)) for vtype in declared]
+    m = await o.add_method(3, "MethodWithTypedOutputs", callback, [], outputs)
+    request = ua.CallMethodRequest(o.nodeid, m.nodeid, [])
+    result = (await server.iserver.isession.call([request]))[0]
+    assert result.StatusCode.is_good()
+    assert [v.VariantType for v in result.OutputArguments] == [
+        ua.VariantType.Int16,
+        ua.VariantType.Float,
+        ua.VariantType.UInt16,  # 3.0 is an exact integer
+        ua.VariantType.Int64,  # 70000 does not fit an Int16
+        ua.VariantType.Double,  # 2.5 is not an integer
+        ua.VariantType.Int64,  # arrays are left alone
+        ua.VariantType.Int32,  # explicit type other than Int64/Double is respected
+        ua.VariantType.String,
+        ua.VariantType.Double,  # 1e300 does not fit a Float
+    ]
+    assert result.OutputArguments[2].Value == 3
+    assert isinstance(result.OutputArguments[2].Value, int)
+    for v in result.OutputArguments:
+        variant_to_binary(v)
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        Server.historize_node_data_change,
+        Server.dehistorize_node_data_change,
+        Server.historize_node_event,
+        Server.dehistorize_node_event,
+    ],
+)
+async def test_historize_rejects_a_list_of_nodes(server, method):
+    with pytest.raises(TypeError, match="loop over several nodes"):
+        await method(server, [server.nodes.server])
+
+
+@pytest.mark.parametrize("etype", ["event", "node", ua.ObjectIds.BaseEventType])
+async def test_get_event_generator_rejects_a_2x_event_type(server, etype):
+    if etype == "event":
+        etype = BaseEvent()
+    elif etype == "node":
+        etype = server.get_node(ua.NodeIds.BaseEventType)
+    with pytest.raises(TypeError, match="get_event_generator_from_event"):
+        await server.get_event_generator(etype)
 
 
 async def test_historize_variable(server):
@@ -492,24 +561,19 @@ async def test_create_custom_object_type_object_id(server):
     )
     await check_custom_type(node_type, ua.ObjectIds.BaseObjectType, server)
     variables = await node_type.get_variables()
-    assert await node_type.get_child(ua.QualifiedName("VariableString", 2)) in variables
+    assert await node_type.get_child_from_string("2:VariableString") in variables
     assert (
         ua.VariantType.String
-        == (
-            await (await node_type.get_child(ua.QualifiedName("VariableString", 2))).read_data_value()
-        ).Value.VariantType
+        == (await (await node_type.get_child_from_string("2:VariableString")).read_data_value()).Value.VariantType
     )
-    assert await node_type.get_child(ua.QualifiedName("MyEnumVar", 2)) in variables
+    assert await node_type.get_child_from_string("2:MyEnumVar") in variables
     assert (
         ua.VariantType.Int32
-        == (await (await node_type.get_child(ua.QualifiedName("MyEnumVar", 2))).read_data_value()).Value.VariantType
+        == (await (await node_type.get_child_from_string("2:MyEnumVar")).read_data_value()).Value.VariantType
     )
-    assert (
-        ua.NodeIds.ApplicationType
-        == await (await node_type.get_child(ua.QualifiedName("MyEnumVar", 2))).read_data_type()
-    )
+    assert ua.NodeIds.ApplicationType == await (await node_type.get_child_from_string("2:MyEnumVar")).read_data_type()
     methods = await node_type.get_methods()
-    assert await node_type.get_child(ua.QualifiedName("MyMethod", 2)) in methods
+    assert await node_type.get_child_from_string("2:MyMethod") in methods
 
 
 async def test_create_custom_variable_type_object_id(server):
@@ -789,13 +853,13 @@ async def check_custom_type(ntype, base_type, server: Server, node_class=None):
     properties = await ntype.get_properties()
     assert properties is not None
     assert len(properties) == 2
-    assert await ntype.get_child(ua.QualifiedName("PropertyNum", 2)) in properties
+    assert await ntype.get_child_from_string("2:PropertyNum") in properties
     assert (
-        await (await ntype.get_child(ua.QualifiedName("PropertyNum", 2))).read_data_value()
+        await (await ntype.get_child_from_string("2:PropertyNum")).read_data_value()
     ).Value.VariantType == ua.VariantType.Int32
-    assert await ntype.get_child(ua.QualifiedName("PropertyString", 2)) in properties
+    assert await ntype.get_child_from_string("2:PropertyString") in properties
     assert (
-        await (await ntype.get_child(ua.QualifiedName("PropertyString", 2))).read_data_value()
+        await (await ntype.get_child_from_string("2:PropertyString")).read_data_value()
     ).Value.VariantType == ua.VariantType.String
 
 
@@ -1265,8 +1329,8 @@ async def test_state_machine_install_reuses_an_existing_transition_time(server):
 
     await state_machine.install(optionals=True)
 
-    node = await server.nodes.objects.get_child(ua.QualifiedName("ProgramStateMachine", 0))
-    last_transition = await node.get_child(ua.QualifiedName("LastTransition", 0))
+    node = await server.nodes.objects.get_child_from_string("0:ProgramStateMachine")
+    last_transition = await node.get_child_from_string("0:LastTransition")
     names = [(await child.read_browse_name()).Name for child in await last_transition.get_children()]
     assert names.count("TransitionTime") == 1
     await server.delete_nodes([node], recursive=True)
@@ -1296,13 +1360,9 @@ async def test_statemachine_change_state(server: Server) -> None:
     transition = Transition("Transition-Id-1", "to Idle", 1)
     await statemachine.add_transition(transition)
     await statemachine.change_state(state, transition)
-    statemachine_node = await server.nodes.objects.get_child(ua.QualifiedName("TestStateMachine", idx))
-    current_state_id = await statemachine_node.get_descendant(
-        ua.RelativePath.from_browse_names([ua.QualifiedName("CurrentState", 0), ua.QualifiedName("Id", 0)])
-    )
-    last_transition_id = await statemachine_node.get_descendant(
-        ua.RelativePath.from_browse_names([ua.QualifiedName("LastTransition", 0), ua.QualifiedName("Id", 0)])
-    )
+    statemachine_node = await server.nodes.objects.get_child_from_string(f"{idx}:TestStateMachine")
+    current_state_id = await statemachine_node.get_child_from_string("0:CurrentState/0:Id")
+    last_transition_id = await statemachine_node.get_child_from_string("0:LastTransition/0:Id")
     assert await current_state_id.read_value() == state.node.nodeid
     assert await last_transition_id.read_value() == transition.node.nodeid
     await server.delete_nodes([statemachine_node], recursive=True)

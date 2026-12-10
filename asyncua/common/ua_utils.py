@@ -331,3 +331,24 @@ def copy_dataclass_attr(dc_source: Any, dc_dest: Any) -> None:
     common_params = set(f.name for f in fields(dc_source)) & set(f.name for f in fields(dc_dest))
     for c in common_params:
         setattr(dc_dest, c, getattr(dc_source, c))
+
+
+def require_type(value: object, expected: type, name: str, hint: str) -> None:
+    if not isinstance(value, expected):
+        raise TypeError(f"{name} must be of type {expected.__name__}, got {type(value).__name__}: {hint}")
+
+
+def require_nodeid(value: object, name: str) -> None:
+    require_type(value, ua.NodeId, name, "use ua.NodeIds.X, ua.NodeId(...), ua.NodeId.from_string(text) or node.nodeid")
+
+
+def require_ns_and_name(ns: object, name: object) -> None:
+    hint = "pass a namespace index and a plain name, or a ua.NodeId and a ua.QualifiedName to the _with_id method"
+    require_type(ns, int, "ns", hint)
+    require_type(name, str, "name", hint)
+
+
+def require_nodeid_and_bname(nodeid: object, bname: object) -> None:
+    hint = "use ua.NodeId.from_string and ua.QualifiedName.from_string, or the method taking ns and name"
+    require_type(nodeid, ua.NodeId, "nodeid", hint)
+    require_type(bname, ua.QualifiedName, "bname", hint)

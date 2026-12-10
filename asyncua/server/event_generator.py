@@ -10,6 +10,7 @@ from asyncua import ua
 from asyncua.server.internal_session import InternalSession
 
 from ..common import Node, event_objects, events
+from ..common.ua_utils import require_type
 
 
 class EventGenerator:
@@ -36,6 +37,12 @@ class EventGenerator:
         """
         Generate events of the event type node etype.
         """
+        require_type(
+            etype,
+            ua.NodeId,
+            "etype",
+            "use ua.NodeIds.X or node.nodeid, or get_event_generator_from_event for an event object",
+        )
         event = await events.get_event_obj_from_type_node(Node(self.isession, etype))
         if isinstance(event, event_objects.Condition):
             # Add ConditionId, which is not modelled as a component of the ConditionType

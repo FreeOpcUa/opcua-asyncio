@@ -12,6 +12,7 @@ from typing import Any, ParamSpec, TypeVar, cast
 import asyncua
 from asyncua import ua
 from asyncua.common.session_interface import AbstractSession
+from asyncua.common.ua_utils import require_type
 
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
@@ -53,6 +54,7 @@ async def _call_method(
     methodid: ua.NodeId,
     arguments: list[ua.Variant],
 ) -> ua.CallMethodResult:
+    require_type(methodid, ua.NodeId, "method", "find the method with get_child_from_string and pass its nodeid")
     request = ua.CallMethodRequest()
     request.ObjectId = parentnodeid
     request.MethodId = methodid

@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from asyncua import Client, ua
+from asyncua import Client
 from asyncua.common.subscription import DataChangeEvent, OpcEvent
 
 _logger = logging.getLogger(__name__)
@@ -21,21 +21,15 @@ async def main() -> None:
         _logger.info("index of our namespace is %s", idx)
 
         # Now getting a variable node using its browse path
-        myvar = await client.nodes.root.get_descendant(
-            ua.RelativePath.from_browse_names(
-                [ua.QualifiedName("Objects"), ua.QualifiedName("MyObject", 2), ua.QualifiedName("MyVariable", 2)]
-            )
-        )
-        obj = await client.nodes.root.get_descendant(
-            ua.RelativePath.from_browse_names([ua.QualifiedName("Objects"), ua.QualifiedName("MyObject", 2)])
-        )
+        myvar = await client.nodes.root.get_child_from_string("0:Objects/2:MyObject/2:MyVariable")
+        obj = await client.nodes.root.get_child_from_string("0:Objects/2:MyObject")
         _logger.info("myvar is: %r", myvar)
 
         async with await client.create_subscription(10) as sub:
             await sub.subscribe_data_change(myvar)
             await sub.subscribe_events()
 
-            multiply = await obj.get_child(ua.QualifiedName("multiply", 2))
+            multiply = await obj.get_child_from_string("2:multiply")
             res = await obj.call_method(multiply.nodeid, 3, 4)
             _logger.info("method result is: %r", res)
 

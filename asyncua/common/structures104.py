@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from asyncua import Node, ua
 from asyncua.common.manage_nodes import create_encoding
+from asyncua.common.ua_utils import require_nodeid, require_ns_and_name
 from asyncua.ua.uaerrors import UaInvalidParameterError
 from asyncua.ua.uatypes import _set_ua_attribute
 
@@ -33,6 +34,7 @@ def new_struct_field(
     """
     simple way to create a StructureField
     """
+    require_nodeid(datatype, "datatype")
     field = ua.StructureField()
     field.Name = name
     field.IsOptional = optional
@@ -61,6 +63,7 @@ async def new_struct(
     simple way to create a new structure; the server assigns its NodeId in namespace ns
     return the created data type node and the list of encoding nodes
     """
+    require_ns_and_name(ns, name)
     return await new_struct_with_id(server, ua.NodeId(0, ns), ua.QualifiedName(name, ns), fields, is_union)
 
 
@@ -121,6 +124,7 @@ async def new_enum(
     """
     simple way to create a new enumeration; the server assigns its NodeId in namespace ns
     """
+    require_ns_and_name(ns, name)
     return await new_enum_with_id(server, ua.NodeId(0, ns), ua.QualifiedName(name, ns), fields, option_set)
 
 

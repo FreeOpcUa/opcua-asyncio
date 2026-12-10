@@ -104,7 +104,7 @@ async def get_node(client: Client, args: argparse.Namespace) -> Node:
         if node.nodeid == ua.NodeId(84, 0) and path[0] == "0:Root":
             # let user specify root if not node given
             path = path[1:]
-        node = await node.get_descendant(
+        node = await node.get_child(
             ua.RelativePath.from_browse_names([ua.QualifiedName.from_string(element) for element in path])
         )
     return node
@@ -906,7 +906,9 @@ async def _uacall() -> None:
             val = [_val_to_variant(v, args) for v in args.value.split(",")]
 
         if args.method is not None:
-            method = await node.get_child(ua.QualifiedName.from_string(args.method))
+            method = await node.get_child(
+                ua.RelativePath.from_browse_names([ua.QualifiedName.from_string(args.method)])
+            )
         else:
             methods = await node.get_methods()
             if len(methods) == 0:

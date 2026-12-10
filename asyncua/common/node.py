@@ -16,7 +16,7 @@ from asyncua.ua.uaerrors import UaInvalidParameterError
 
 from . import manage_nodes, methods
 from .events import Event, get_default_filter_from_event_type
-from .ua_utils import data_type_to_variant_type
+from .ua_utils import data_type_to_variant_type, require_nodeid
 
 _logger = logging.getLogger(__name__)
 
@@ -69,6 +69,8 @@ class Node:
     """
 
     def __init__(self, session: AbstractSession, nodeid: ua.NodeId) -> None:
+        if not isinstance(nodeid, ua.NodeId):
+            require_nodeid(nodeid, "nodeid")
         self.session: AbstractSession = session
         self.nodeid: ua.NodeId = nodeid
         self.basenodeid: ua.NodeId | None = None
@@ -448,6 +450,7 @@ class Node:
         includesubtypes = If true subtypes of the reference (ref) are also included
         result_mask = define what results information are requested
         """
+        require_nodeid(refs, "refs")
         desc = ua.BrowseDescription()
         desc.BrowseDirection = direction
         desc.ReferenceTypeId = refs
@@ -553,44 +556,23 @@ class Node:
             return Node(self.session, refs[0].NodeId)
         return None
 
-    async def get_child(self, bname: ua.QualifiedName) -> Node:
+    async def get_child(self, path: ua.RelativePath) -> Node:
         """
-        get the child with the given browse name, following hierarchical references
+        Get the node a relative path from this node leads to; a direct child is a path of one element.
+        Raises `ua.UaStatusCodeError` (BadNoMatch) when no node matches.
         """
-        return await self.get_descendant(ua.RelativePath.from_browse_names([bname]))
-
-    async def get_descendant(self, path: ua.RelativePath) -> Node:
-        """
-        get the first node reached from this node by a relative path
-        """
-        nodes = await self.translate_path(path)
-        return nodes[0]
-
-    async def translate_path(self, path: ua.RelativePath) -> list[Node]:
-        """
-        get all nodes reached from this node by a relative path
-        """
-        results = await self.session.translate_browsepaths_to_nodeids([self._browse_path(path)])
-        result = results[0]
+        if not isinstance(path, ua.RelativePath):
+            raise TypeError(
+                f"get_child takes a ua.RelativePath, got {type(path).__name__}: "
+                "use get_child_from_string or ua.RelativePath.from_browse_names"
+            )
+        bpath = ua.BrowsePath(StartingNode=self.nodeid, RelativePath=path)
+        [result] = await self.session.translate_browsepaths_to_nodeids([bpath])
         result.StatusCode.check()
-        return [Node(self.session, target.TargetId) for target in result.Targets]
+        return Node(self.session, result.Targets[0].TargetId)
 
-    async def get_children_by_path(self, paths: Iterable[ua.RelativePath]) -> list[list[Node] | ua.UaStatusCodeError]:
-        """
-        Get, for each relative path, all nodes reached from this node,
-        or a `UaStatusCodeError` object for a path that cannot be resolved.
-        """
-        bpaths = [self._browse_path(path) for path in paths]
-        results = await self.session.translate_browsepaths_to_nodeids(bpaths)
-        return [self._path_targets_or_error(result) for result in results]
-
-    def _path_targets_or_error(self, result: ua.BrowsePathResult) -> list[Node] | ua.UaStatusCodeError:
-        if not result.StatusCode.is_good():
-            return ua.UaStatusCodeError(result.StatusCode.value)
-        return [Node(self.session, target.TargetId) for target in result.Targets]
-
-    def _browse_path(self, path: ua.RelativePath) -> ua.BrowsePath:
-        return ua.BrowsePath(StartingNode=self.nodeid, RelativePath=path)
+    async def get_child_from_string(self, path: str) -> Node:
+        return await self.get_child(ua.RelativePath.from_string(path))
 
     async def read_raw_history(
         self,
@@ -764,6 +746,7 @@ class Node:
         """
         Delete given node's references from address space
         """
+        require_nodeid(target, "target")
         known_refs = await self.get_references(reftype, includesubtypes=False)
         for r in known_refs:
             if r.NodeId == target and r.IsForward == forward:
@@ -784,6 +767,8 @@ class Node:
         """
         Add reference to node
         """
+        require_nodeid(target, "target")
+        require_nodeid(reftype, "reftype")
         aitem = ua.AddReferencesItem()
         aitem.SourceNodeId = self.nodeid
         aitem.TargetNodeId = target
