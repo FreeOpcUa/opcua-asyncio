@@ -557,6 +557,18 @@ async def test_xml_expanded_nodeid_array(opc, tmpdir):
     await opc.opc.delete_nodes([o])
 
 
+async def test_xml_expanded_nodeid_in_namespace_zero(opc, tmpdir):
+    # ns=0 is always in the export namespace table
+    o = await opc.opc.nodes.objects.add_variable(
+        2, "xmlexpandednodeid_ns0", ua.ExpandedNodeId(70000, 0, None, "urn://testxml", 1)
+    )
+    o2 = await _test_xml_var_type(opc, tmpdir, o, "expanded_nodeid_ns0")
+    # ExpandedNodeId equality ignores NamespaceUri and ServerIndex, so check them
+    val = await o2.read_value()
+    assert (val.NamespaceUri, val.ServerIndex) == ("urn://testxml", 1)
+    await opc.opc.delete_nodes([o2])
+
+
 async def test_xml_bytestring(opc, tmpdir):
     o = await opc.opc.nodes.objects.add_variable(2, "xmlltext", b"mytext", ua.VariantType.ByteString)
     await _test_xml_var_type(opc, tmpdir, o, "bytestring")
