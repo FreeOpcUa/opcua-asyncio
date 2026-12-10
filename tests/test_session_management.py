@@ -152,6 +152,21 @@ async def test_failed_creation_does_not_register_session(managed_client: tuple[U
     assert client.sessions == ()
 
 
+async def test_no_security_create_session_keeps_null_server_certificate(server) -> None:
+    client = Client(server.endpoint.geturl())
+    await client.connect_sessionless()
+    try:
+        params = ua.CreateSessionParameters()
+        params.EndpointUrl = client.server_url.geturl()
+        session = await client.uaclient.create_session_object(params)
+        result = session.create_session_result
+        assert result is not None
+        assert result.ServerCertificate is None
+        await session.close_session(True)
+    finally:
+        await client.disconnect()
+
+
 async def test_close_all_continues_after_failure_and_drains_tasks(managed_client: tuple[UaClient, list]) -> None:
     client, _ = managed_client
     first = await client.create_session_object(ua.CreateSessionParameters())

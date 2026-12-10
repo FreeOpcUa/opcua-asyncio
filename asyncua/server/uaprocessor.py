@@ -283,7 +283,8 @@ class UaProcessor:
             self._session_watchdog_task = asyncio.create_task(self._session_watchdog_loop(self.session.session_timeout))
             response = ua.CreateSessionResponse()
             response.Parameters = sessiondata
-            response.Parameters.ServerCertificate = self._connection.security_policy.host_certificate
+            if self._connection.security_policy.host_certificate:
+                response.Parameters.ServerCertificate = self._connection.security_policy.host_certificate
             data = b""
             if self._connection.security_policy.peer_certificate is not None:
                 data += self._connection.security_policy.peer_certificate
