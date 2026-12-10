@@ -1031,6 +1031,15 @@ async def test_use_namespace(opc):
     await opc.opc.delete_nodes([myvar])
 
 
+@pytest.mark.parametrize("method", ["2:ServerMethod", ua.QualifiedName("ServerMethod", 2), "node"])
+async def test_call_method_rejects_a_2x_method(opc, method):
+    o = opc.opc.nodes.objects
+    if method == "node":
+        method = await o.get_child_from_string("2:ServerMethod")
+    with pytest.raises(TypeError, match="get_child_from_string"):
+        await o.call_method(method, 2.1)
+
+
 async def test_method(opc):
     o = opc.opc.nodes.objects
     m = await o.get_child_from_string("2:ServerMethod")
