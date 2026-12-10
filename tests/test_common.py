@@ -775,6 +775,12 @@ async def test_add_method_declares_arguments(opc):
     await opc.opc.delete_nodes([method])
 
 
+@pytest.mark.parametrize("path", ["0:Server", ["0:Server"], ua.QualifiedName("Server", 0)])
+async def test_get_child_rejects_a_2x_path(opc, path):
+    with pytest.raises(TypeError, match="get_child_from_string"):
+        await opc.opc.nodes.objects.get_child(path)
+
+
 async def test_get_child_by_path(opc):
     objects = opc.opc.nodes.objects
     folder = await objects.add_folder(3, "DescendantFolder")
