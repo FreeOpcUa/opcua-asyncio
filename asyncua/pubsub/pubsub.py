@@ -16,10 +16,15 @@ from ..common.utils import Buffer
 from ..ua import NodeIds, PubSubConfigurationDataType, String
 from ..ua.ua_binary import extensionobject_from_binary, to_binary
 from ..ua.uaerrors import BadInvalidArgument, UaError
-from ..ua.uaprotocol_auto import PubSubState, UABinaryFileDataType
+from ..ua.uaprotocol_auto import (
+    PublishedDataSetDataType,
+    PublishedEventsDataType,
+    PubSubState,
+    UABinaryFileDataType,
+)
 from ..ua.uatypes import QualifiedName, Variant
 from .connection import PubSubConnection
-from .dataset import PublishedDataItems, PublishedDataSet
+from .dataset import PublishedDataItems, PublishedDataSet, PublishedEvents
 from .information_model import PubSubInformationModel
 
 if TYPE_CHECKING:
@@ -36,22 +41,29 @@ class PubSub(PubSubInformationModel):
     def __init__(self, cfg: PubSubConfigurationDataType | None = None, server: Server | None = None) -> None:
         super().__init__()
         self._running = False
-        self._pds: list[PublishedDataSet | PublishedDataItems] = []
+        self._pds: list[PublishedDataSet | PublishedDataItems | PublishedEvents] = []
         self._con: list[PubSubConnection] = []
         self._enabled = False
         self._server = server
         self._node = None
         if cfg is not None:
-            self._pds = [PublishedDataSet(pds) for pds in cfg.PublishedDataSets]
+            self._pds = [self._wrap_dataset(pds) for pds in cfg.PublishedDataSets]
             self._con = [PubSubConnection(c) for c in cfg.Connections]
         for con in self._con:
             con.set_if(self)
+
+    def _wrap_dataset(self, config: PublishedDataSetDataType) -> PublishedDataSet | PublishedEvents:
+        if isinstance(config.DataSetSource, PublishedEventsDataType):
+            if self._server is None:
+                raise UaError("Published event DataSets require an initialized Server")
+            return PublishedEvents(config, self._server)
+        return PublishedDataSet(config)
 
     @classmethod
     def new(
         cls,
         connections: list[PubSubConnection] | None = None,
-        datasets: list[PublishedDataSet | PublishedDataItems] | None = None,
+        datasets: list[PublishedDataSet | PublishedDataItems | PublishedEvents] | None = None,
     ) -> Self:
         o = cls()
         if connections is not None:
@@ -90,7 +102,7 @@ class PubSub(PubSubInformationModel):
             self._enabled,
         )
 
-    async def add_published_dataset(self, pds: PublishedDataSet | PublishedDataItems) -> None:
+    async def add_published_dataset(self, pds: PublishedDataSet | PublishedDataItems | PublishedEvents) -> None:
         self._pds.append(pds)
         if self._node is not None and self._server is not None:
             await pds._init_information_model(self._node, self._server)
@@ -105,7 +117,9 @@ class PubSub(PubSubInformationModel):
         print([c._cfg.Name for c in self._con])
         return next((c for c in self._con if c._cfg.Name == name), None)
 
-    def get_published_dataset(self, name: String | None) -> PublishedDataSet | PublishedDataItems | None:
+    def get_published_dataset(
+        self, name: String | None
+    ) -> PublishedDataSet | PublishedDataItems | PublishedEvents | None:
         return next((pds for pds in self._pds if pds.get_name() == name), None)
 
     async def remove_published_dataset(self, name: String | None) -> None:
@@ -128,11 +142,25 @@ class PubSub(PubSubInformationModel):
         """
         Starts the pubsub applications. All writer and reader will publish and subscribe message from now on.
         """
-        if not self._running:
-            self._enabled = True
-            await self._set_state(PubSubState.Operational)
-            await asyncio.wait([asyncio.create_task(t.start()) for t in self._con])
+        if self._running:
+            return
+        self._enabled = True
+        await self._set_state(PubSubState.Operational)
+        try:
+            for dataset in self._pds:
+                if isinstance(dataset, PublishedEvents):
+                    await dataset.start()
+            await asyncio.gather(*(connection.start() for connection in self._con))
             self._running = True
+        except BaseException:
+            await asyncio.gather(*(connection.stop() for connection in self._con), return_exceptions=True)
+            await asyncio.gather(
+                *(dataset.stop() for dataset in self._pds if isinstance(dataset, PublishedEvents)),
+                return_exceptions=True,
+            )
+            self._enabled = False
+            await self._set_state(PubSubState.Error)
+            raise
 
     async def stop(self) -> None:
         """
@@ -141,7 +169,8 @@ class PubSub(PubSubInformationModel):
         if self._running:
             self._enabled = False
             await self._set_state(PubSubState.Disabled)
-            await asyncio.wait([asyncio.create_task(t.stop()) for t in self._con])
+            await asyncio.gather(*(connection.stop() for connection in self._con))
+            await asyncio.gather(*(dataset.stop() for dataset in self._pds if isinstance(dataset, PublishedEvents)))
             self._running = False
 
     async def __aenter__(self) -> None:
@@ -170,7 +199,7 @@ class PubSub(PubSubInformationModel):
                 self._con.clear()
                 self._enabled = cfg.Enabled
                 for ds in cfg.PublishedDataSets:
-                    await self.add_published_dataset(PublishedDataSet(ds))
+                    await self.add_published_dataset(self._wrap_dataset(ds))
                 for con in cfg.Connections:
                     await self.add_connection(PubSubConnection(con))
                 return

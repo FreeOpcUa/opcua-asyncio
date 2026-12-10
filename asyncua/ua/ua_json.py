@@ -12,7 +12,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum, IntEnum, IntFlag
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast, get_args, get_origin
 
 from . import uatypes
 from .status_codes import StatusCodes
@@ -91,22 +91,75 @@ def _builtin_classes() -> dict[type, VariantType]:
 _BUILTIN_BY_CLASS = _builtin_classes()
 
 
-def _resolve_annotation(annotation: str) -> tuple[bool, str]:
+def _normalize_annotation(annotation: str) -> tuple[bool, bool, str]:
     annotation = annotation.strip()
     while len(annotation) >= 2 and annotation[0] == annotation[-1] and annotation[0] in "'\"":
         annotation = annotation[1:-1].strip()
-    is_list = annotation.startswith("list[") and annotation.endswith("]")
+    optional = False
+    if annotation.endswith("| None"):
+        annotation = annotation[: -len("| None")].strip()
+        optional = True
+    for wrapper in ("typing.Optional[", "Optional[", "ua.Nullable[", "Nullable["):
+        if annotation.startswith(wrapper) and annotation.endswith("]"):
+            annotation = annotation[len(wrapper) : -1].strip()
+            optional = True
+            break
+    is_list = annotation.startswith(("list[", "typing.List[", "List[")) and annotation.endswith("]")
     if is_list:
-        annotation = annotation[5:-1].strip()
-    for wrapper in ("ua.Nullable[", "Nullable[", "ua.AllowSubtypes[", "AllowSubtypes["):
+        annotation = annotation[annotation.index("[") + 1 : -1].strip()
+    for wrapper in ("ua.AllowSubtypes[", "AllowSubtypes["):
         if annotation.startswith(wrapper) and annotation.endswith("]"):
             annotation = annotation[len(wrapper) : -1].strip()
             break
     annotation = annotation.removeprefix("ua.")
-    match = re.fullmatch(r"(?P<name>\w+)(?:\s*\|\s*None)?", annotation)
+    match = re.fullmatch(r"(?P<name>\w+)", annotation)
     if match is None:
         raise UaError(f"Unsupported annotation for JSON encoding: {annotation}")
-    return is_list, match.group("name")
+    return is_list, optional, match.group("name")
+
+
+def _resolve_annotation(annotation: str) -> tuple[bool, str]:
+    is_list, _, name = _normalize_annotation(annotation)
+    return is_list, name
+
+
+def _is_optional_annotation(annotation: str) -> bool:
+    return _normalize_annotation(annotation)[1]
+
+
+def _optional_structure_fields(cls: type[Any]) -> list[dataclasses.Field[Any]]:
+    fields = dataclasses.fields(cls)
+    if not any(fld.name == "Encoding" for fld in fields):
+        return []
+    return [fld for fld in fields if fld.name != "Encoding" and _is_optional_annotation(str(fld.type))]
+
+
+def _union_fields(cls: type[Any]) -> list[str]:
+    names = getattr(cls, "_union_fields", None)
+    if names is not None:
+        return list(names)
+    return [name for name, value in vars(cls).items() if isinstance(value, property)]
+
+
+def _default_for_annotation(annotation: str) -> Any:
+    is_list, name = _resolve_annotation(annotation)
+    if is_list:
+        return []
+    cls = _resolve_type(name)
+    if cls is None:
+        raise UaError(f"Unknown type for optional UA field: {name}")
+    if cls is datetime:
+        return MIN_DATETIME
+    if cls is uuid.UUID:
+        return uuid.UUID(int=0)
+    if isinstance(cls, type) and issubclass(cls, IntFlag):
+        return cls(0)
+    if isinstance(cls, type) and issubclass(cls, IntEnum):
+        return next(iter(cls))
+    try:
+        return cls()
+    except (TypeError, ValueError) as exc:
+        raise UaError(f"Cannot determine default value for optional UA field type {name}") from exc
 
 
 def _resolve_type(name: str) -> type | None:
@@ -422,21 +475,80 @@ class JsonEncoder:
         return body
 
     def encode_structure(self, obj: Any) -> dict[str, Any]:
+        from .uatypes import UaUnion
+
+        if isinstance(obj, UaUnion):
+            return self._encode_union(obj)
+        fields = dataclasses.fields(obj)
+        optional_fields = _optional_structure_fields(type(obj))
+        optional_names = {fld.name for fld in optional_fields}
+        field_names = {fld.name for fld in fields}
+        if optional_fields and field_names & {"UaType", "UaTypeId", "EncodingMask"}:
+            raise UaError("UA structure field name conflicts with a reserved JSON encoding field")
+        if len(optional_fields) > 32:
+            raise UaError("UA structure has more optional fields than EncodingMask can represent")
         result: dict[str, Any] = {}
-        for fld in dataclasses.fields(obj):
+        if optional_fields and self.ctx.is_compact:
+            mask = sum(1 << index for index, fld in enumerate(optional_fields) if getattr(obj, fld.name) is not None)
+            result["EncodingMask"] = mask
+        for fld in fields:
             if fld.name == "Encoding" or (not fld.init and fld.name != "Value"):
                 continue
             value = getattr(obj, fld.name)
             if _is_null_datetime(value):
                 value = None
             if value is None:
-                if not self.ctx.is_compact:
+                if fld.name not in optional_names and not self.ctx.is_compact:
                     result[fld.name] = None
                 continue
-            if self.ctx.is_compact and _is_default(value, fld):
-                continue
+            if self.ctx.is_compact:
+                is_default = (
+                    value == _default_for_annotation(str(fld.type))
+                    if fld.name in optional_names
+                    else _is_default(value, fld)
+                )
+                if is_default:
+                    continue
             result[fld.name] = self.encode_field(str(fld.type), value)
         return result
+
+    def _encode_union(self, obj: Any) -> dict[str, Any]:
+        fields = _union_fields(type(obj))
+        if "SwitchField" in fields:
+            raise UaError("UA union field name conflicts with reserved JSON field SwitchField")
+        types = getattr(type(obj), "_union_types", [])
+        switch = int(getattr(obj, "Encoding", 0))
+        if switch == 0:
+            if getattr(obj, "Value", None) is not None:
+                raise UaError("Empty UA union cannot contain a value")
+            return {}
+        if switch < 1 or switch > len(fields) or switch > len(types):
+            raise UaError(f"Invalid UA union SwitchField: {switch}")
+        name = fields[switch - 1]
+        value = getattr(obj, name)
+        if value is None:
+            raise UaError("Selected UA union field cannot be null")
+        result: dict[str, Any] = {}
+        if self.ctx.is_compact:
+            result["SwitchField"] = switch
+        result[name] = self._encode_value_for_type(types[switch - 1], value)
+        return result
+
+    def _encode_value_for_type(self, value_type: Any, value: Any) -> Any:
+        origin = get_origin(value_type)
+        if origin is list:
+            item_type = get_args(value_type)[0]
+            return [self._encode_value_for_type(item_type, item) for item in value]
+        variant_type = _BUILTIN_BY_CLASS.get(value_type)
+        if variant_type is not None:
+            return self.encode_builtin(variant_type, value)
+        if isinstance(value_type, type) and issubclass(value_type, IntFlag):
+            return int(value)
+        if isinstance(value_type, type) and issubclass(value_type, IntEnum):
+            return self._encode_enum(value_type, value)
+        if isinstance(value_type, type) and dataclasses.is_dataclass(value_type):
+            return self.encode_structure(value)
+        raise UaError(f"Cannot JSON encode union field type {value_type}")
 
     def encode_field(self, annotation: str, value: Any) -> Any:
         is_list, name = _resolve_annotation(annotation)
@@ -677,12 +789,95 @@ class JsonDecoder:
         return self.decode_structure(cls, body if body is not None else obj)
 
     def decode_structure(self, cls: type, obj: dict[str, Any]) -> Any:
+        from .uatypes import UaUnion
+
+        if not isinstance(obj, dict):
+            raise UaError(f"Expected a JSON object for UA structure {cls.__name__}")
+        if issubclass(cls, UaUnion):
+            return self._decode_union(cls, obj)
+        optional_fields = _optional_structure_fields(cls)
+        if len(optional_fields) > 32:
+            raise UaError("UA structure has more optional fields than EncodingMask can represent")
+        optional_mask = 0
+        if optional_fields:
+            if self.ctx.is_compact:
+                mask = obj.get("EncodingMask")
+                if isinstance(mask, bool) or not isinstance(mask, int) or mask < 0 or mask > 0xFFFFFFFF:
+                    raise UaError("Compact UA structure with optional fields requires a UInt32 EncodingMask")
+                if mask >> len(optional_fields):
+                    raise UaError("EncodingMask sets bits for undefined optional fields")
+                optional_mask = mask
+                for index, fld in enumerate(optional_fields):
+                    if fld.name in obj and not mask & (1 << index):
+                        raise UaError(f"Optional field {fld.name} is present but its EncodingMask bit is clear")
+            else:
+                if "EncodingMask" in obj:
+                    raise UaError("EncodingMask is not allowed in VerboseEncoding")
+                optional_mask = sum(1 << index for index, fld in enumerate(optional_fields) if fld.name in obj)
+        optional_indexes = {fld.name: index for index, fld in enumerate(optional_fields)}
         kwargs: dict[str, Any] = {}
-        for fld in dataclasses.fields(cls):
-            if not fld.init or fld.name not in obj:
+        for fld in dataclasses.fields(cast(Any, cls)):
+            if not fld.init or fld.name == "Encoding":
+                continue
+            if fld.name in optional_indexes:
+                index = optional_indexes[fld.name]
+                if not optional_mask & (1 << index):
+                    kwargs[fld.name] = None
+                    continue
+                if fld.name not in obj:
+                    kwargs[fld.name] = _default_for_annotation(str(fld.type))
+                    continue
+            if fld.name not in obj:
                 continue
             kwargs[fld.name] = self.decode_field(str(fld.type), obj[fld.name])
         return cls(**kwargs)
+
+    def _decode_union(self, cls: type, obj: dict[str, Any]) -> Any:
+        fields = _union_fields(cls)
+        if "SwitchField" in fields:
+            raise UaError("UA union field name conflicts with reserved JSON field SwitchField")
+        types = getattr(cls, "_union_types", [])
+        if self.ctx.is_compact:
+            if not obj:
+                return cls()
+            switch = obj.get("SwitchField")
+            if isinstance(switch, bool) or not isinstance(switch, int) or switch < 1 or switch > len(fields):
+                raise UaError("Compact UA union requires a valid SwitchField")
+            name = fields[switch - 1]
+            if set(obj) != {"SwitchField", name}:
+                raise UaError("Compact UA union fields do not match SwitchField")
+        else:
+            names = set(obj)
+            if "SwitchField" in names or not names <= set(fields) or len(names) > 1:
+                raise UaError("Verbose UA union must contain at most one union field and no SwitchField")
+            if not names:
+                return cls()
+            name = next(iter(names))
+            switch = fields.index(name) + 1
+        if switch > len(types):
+            raise UaError(f"No UA union type is registered for SwitchField {switch}")
+        value = self._decode_value_for_type(types[switch - 1], obj[name])
+        result = cls()
+        setattr(result, name, value)
+        return result
+
+    def _decode_value_for_type(self, value_type: Any, obj: Any) -> Any:
+        origin = get_origin(value_type)
+        if origin is list:
+            item_type = get_args(value_type)[0]
+            if not isinstance(obj, list):
+                raise UaError("Expected a JSON array for UA union field")
+            return [self._decode_value_for_type(item_type, item) for item in obj]
+        variant_type = _BUILTIN_BY_CLASS.get(value_type)
+        if variant_type is not None:
+            return self.decode_builtin(variant_type, obj)
+        if isinstance(value_type, type) and issubclass(value_type, IntFlag):
+            return value_type(int(obj))
+        if isinstance(value_type, type) and issubclass(value_type, IntEnum):
+            return value_type(_decode_enum_value(obj))
+        if isinstance(value_type, type) and dataclasses.is_dataclass(value_type):
+            return self.decode_structure(value_type, obj)
+        raise UaError(f"Cannot JSON decode union field type {value_type}")
 
     def decode_field(self, annotation: str, obj: Any) -> Any:
         is_list, name = _resolve_annotation(annotation)
