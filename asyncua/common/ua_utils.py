@@ -331,3 +331,12 @@ def copy_dataclass_attr(dc_source: Any, dc_dest: Any) -> None:
     common_params = set(f.name for f in fields(dc_source)) & set(f.name for f in fields(dc_dest))
     for c in common_params:
         setattr(dc_dest, c, getattr(dc_source, c))
+
+
+def require_type(value: object, expected: type, name: str, hint: str) -> None:
+    if not isinstance(value, expected):
+        raise TypeError(f"{name} must be of type {expected.__name__}, got {type(value).__name__}: {hint}")
+
+
+def require_nodeid(value: object, name: str) -> None:
+    require_type(value, ua.NodeId, name, "use ua.NodeIds.X, ua.NodeId(...), ua.NodeId.from_string(text) or node.nodeid")

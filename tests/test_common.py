@@ -775,6 +775,14 @@ async def test_add_method_declares_arguments(opc):
     await opc.opc.delete_nodes([method])
 
 
+@pytest.mark.parametrize("nodeid", ["ns=0;i=85", 85, "node"])
+async def test_get_node_rejects_a_2x_nodeid(opc, nodeid):
+    if nodeid == "node":
+        nodeid = opc.opc.nodes.objects
+    with pytest.raises(TypeError, match="from_string"):
+        opc.opc.get_node(nodeid)
+
+
 @pytest.mark.parametrize("path", ["0:Server", ["0:Server"], ua.QualifiedName("Server", 0)])
 async def test_get_child_rejects_a_2x_path(opc, path):
     with pytest.raises(TypeError, match="get_child_from_string"):
