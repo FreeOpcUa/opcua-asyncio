@@ -316,6 +316,13 @@ async def test_translate_browsepaths(server, client: Client):
     assert len(results2[0].Targets) == 0
 
 
+async def test_translate_browsepaths_rejects_2x_arguments(server, client):
+    with pytest.raises(TypeError, match="RelativePath"):
+        await client.translate_browsepaths(ua.NodeIds.Server, ["/0:ServiceLevel"])
+    with pytest.raises(TypeError, match="from_string"):
+        await client.translate_browsepaths(client.nodes.server, [ua.RelativePath.from_string("/0:ServiceLevel")])
+
+
 async def test_translate_browsepaths_empty_relative_path(server, client: Client):
     server_node = await client.nodes.objects.get_child_from_string("0:Server")
     empty = ua.RelativePath(Elements=[])

@@ -27,7 +27,7 @@ from ..common.shortcuts import Shortcuts
 from ..common.structures import StructGenerator, load_enums, load_type_definitions
 from ..common.structures104 import load_data_type_definitions
 from ..common.subscription import Subscription, SubscriptionHandler
-from ..common.ua_utils import copy_dataclass_attr
+from ..common.ua_utils import copy_dataclass_attr, require_nodeid, require_type
 from ..common.utils import ServiceError, create_nonce
 from ..common.xmlexporter import XmlExporter
 from ..common.xmlimporter import XmlImporter
@@ -1621,5 +1621,8 @@ class Client:
     async def translate_browsepaths(
         self, starting_node: ua.NodeId, relative_paths: Sequence[ua.RelativePath]
     ) -> list[ua.BrowsePathResult]:
+        require_nodeid(starting_node, "starting_node")
+        for path in relative_paths:
+            require_type(path, ua.RelativePath, "relative path", "use ua.RelativePath.from_string(text)")
         bpaths = [ua.BrowsePath(StartingNode=starting_node, RelativePath=path) for path in relative_paths]
         return await self.uaclient.translate_browsepaths_to_nodeids(bpaths)
