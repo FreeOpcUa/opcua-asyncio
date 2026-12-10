@@ -1314,6 +1314,11 @@ class Client:
         :param handler: Optional callback handler. If None, iterator mode.
         :param queue_maxsize: Iterator-mode queue bound (default 1000).
         """
+        if not isinstance(period, int | float):
+            raise TypeError(
+                f"period must be a number of milliseconds, got {type(period).__name__}: "
+                "use create_subscription_with_params for ua.CreateSubscriptionParameters"
+            )
         params = ua.CreateSubscriptionParameters()
         params.RequestedPublishingInterval = period
         params.RequestedLifetimeCount = 10000

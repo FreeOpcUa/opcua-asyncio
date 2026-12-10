@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from asyncua import ua
 from asyncua.client.ua_session import UaSession
-from asyncua.common.ua_utils import copy_dataclass_attr
+from asyncua.common.ua_utils import copy_dataclass_attr, require_type
 from asyncua.common.utils import ServiceError
 from asyncua.observer import SubscriptionEvent
 from asyncua.ua.uaerrors import BadMessageNotAvailable
@@ -672,6 +672,9 @@ class Subscription:
         monitoring: ua.MonitoringMode = ua.MonitoringMode.Reporting,
         sampling_interval: float = 0.0,
     ) -> int:
+        require_type(
+            node, Node, "node", "pass one Node, or a list to subscribe_data_change_many or deadband_monitor_many"
+        )
         result = (await self._subscribe_many([node], attr, mfilter, queuesize, monitoring, sampling_interval))[0]
         if isinstance(result, ua.UaStatusCodeError):
             raise result
@@ -785,6 +788,7 @@ class Subscription:
         Delete the monitored item of a handle returned while subscribing; raise `UaStatusCodeError` on failure.
         Deleting the subscription deletes its monitored items too.
         """
+        require_type(handle, int, "handle", "pass one handle, or a list to unsubscribe_many")
         (await self.unsubscribe_many([handle]))[0].check()
 
     async def unsubscribe_many(self, handles: Sequence[int | ua.UaStatusCodeError]) -> list[ua.StatusCode]:

@@ -611,6 +611,11 @@ class Server:
         """
         Create a subscription; without a handler, iterate the subscription to receive its notifications.
         """
+        if not isinstance(period, int | float):
+            raise TypeError(
+                f"period must be a number of milliseconds, got {type(period).__name__}: "
+                "use create_subscription_with_params for ua.CreateSubscriptionParameters"
+            )
         params = ua.CreateSubscriptionParameters()
         params.RequestedPublishingInterval = period
         params.RequestedLifetimeCount = 3000
