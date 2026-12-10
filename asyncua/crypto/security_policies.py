@@ -32,6 +32,12 @@ def _required(holder: _T | None, name: str) -> _T:
     return holder
 
 
+def _optional_der_from_x509(cert: x509.Certificate | None) -> bytes | None:
+    if cert is None:
+        return None
+    return uacrypto.der_from_x509(cert)
+
+
 def _peer_certificate(peer_cert: bytes | x509.Certificate | None) -> x509.Certificate:
     if isinstance(peer_cert, bytes):
         peer_cert = uacrypto.x509_from_der(peer_cert)
@@ -587,8 +593,8 @@ class SecurityPolicyNone(SecurityPolicy):
         self.asymmetric_cryptography = CryptographyNone()
         self.symmetric_cryptography = CryptographyNone()
         self.Mode = mode
-        self.peer_certificate = uacrypto.der_from_x509(peer_cert)
-        self.host_certificate = uacrypto.der_from_x509(host_cert)
+        self.peer_certificate = _optional_der_from_x509(peer_cert)
+        self.host_certificate = _optional_der_from_x509(host_cert)
         host_cert_chain = host_cert_chain or []
         self.host_certificate_chain = [uacrypto.der_from_x509(cert) for cert in host_cert_chain]
         self.permissions = permission_ruleset
@@ -664,8 +670,8 @@ class SecurityPolicyAes128Sha256RsaOaep(SecurityPolicy):
         self.asymmetric_cryptography.Decryptor = DecryptorRsa(rsa_privkey, uacrypto.decrypt_rsa_oaep, 42)
         self.symmetric_cryptography = Cryptography(mode)
         self.Mode = mode
-        self.peer_certificate = uacrypto.der_from_x509(peer_cert)
-        self.host_certificate = uacrypto.der_from_x509(host_cert)
+        self.peer_certificate = _optional_der_from_x509(peer_cert)
+        self.host_certificate = _optional_der_from_x509(host_cert)
         host_cert_chain = host_cert_chain or []
         self.host_certificate_chain = [uacrypto.der_from_x509(cert) for cert in host_cert_chain]
         self.permissions = permission_ruleset
@@ -755,8 +761,8 @@ class SecurityPolicyAes256Sha256RsaPss(SecurityPolicy):
         self.asymmetric_cryptography.Decryptor = DecryptorRsa(rsa_privkey, uacrypto.decrypt_rsa_oaep_sha256, 66)
         self.symmetric_cryptography = Cryptography(mode)
         self.Mode = mode
-        self.peer_certificate = uacrypto.der_from_x509(peer_cert)
-        self.host_certificate = uacrypto.der_from_x509(host_cert)
+        self.peer_certificate = _optional_der_from_x509(peer_cert)
+        self.host_certificate = _optional_der_from_x509(host_cert)
         host_cert_chain = host_cert_chain or []
         self.host_certificate_chain = [uacrypto.der_from_x509(cert) for cert in host_cert_chain]
         self.permissions = permission_ruleset
@@ -854,8 +860,8 @@ class SecurityPolicyBasic128Rsa15(SecurityPolicy):
         self.asymmetric_cryptography.Decryptor = DecryptorRsa(rsa_privkey, uacrypto.decrypt_rsa15, 11)
         self.symmetric_cryptography = Cryptography(mode)
         self.Mode = mode
-        self.peer_certificate = uacrypto.der_from_x509(peer_cert)
-        self.host_certificate = uacrypto.der_from_x509(host_cert)
+        self.peer_certificate = _optional_der_from_x509(peer_cert)
+        self.host_certificate = _optional_der_from_x509(host_cert)
         host_cert_chain = host_cert_chain or []
         self.host_certificate_chain = [uacrypto.der_from_x509(cert) for cert in host_cert_chain]
         self.permissions = permission_ruleset
@@ -951,8 +957,8 @@ class SecurityPolicyBasic256(SecurityPolicy):
         self.asymmetric_cryptography.Decryptor = DecryptorRsa(rsa_privkey, uacrypto.decrypt_rsa_oaep, 42)
         self.symmetric_cryptography = Cryptography(mode)
         self.Mode = mode
-        self.peer_certificate = uacrypto.der_from_x509(peer_cert)
-        self.host_certificate = uacrypto.der_from_x509(host_cert)
+        self.peer_certificate = _optional_der_from_x509(peer_cert)
+        self.host_certificate = _optional_der_from_x509(host_cert)
         host_cert_chain = host_cert_chain or []
         self.host_certificate_chain = [uacrypto.der_from_x509(cert) for cert in host_cert_chain]
         self.permissions = permission_ruleset
@@ -1046,8 +1052,8 @@ class SecurityPolicyBasic256Sha256(SecurityPolicy):
         self.asymmetric_cryptography.Decryptor = DecryptorRsa(rsa_privkey, uacrypto.decrypt_rsa_oaep, 42)
         self.symmetric_cryptography = Cryptography(mode)
         self.Mode = mode
-        self.peer_certificate = uacrypto.der_from_x509(peer_cert)
-        self.host_certificate = uacrypto.der_from_x509(host_cert)
+        self.peer_certificate = _optional_der_from_x509(peer_cert)
+        self.host_certificate = _optional_der_from_x509(host_cert)
         host_cert_chain = host_cert_chain or []
         self.host_certificate_chain = [uacrypto.der_from_x509(cert) for cert in host_cert_chain]
         self.permissions = permission_ruleset

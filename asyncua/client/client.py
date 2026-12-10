@@ -822,7 +822,7 @@ class Client:
         self.security_policy.asymmetric_cryptography.verify(data, response.ServerSignature.Signature or b"")
         self._server_nonce = response.ServerNonce
         server_certificate = None
-        if response.ServerCertificate is not None:
+        if response.ServerCertificate:
             server_certificate = _first_cert_from_chain(response.ServerCertificate)
         if not self.security_policy.peer_certificate:
             self.security_policy.peer_certificate = server_certificate

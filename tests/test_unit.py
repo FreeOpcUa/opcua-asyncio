@@ -2477,3 +2477,24 @@ async def test_subscription_requests_before_creation_raise_ua_error() -> None:
     sub = Subscription(None, ua.CreateSubscriptionParameters())
     with pytest.raises(ua.UaError, match="not created"):
         await sub.create_monitored_items([])
+
+
+def test_security_policy_missing_certificates_stay_none() -> None:
+    policy_none = SecurityPolicyNone()
+    assert policy_none.peer_certificate is None
+    assert policy_none.host_certificate is None
+
+    policy_empty_peer = SecurityPolicyNone(b"", None)
+    assert policy_empty_peer.peer_certificate is None
+    assert policy_empty_peer.host_certificate is None
+
+    key = cert_gen.generate_private_key()
+    peer_cert = _self_signed_certificate(key)
+    policy_rsa = SecurityPolicyBasic256Sha256(peer_cert, None, key, ua.MessageSecurityMode.Sign)
+    assert policy_rsa.peer_certificate == uacrypto.der_from_x509(peer_cert)
+    assert policy_rsa.host_certificate is None
+
+    response = ua.CreateSessionResponse()
+    response.Parameters.ServerCertificate = policy_none.host_certificate
+    decoded = struct_from_binary(ua.CreateSessionResponse, ua.utils.Buffer(struct_to_binary(response)))
+    assert decoded.Parameters.ServerCertificate is None
