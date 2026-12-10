@@ -12,7 +12,7 @@ from asyncua import ua
 
 from .copy_node_util import _rdesc_from_node, _read_and_copy_attrs
 from .node_factory import make_node
-from .ua_utils import get_node_supertypes, is_child_present
+from .ua_utils import get_node_supertypes, is_child_present, require_type
 
 _logger = logging.getLogger(__name__)
 
@@ -37,6 +37,11 @@ async def instantiate(
     If they exists children of the node type, such as components, variables and
     properties are also instantiated
     """
+    hint = "use ua.NodeId.from_string and ua.QualifiedName.from_string"
+    if nodeid is not None:
+        require_type(nodeid, ua.NodeId, "nodeid", hint)
+    if bname is not None:
+        require_type(bname, ua.QualifiedName, "bname", hint)
     rdesc = await _rdesc_from_node(parent, node_type)
     rdesc.TypeDefinition = node_type.nodeid
     if rdesc.NodeClass in (
