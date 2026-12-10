@@ -2,29 +2,38 @@
 Protocols which are used to decouple components from pubsub
 """
 
-from typing import Protocol
+from typing import Any, Protocol
 
-from ..ua.uaprotocol_auto import PubSubState
-from ..ua.uatypes import Byte, String, UInt16, UInt32, UInt64
-from .dataset import DataSetMeta, DataSetValue, PublishedDataItems, PublishedDataSet
+from ..ua.uaprotocol_auto import DataSetWriterDataType, FieldMetaData, PubSubState, WriterGroupDataType
+from ..ua.uatypes import Byte, String, UInt16, UInt32, UInt64, Variant
+from .dataset import DataSetMeta, DataSetValue, PublishedDataItems, PublishedDataSet, PublishedEvents
+from .json_message import JsonMetaDataMsg
 from .uadp import UadpNetworkMessage
 
 
 class PubSubSender(Protocol):
-    """
-    Implements sending Messages
-    """
-
-    def send_uadp(self, msgs: list[UadpNetworkMessage]) -> None:
-        """
-        Sends a UadpMessage if supported!
-        """
+    def get_publisher_id(self) -> Byte | UInt16 | UInt32 | UInt64 | String:
         raise NotImplementedError
 
-    def get_publisher_id(self) -> Byte | UInt16 | UInt32 | UInt64 | String:
-        """
-        Returns the publisher id for creating messages
-        """
+
+class UadpPubSubSender(PubSubSender, Protocol):
+    def send_uadp(self, msgs: list[UadpNetworkMessage]) -> None:
+        raise NotImplementedError
+
+
+class JsonPubSubSender(PubSubSender, Protocol):
+    async def send_json_data(
+        self,
+        group: WriterGroupDataType,
+        writer: DataSetWriterDataType | None,
+        message: dict[str, Any] | list[Any],
+        promoted_fields: dict[str, tuple[Variant, FieldMetaData]] | None = None,
+    ) -> None:
+        raise NotImplementedError
+
+    async def send_json_metadata(
+        self, group: WriterGroupDataType, writer: DataSetWriterDataType, message: JsonMetaDataMsg
+    ) -> None:
         raise NotImplementedError
 
 
@@ -33,7 +42,9 @@ class IPubSub(Protocol):
     Interface to glue PublishedDataSet and Connection together
     """
 
-    def get_published_dataset(self, name: String | None) -> PublishedDataSet | PublishedDataItems | None:
+    def get_published_dataset(
+        self, name: String | None
+    ) -> PublishedDataSet | PublishedDataItems | PublishedEvents | None:
         raise NotImplementedError
 
 

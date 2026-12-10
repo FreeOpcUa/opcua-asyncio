@@ -6,9 +6,11 @@ over the network
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Any, Self
 
+from ..common.event_objects import PubSubTransportLimitsExceedEvent
 from ..common.instantiate_util import instantiate
 from ..common.methods import uamethod
 from ..common.node import Node
@@ -32,9 +34,30 @@ from ..ua import (
 )
 from ..ua.status_codes import StatusCodes
 from ..ua.uaerrors import UaError, UaStatusCodeError
-from ..ua.uaprotocol_auto import ReaderGroupDataType, WriterGroupDataType
+from ..ua.uaprotocol_auto import (
+    BrokerConnectionTransportDataType,
+    BrokerTransportQualityOfService,
+    JsonWriterGroupMessageDataType,
+    ReaderGroupDataType,
+    WriterGroupDataType,
+)
+from .json_message import JsonMetaDataMsg, JsonNetworkMsg
+from .mqtt import (
+    MQTT_JSON_PROFILE,
+    TYPE_APPLICATION,
+    TYPE_ENDPOINTS,
+    MqttClient,
+    MqttMessage,
+    MqttSettings,
+    build_topic,
+    metadata_topic,
+    qos_from_broker,
+    reader_data_filter,
+    reader_metadata_filter,
+)
+from .mqtt_json import MqttJsonTransport
 from .protocols import IPubSub, PubSubReceiver
-from .reader import ReaderGroup
+from .reader import DataSetReader, ReaderGroup
 from .uadp import UadpNetworkMessage
 from .udp import OpcUdp, UdpSettings
 from .utils import browse_name
@@ -67,19 +90,94 @@ class PubSubConnection(PubSubInformationModel):
             VariantType.String,
         ]:
             raise UaError(f"No valid publisher_id: {self._cfg.PublisherId}")
-        if self._cfg.TransportProfileUri != UDP_UADP_PROFILE:
+        if self._cfg.TransportProfileUri not in (UDP_UADP_PROFILE, MQTT_JSON_PROFILE):
             raise UaError(f"Not supported PubSub Profile: f{self._cfg.TransportProfileUri}")
-        udp_cfg = UdpSettings.from_cfg(self._cfg)
-        self._network_factory = OpcUdp
-        self._network_settings = udp_cfg
+        self._mqtt_client: MqttClient | None = None
+        self._mqtt_filters: list[str] = []
+        self._network_factory: Any = OpcUdp
+        self._network_settings: Any
+        if self._cfg.TransportProfileUri == MQTT_JSON_PROFILE:
+            url = str(getattr(self._cfg.Address, "Url", "") or MqttSettings.url)
+            transport_settings = self._cfg.TransportSettings
+            self._network_settings = MqttSettings.from_key_value(
+                url,
+                self._cfg.ConnectionProperties,
+                transport_settings if isinstance(transport_settings, BrokerConnectionTransportDataType) else None,
+            )
+        else:
+            self._network_settings = UdpSettings.from_cfg(self._cfg)
         self._writer_groups = [WriterGroup(cfg) for cfg in self._cfg.WriterGroups]
         self._reader_groups = [ReaderGroup(cfg) for cfg in self._cfg.ReaderGroups]
         self._receiver: PubSubReceiver = self
         self._transport: asyncio.DatagramTransport | None = None
         self._protocol: OpcUdp | None = None
+        self._mqtt_transport: MqttJsonTransport | None = None
         self._writer_tasks: asyncio.Future[list[None]] | None = None
         self._reader_tasks = None
         self._nodes: dict[NodeId, Node] = {}
+
+    @staticmethod
+    def _publisher_variant(publisher_id: Byte | UInt16 | UInt32 | UInt64 | String | Variant) -> Variant:
+        if isinstance(publisher_id, Byte):
+            return Variant(publisher_id, VariantType.Byte)
+        if isinstance(publisher_id, UInt16):
+            return Variant(publisher_id, VariantType.UInt16)
+        if isinstance(publisher_id, UInt32):
+            return Variant(publisher_id, VariantType.UInt32)
+        if isinstance(publisher_id, UInt64):
+            return Variant(publisher_id, VariantType.UInt64)
+        if isinstance(publisher_id, int):
+            return Variant(publisher_id, VariantType.UInt32)
+        if isinstance(publisher_id, str) or isinstance(publisher_id, String):
+            return Variant(publisher_id, VariantType.String)
+        if isinstance(publisher_id, Variant):
+            return publisher_id
+        raise UaError(f"No valid publisher_id: {publisher_id}")
+
+    @classmethod
+    def mqtt_json(
+        cls,
+        name: str,
+        publisher_id: Byte | UInt16 | UInt32 | UInt64 | String | Variant,
+        mqtt_client: MqttClient,
+        settings: MqttSettings | None = None,
+        reader_groups: list[ReaderGroup] | None = None,
+        writer_groups: list[WriterGroup] | None = None,
+    ) -> Self:
+        """
+        Creates a JSON over MQTT Connection
+        mqtt_client: any object implementing the MqttClient protocol, it is not created or configured here
+        settings: topic prefix, default QoS and broker address
+        """
+        settings = settings or MqttSettings()
+        cfg = PubSubConnectionDataType(
+            Name=String(name),
+            Enabled=True,
+            PublisherId=cls._publisher_variant(publisher_id),
+            TransportProfileUri=MQTT_JSON_PROFILE,
+            Address=settings.get_address(),
+            ConnectionProperties=settings.get_key_value(),
+            TransportSettings=BrokerConnectionTransportDataType(
+                ResourceUri=settings.resource_uri,
+                AuthenticationProfileUri=settings.authentication_profile_uri,
+            ),
+        )
+        o = cls(cfg)
+        o._mqtt_client = mqtt_client
+        o._network_settings = settings
+        if writer_groups is not None:
+            o._writer_groups = writer_groups
+        if reader_groups is not None:
+            o._reader_groups = reader_groups
+        return o
+
+    def set_mqtt_client(self, mqtt_client: MqttClient, settings: MqttSettings | None = None) -> None:
+        """
+        Injects the MqttClient of a connection which was created from a configuration
+        """
+        self._mqtt_client = mqtt_client
+        if settings is not None:
+            self._network_settings = settings
 
     @classmethod
     def udp_uadp(
@@ -93,22 +191,7 @@ class PubSubConnection(PubSubInformationModel):
         """
         Creates UDP UADP Connection
         """
-        if isinstance(publisher_id, Byte):
-            pubid = Variant(publisher_id, VariantType.Byte)
-        elif isinstance(publisher_id, UInt16):
-            pubid = Variant(publisher_id, VariantType.UInt16)
-        elif isinstance(publisher_id, UInt32):
-            pubid = Variant(publisher_id, VariantType.UInt32)
-        elif isinstance(publisher_id, UInt64):
-            pubid = Variant(publisher_id, VariantType.UInt64)
-        elif isinstance(publisher_id, int):
-            pubid = Variant(publisher_id, VariantType.UInt32)
-        elif isinstance(publisher_id, str) or isinstance(publisher_id, String):
-            pubid = Variant(publisher_id, VariantType.String)
-        elif isinstance(publisher_id, Variant):
-            pubid = publisher_id
-        else:
-            raise UaError(f"No valid publisher_id: {publisher_id}")
+        pubid = cls._publisher_variant(publisher_id)
         address = network_cfg.get_address()
         properties = network_cfg.get_key_value()
         cfg = PubSubConnectionDataType(
@@ -195,20 +278,155 @@ class PubSubConnection(PubSubInformationModel):
         and sends messages from writers
         """
         logging.info("Starting Connection %s", await self.get_name())
+        if self._cfg.TransportProfileUri == MQTT_JSON_PROFILE:
+            await self._start_mqtt()
+            return
         loop = asyncio.get_event_loop()
         sock, _, _ = self._network_settings.create_socket()
-        self._transport, self._protocol = await loop.create_datagram_endpoint(
+        transport, protocol = await loop.create_datagram_endpoint(
             lambda: self._network_factory(self._network_settings, self._receiver, self._cfg.PublisherId),
             sock=sock,
         )
-        self._writer_tasks = asyncio.gather(*[writer.run(self._protocol, self._app) for writer in self._writer_groups])
+        if not isinstance(protocol, OpcUdp):
+            raise UaError("UDP factory did not create an OpcUdp protocol")
+        self._transport = transport
+        self._protocol = protocol
+        self._writer_tasks = asyncio.gather(*[writer.run(protocol, self._app) for writer in self._writer_groups])
         reader_tasks = asyncio.gather(*[reader.start() for reader in self._reader_groups])
         await reader_tasks
-        if self._protocol is not None:
-            self._protocol.set_receiver(self._receiver)
-        else:
-            logger.warning("Protocol is None — cannot set receiver")
+        protocol.set_receiver(self._receiver)
         await self._set_state(PubSubState.Operational)
+
+    def _retained_metadata_topics(self, settings: MqttSettings, publisher_id: str) -> set[str]:
+        topics: set[str] = set()
+        if settings.announce_application:
+            topics.add(build_topic(settings, TYPE_APPLICATION, publisher_id))
+        if settings.announce_endpoints:
+            topics.add(build_topic(settings, TYPE_ENDPOINTS, publisher_id))
+        for group in self._writer_groups:
+            if not group._cfg.Enabled or not isinstance(group.get_msg_cfg(), JsonWriterGroupMessageDataType):
+                continue
+            if group._cfg.Name is None:
+                raise UaError("MQTT JSON requires a WriterGroup name")
+            for writer in group._writer:
+                if not writer._cfg.Enabled:
+                    continue
+                if writer._cfg.Name is None:
+                    raise UaError("MQTT JSON requires a DataSetWriter name")
+                topics.add(
+                    metadata_topic(
+                        settings,
+                        publisher_id,
+                        str(group._cfg.Name),
+                        str(writer._cfg.Name),
+                        writer._cfg.TransportSettings,
+                    )
+                )
+        return topics
+
+    async def _report_mqtt_transport_limit(self, actual: int, maximum: int) -> None:
+        server = getattr(self, "_server", None)
+        if server is None or self._node is None:
+            return
+        event = PubSubTransportLimitsExceedEvent(sourcenode=self._node.nodeid)
+        event.Actual = actual
+        event.Maximum = maximum
+        event_generator = await server.get_event_generator_from_event(event, emitting_node=self._node.nodeid)
+        await event_generator.trigger(message=f"MQTT packet size {actual} exceeds maximum {maximum}")
+
+    async def _start_mqtt(self) -> None:
+        if self._mqtt_client is None:
+            raise UaError("No MqttClient injected, use PubSubConnection.mqtt_json or set_mqtt_client")
+        settings: MqttSettings = self._network_settings
+        publisher_id = self._cfg.PublisherId.Value
+        transport = MqttJsonTransport(self._mqtt_client, settings, publisher_id, self._report_mqtt_transport_limit)
+        retained_topics = self._retained_metadata_topics(settings, str(publisher_id))
+        self._mqtt_transport = transport
+        try:
+            application = None
+            endpoints = None
+            if settings.announce_application or settings.announce_endpoints:
+                server = getattr(self, "_server", None)
+                if server is None:
+                    raise UaError("Application and endpoint announcements require an initialized Server")
+                available_endpoints = await server.get_endpoints()
+                if settings.announce_application:
+                    if not available_endpoints:
+                        raise UaError("Cannot announce ApplicationDescription without an EndpointDescription")
+                    application = available_endpoints[0].Server
+                if settings.announce_endpoints:
+                    endpoints = available_endpoints
+            await transport.start(
+                self._cfg if settings.announce_connection else None,
+                retained_topics,
+                application,
+                endpoints,
+            )
+            await asyncio.gather(*[reader.start() for reader in self._reader_groups])
+            for group in self._reader_groups:
+                for reader in group._reader:
+                    await self._subscribe_reader(transport, settings, str(publisher_id), reader)
+            self._writer_tasks = asyncio.gather(*[writer.run(transport, self._app) for writer in self._writer_groups])
+            await self._set_state(PubSubState.Operational)
+        except BaseException:
+            if self._writer_tasks is not None:
+                self._writer_tasks.cancel()
+                await asyncio.gather(self._writer_tasks, return_exceptions=True)
+                self._writer_tasks = None
+            await asyncio.gather(*[group.stop() for group in self._reader_groups], return_exceptions=True)
+            try:
+                await self._stop_mqtt()
+            except Exception:
+                logger.exception("Cannot clean up MQTT transport after startup failure")
+            raise
+
+    async def _subscribe_reader(
+        self, transport: MqttJsonTransport, settings: MqttSettings, publisher_id: str, reader: DataSetReader
+    ) -> None:
+        reader_pubid = reader._cfg.PublisherId
+        pubid = str(reader_pubid.Value) if reader_pubid is not None and reader_pubid.Value is not None else "+"
+        transport_settings = reader._cfg.TransportSettings
+
+        async def on_data(message: MqttMessage) -> None:
+            decoded = transport.decode(message)
+            if isinstance(decoded, JsonNetworkMsg):
+                await reader.handle_json_message(decoded)
+
+        async def on_metadata(message: MqttMessage) -> None:
+            decoded = transport.decode(message)
+            if isinstance(decoded, JsonMetaDataMsg):
+                await reader.handle_json_metadata(decoded)
+
+        data_filter = reader_data_filter(settings, pubid, transport_settings)
+        meta_filter = reader_metadata_filter(settings, pubid, transport_settings)
+        requested_qos = getattr(transport_settings, "RequestedDeliveryGuarantee", None)
+        if (
+            requested_qos is None
+            or BrokerTransportQualityOfService(requested_qos) is BrokerTransportQualityOfService.NotSpecified
+        ):
+            raise UaError(f"DataSetReader {reader._cfg.Name} requires a RequestedDeliveryGuarantee")
+        qos = qos_from_broker(requested_qos, settings.qos)
+        for topic_filter, handler in ((data_filter, on_data), (meta_filter, on_metadata)):
+            granted_qos = await transport.subscribe(topic_filter, qos, handler)
+            if granted_qos < qos:
+                await reader._set_state(PubSubState.Error)
+                if reader._subscribed is not None:
+                    await reader._subscribed.on_state_change(reader._meta, PubSubState.Error)
+                raise UaError(f"MQTT broker granted QoS {granted_qos} for DataSetReader {reader._cfg.Name}")
+            self._mqtt_filters.append(topic_filter)
+
+    async def _stop_mqtt(self) -> None:
+        transport = self._mqtt_transport
+        if transport is None:
+            return
+        for topic_filter in self._mqtt_filters:
+            try:
+                await transport.unsubscribe(topic_filter)
+            except Exception:
+                logger.exception("Cannot unsubscribe %s", topic_filter)
+        self._mqtt_filters = []
+        await transport.stop()
+        self._mqtt_transport = None
 
     async def stop(self) -> None:
         """Stops alle activity of a connection"""
@@ -217,7 +435,9 @@ class PubSubConnection(PubSubInformationModel):
         await reader_tasks
         if self._writer_tasks is not None:
             self._writer_tasks.cancel()
-            await asyncio.wait([self._writer_tasks])
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._writer_tasks
+        await self._stop_mqtt()
         if self._transport is not None:
             self._transport.close()
             self._transport = None
