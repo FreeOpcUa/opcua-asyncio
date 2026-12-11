@@ -2498,3 +2498,35 @@ def test_security_policy_missing_certificates_stay_none() -> None:
     response.Parameters.ServerCertificate = policy_none.host_certificate
     decoded = struct_from_binary(ua.CreateSessionResponse, ua.utils.Buffer(struct_to_binary(response)))
     assert decoded.Parameters.ServerCertificate is None
+
+
+@pytest.mark.parametrize(
+    ("variant_type", "values", "expected"),
+    [
+        (ua.VariantType.Double, [[0.0, 0.0], [0.5, 0.5], [3.0, 0.0], [3.0, 0.5]], [[0.0, 0.0], [3.0, 0.0]]),
+        (ua.VariantType.String, ["a", "b", "b", "c"], ["a", "b", "c"]),
+        (ua.VariantType.Boolean, [False, True, True, False], [False, True, False]),
+    ],
+)
+async def test_absolute_deadband_on_arrays_and_non_numbers(
+    variant_type: ua.VariantType, values: list[Any], expected: list[Any]
+) -> None:
+    reported: list[Any] = []
+
+    class FakeSubscription:
+        data = ua.CreateSubscriptionResult(SubscriptionId=1)
+
+        async def enqueue_datachange_event(self, mid: int, event: ua.MonitoredItemNotification, size: int) -> None:
+            reported.append(event.Value.Value.Value)
+
+    service = MonitoredItemService(cast(Any, FakeSubscription()), cast(Any, None))
+    mdata = MonitoredItemData()
+    mdata.mode = ua.MonitoringMode.Reporting
+    mdata.filter = ua.DataChangeFilter(
+        Trigger=ua.DataChangeTrigger.StatusValue, DeadbandType=ua.DeadbandType.Absolute, DeadbandValue=2
+    )
+    service._monitored_items[1] = mdata
+    service._monitored_datachange[10] = 1
+    for value in values:
+        await service.datachange_callback(10, ua.DataValue(ua.Variant(value, variant_type)))
+    assert reported == expected
