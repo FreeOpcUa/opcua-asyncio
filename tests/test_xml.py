@@ -1145,6 +1145,34 @@ async def test_xml_struct_statuscode_field_needs_a_code_element():
         importer._set_attr(ua.StatusCode, {}, "MyStatus", [("Other", "2147614720")])
 
 
+async def test_xml_struct_custom_enum_field_accepts_bare_names():
+    from enum import IntEnum, IntFlag
+
+    from asyncua.common.xmlimporter import XmlImporter
+
+    class HandWrittenEnum(IntEnum):
+        Alpha = 0
+        Beta = 1
+        Gamma = 2
+
+    class HandWrittenFlags(IntFlag):
+        FlagA = 1
+        FlagC = 4
+
+    importer = XmlImporter.__new__(XmlImporter)
+    fargs: dict[str, Any] = {}
+    importer._set_attr(HandWrittenEnum, fargs, "MyEnum", "Gamma")
+    importer._set_attr(HandWrittenEnum | None, fargs, "MyOptEnum", "Beta")
+    importer._set_attr(list[HandWrittenEnum], fargs, "MyEnumList", [("Int32", "Alpha"), ("Int32", "Gamma_2")])
+    importer._set_attr(HandWrittenFlags, fargs, "MyFlags", "FlagC")
+    assert fargs == {
+        "MyEnum": HandWrittenEnum.Gamma,
+        "MyOptEnum": HandWrittenEnum.Beta,
+        "MyEnumList": [HandWrittenEnum.Alpha, HandWrittenEnum.Gamma],
+        "MyFlags": HandWrittenFlags.FlagC,
+    }
+
+
 async def test_xml_struct_in_struct_with_value(opc, tmpdir):
     idx = 1
     inner_struct, _ = await new_struct(
