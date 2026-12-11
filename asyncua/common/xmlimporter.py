@@ -631,6 +631,8 @@ class XmlImporter:
                 return ua.Variant.from_python(
                     [ua.LocalizedText(Text=item["Text"], Locale=item["Locale"]) for item in obj.value]
                 )
+            if vtype == "NodeId":
+                return ua.Variant([ua.NodeId.from_string(v) for v in obj.value], ua.VariantType.NodeId)
             if vtype in ["ExpandedNodeId", "QualifiedName", "XmlElement", "StatusCode"]:
                 return ua.Variant.from_python(obj.value)
             return ua.Variant.from_python([getattr(ua, vtype)(v) for v in obj.value])

@@ -559,6 +559,14 @@ async def test_xml_expanded_nodeid_in_namespace_zero(opc, tmpdir):
     await opc.opc.delete_nodes([o2])
 
 
+async def test_xml_nodeid_array(opc, tmpdir):
+    o = await opc.opc.nodes.objects.add_variable(
+        2, "xmlnodeid_array", [ua.NodeId(1, 0), ua.NodeId("x", 0)], ua.VariantType.NodeId
+    )
+    await _test_xml_var_type(opc, tmpdir, o, "nodeid_array")
+    await opc.opc.delete_nodes([o])
+
+
 async def test_xml_bytestring(opc, tmpdir):
     o = await opc.opc.nodes.objects.add_variable(2, "xmlltext", b"mytext", ua.VariantType.ByteString)
     await _test_xml_var_type(opc, tmpdir, o, "bytestring")
