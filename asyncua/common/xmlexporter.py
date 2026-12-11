@@ -13,14 +13,22 @@ import xml.etree.ElementTree as Et
 from collections import OrderedDict
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import is_dataclass
-from enum import Enum
+from enum import Enum, IntFlag
 from pathlib import Path
 from typing import Any, ClassVar
 
 import asyncua
 from asyncua import ua
 from asyncua.ua.uaerrors import UaError, UaInvalidParameterError
-from asyncua.ua.uatypes import type_string_from_type
+from asyncua.ua.uatypes import (
+    type_from_list,
+    type_from_optional,
+    type_is_list,
+    type_is_optional,
+    type_is_union,
+    type_string_from_type,
+    types_from_union,
+)
 
 from .. import Node
 from ..ua import object_ids as o_ids
@@ -40,6 +48,16 @@ def _structure_datatype(value: Any) -> ua.NodeId:
     if type(value) in ua.datatype_by_extension_object:
         return ua.datatype_by_extension_object[type(value)]
     return ua.NodeId(getattr(ua.ObjectIds, type(value).__name__))
+
+
+def _unwrap_field_type(field_type: Any) -> Any:
+    if type_is_optional(field_type):
+        field_type = type_from_optional(field_type)
+    elif type_is_union(field_type):
+        field_type = types_from_union(field_type)[0]
+    if type_is_list(field_type):
+        field_type = type_from_list(field_type)
+    return field_type
 
 
 class XmlExporter:
@@ -445,8 +463,14 @@ class XmlExporter:
                 if dtype.NamespaceIndex != 0 and is_dataclass(v):
                     await self._all_fields_to_etree(Et.SubElement(member_el, "uax:" + type(v).__name__), v)
                     continue
-                if isinstance(dtype.Identifier, int) and dtype.Identifier in ua.ObjectIdNames:
+                if (
+                    dtype.NamespaceIndex == 0
+                    and isinstance(dtype.Identifier, int)
+                    and dtype.Identifier in ua.ObjectIdNames
+                ):
                     type_name = ua.ObjectIdNames[dtype.Identifier]
+                elif dtype in ua.enums_by_datatype:
+                    type_name = ua.enums_by_datatype[dtype].__name__
                 else:
                     dtype_node = self.server.get_node(dtype)
                     enc_node = (
@@ -541,6 +565,9 @@ class XmlExporter:
             if dtype_base == ua.NodeId(ua.ObjectIds.Enumeration):
                 dtype_base = ua.NodeId(ua.ObjectIds.Int32)
                 type_name = ua.ObjectIdNames[int(dtype_base.Identifier)]
+            elif dtype_base == ua.NodeId(ua.ObjectIds.Structure) and isinstance(val, IntFlag):
+                dtype_base = ua.NodeId(ua.ObjectIds.UInt32)
+                type_name = ua.ObjectIdNames[int(dtype_base.Identifier)]
 
             if (
                 dtype_base.NamespaceIndex == 0
@@ -582,22 +609,24 @@ class XmlExporter:
             # FIXME; what happened if we have a custom type which is not part of ObjectIds???
             if field.name == "Encoding":
                 continue
-            type_name = type_string_from_type(field.type)
-            try:
-                dtype = ua.NodeId(getattr(ua.ObjectIds, type_name))
-            except AttributeError:
+            field_cls = _unwrap_field_type(field.type)
+            if isinstance(field_cls, type) and field_cls in ua.enums_datatypes:
+                dtype = ua.enums_datatypes[field_cls]
+            elif isinstance(field_cls, type) and field_cls in ua.datatype_by_extension_object:
+                dtype = ua.datatype_by_extension_object[field_cls]
+            else:
+                type_name = type_string_from_type(field.type)
                 try:
-                    cls = getattr(ua, type_name)
-                    enc_node: Node = self.server.get_node(ua.typeid_by_extension_objects[cls])
-                    dtype_node = (
-                        await enc_node.get_referenced_nodes(ua.NodeIds.HasEncoding, ua.BrowseDirection.Inverse)
-                    )[0]
-                    dtype = dtype_node.nodeid
-                except (AttributeError, KeyError):
-                    for enum_cls in ua.enums_datatypes:
-                        if enum_cls.__class__ == field.type.__class__:
-                            dtype = ua.enums_datatypes[enum_cls]
-                            break
-                    self.logger.debug("could not find field type %s in registered types", field.type)
-                    return
+                    dtype = ua.NodeId(getattr(ua.ObjectIds, type_name))
+                except AttributeError:
+                    cls = field_cls if isinstance(field_cls, type) else getattr(ua, type_name, None)
+                    if cls is not None and cls in ua.typeid_by_extension_objects:
+                        enc_node: Node = self.server.get_node(ua.typeid_by_extension_objects[cls])
+                        dtype_node = (
+                            await enc_node.get_referenced_nodes(ua.NodeIds.HasEncoding, ua.BrowseDirection.Inverse)
+                        )[0]
+                        dtype = dtype_node.nodeid
+                    else:
+                        self.logger.debug("could not find field type %s in registered types", field.type)
+                        return
             await self.member_to_etree(struct_el, field.name, dtype, getattr(val, field.name))

@@ -12,6 +12,7 @@ import re
 import uuid
 from dataclasses import FrozenInstanceError, dataclass, field, fields, make_dataclass
 from datetime import UTC, datetime
+from enum import IntEnum, IntFlag
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -456,6 +457,30 @@ def test_string_to_val_xml_element():
     b = struct_to_binary(obj)
     obj2 = struct_from_binary(ua.XmlElement, ua.utils.Buffer(b))
     assert obj == obj2
+
+
+def test_string_to_val_enum():
+    class SampleEnum(IntEnum):
+        Negative = -1
+        Alpha = 0
+        Gamma = 2
+        Custom_Flag = 3
+
+    class SampleFlags(IntFlag):
+        FlagA = 1
+        FlagC = 4
+
+    assert string_to_val("2", SampleEnum) == SampleEnum.Gamma
+    assert string_to_val("-1", SampleEnum) == SampleEnum.Negative
+    assert string_to_val("Gamma_2", SampleEnum) == SampleEnum.Gamma
+    assert string_to_val("Gamma", SampleEnum) == SampleEnum.Gamma
+    assert string_to_val("Custom_Flag", SampleEnum) == SampleEnum.Custom_Flag
+    assert string_to_val("5", SampleFlags) == (SampleFlags.FlagA | SampleFlags.FlagC)
+    assert string_to_val("FlagC", SampleFlags) == SampleFlags.FlagC
+    with pytest.raises(ValueError):
+        string_to_val("Unknown", SampleEnum)
+    with pytest.raises(ValueError):
+        string_to_val("Gamma_abc", SampleEnum)
 
 
 def test_variant_dimensions():
