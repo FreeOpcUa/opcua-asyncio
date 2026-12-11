@@ -23,6 +23,10 @@ if TYPE_CHECKING:
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
+def _sql_timestamp(timestamp: datetime) -> str:
+    return timestamp.isoformat(" ", timespec="microseconds")
+
+
 class HistorySQLite(HistoryStorageInterface):
     """
     history backend which stores data values and object events in a SQLite database
@@ -85,8 +89,8 @@ class HistorySQLite(HistoryStorageInterface):
             await self._db.execute(
                 f'INSERT INTO "{table}" VALUES (NULL, ?, ?, ?, ?, ?, ?)',
                 (
-                    datavalue.ServerTimestamp,
-                    datavalue.SourceTimestamp,
+                    None if datavalue.ServerTimestamp is None else _sql_timestamp(datavalue.ServerTimestamp),
+                    _sql_timestamp(datavalue.SourceTimestamp),  # type: ignore[arg-type]
                     datavalue.StatusCode.value,  # type: ignore[union-attr]
                     str(variant.Value),
                     variant.VariantType.name,
@@ -102,7 +106,7 @@ class HistorySQLite(HistoryStorageInterface):
             # after the insert, if a period was specified delete all records older than period
             date_limit = datetime.now(UTC) - period
             validate_table_name(table)
-            await self.execute_sql_delete("SourceTimestamp < ?", (date_limit,), table, node_id)
+            await self.execute_sql_delete("SourceTimestamp < ?", (_sql_timestamp(date_limit),), table, node_id)
         if count:
             # ensure that no more than count records are stored for the specified node
             validate_table_name(table)
@@ -188,7 +192,7 @@ class HistorySQLite(HistoryStorageInterface):
             await self._db.execute(
                 f'INSERT INTO "{table}" ("_Id", "_Timestamp", "_EventTypeName", {columns}) '
                 f"VALUES (NULL, ?, ?, {placeholders})",
-                (str(event.Time), str(event_type), *evtup),
+                (_sql_timestamp(event.Time), str(event_type), *evtup),
             )
             await self._db.commit()
         except aiosqlite.Error as e:
@@ -198,7 +202,7 @@ class HistorySQLite(HistoryStorageInterface):
             date_limit = datetime.now(UTC) - period
             try:
                 validate_table_name(table)
-                await self._db.execute(f'DELETE FROM "{table}" WHERE "_Timestamp" < ?', (date_limit.isoformat(" "),))
+                await self._db.execute(f'DELETE FROM "{table}" WHERE "_Timestamp" < ?', (_sql_timestamp(date_limit),))
                 await self._db.commit()
             except aiosqlite.Error as e:
                 self.logger.error(
@@ -274,12 +278,12 @@ class HistorySQLite(HistoryStorageInterface):
         if end is None or end == ua.get_win_epoch():
             end = datetime.now(UTC) + timedelta(days=1)
         if start < end:
-            start_time = start.isoformat(" ")
-            end_time = end.isoformat(" ")
+            start_time = _sql_timestamp(start)
+            end_time = _sql_timestamp(end)
         else:
             order = "DESC"
-            start_time = end.isoformat(" ")
-            end_time = start.isoformat(" ")
+            start_time = _sql_timestamp(end)
+            end_time = _sql_timestamp(start)
         if nb_values:
             limit = nb_values
         else:

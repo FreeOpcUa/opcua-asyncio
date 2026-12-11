@@ -91,3 +91,14 @@ async def test_value_without_source_timestamp_uses_server_timestamp(history):
     results, _cont = await history.read_node_history(NODE_ID, None, None, None)
     # sqlite returns naive datetimes
     assert server_ts.replace(tzinfo=None) == results[0].SourceTimestamp.replace(tzinfo=None)
+
+
+async def test_value_with_whole_second_timestamp_is_read_back(history):
+    await history.new_historized_node(NODE_ID, period=None)
+    timestamp = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=5)
+    await history.save_node_value(
+        NODE_ID,
+        ua.DataValue(ua.Variant(1.0, ua.VariantType.Double), ServerTimestamp=timestamp, SourceTimestamp=timestamp),
+    )
+    results, _cont = await history.read_node_history(NODE_ID, timestamp, timestamp, None)
+    assert [1.0] == [dv.Value.Value for dv in results]

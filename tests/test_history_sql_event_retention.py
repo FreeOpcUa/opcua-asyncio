@@ -38,3 +38,18 @@ async def test_events_older_than_the_period_are_deleted(sqlite_server: Server) -
     end = datetime.now(UTC) + timedelta(days=1)
     events = await server_node.read_event_history(datetime.now(UTC) - timedelta(days=1), end, 0)
     assert [getattr(e, "Severity") for e in events] == [2]
+
+
+async def test_event_with_whole_second_time_is_read_back(sqlite_server: Server) -> None:
+    server_node = sqlite_server.get_node(ua.NodeIds.Server)
+    await server_node.add_reference(ua.NodeIds.BaseEventType, ua.NodeIds.GeneratesEvent)
+    await sqlite_server.historize_node_event(server_node, period=None)
+    gen = await sqlite_server.get_event_generator()
+
+    gen.event.Severity = 7
+    await gen.trigger(time_attr=datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=1))
+    await asyncio.sleep(0.5)
+
+    now = datetime.now(UTC)
+    events = await server_node.read_event_history(now - timedelta(days=1), now + timedelta(days=1), 0)
+    assert [getattr(e, "Severity") for e in events] == [7]
