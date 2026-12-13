@@ -205,3 +205,17 @@ async def test_event_type_node_id_with_quote_is_stored(sqlite_server: Server) ->
     events = await _read_all(emitter, etype)
     assert len(events) == 1
     assert getattr(events[0], "Pressure") == 4.2
+
+
+async def test_events_of_an_emitter_with_a_string_node_id_are_stored(sqlite_server: Server) -> None:
+    srv = sqlite_server
+    idx = await srv.register_namespace("urn:test:history")
+    emitter = await srv.nodes.objects.add_object_with_id(ua.NodeId("Line1.Oven", idx), ua.QualifiedName("Oven", idx))
+    gen = await srv.get_event_generator(emitting_node=emitter.nodeid)
+    await srv.historize_node_event(emitter, period=None)
+
+    await gen.trigger(message="door open")
+    await asyncio.sleep(1)
+
+    events = await _read_all(emitter, srv.get_node(ua.NodeIds.BaseEventType))
+    assert [ev.Message.Text for ev in events] == ["door open"]

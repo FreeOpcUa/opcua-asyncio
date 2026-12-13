@@ -381,6 +381,8 @@ Event generators and history
       - ``read_event_history_with_filter(evfilter, starttime, endtime, numvalues=0)``
     * - ``node.history_read(details)`` ignored a bad status
       - raises ``UaStatusCodeError``
+    * - ``HistorySQLite`` raised ``SqlInjectionError`` for a node with a string, GUID or opaque NodeId
+      - names its table ``<ns>_s=<hex of the UTF-8 string>``, ``<ns>_g=<guid>`` or ``<ns>_b=<hex of the bytes>``; numeric NodeIds keep ``<ns>_<number>``. A database written by 1.x keeps the history of a string or GUID NodeId in a table named after the plain identifier (``2_Temperature``); rename that table to read it.
 
 
 Client and Server
