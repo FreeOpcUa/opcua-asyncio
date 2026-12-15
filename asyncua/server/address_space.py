@@ -915,6 +915,7 @@ class AddressSpace:
     def __init__(self) -> None:
         self.logger = logging.getLogger(__name__)
         self.force_server_timestamp: bool = True
+        self.enforce_value_rank: bool = False
         self._nodes: collections.abc.MutableMapping[ua.NodeId, NodeData] = {}
         self._datachange_callback_counter = 200
         self._handle_to_attribute_map: dict[int, tuple[ua.NodeId, int]] = {}
@@ -1120,6 +1121,14 @@ class AddressSpace:
         elif not self._is_expected_variant_type(attr, value, attval, node):
             # Only check datatype if no bad StatusCode is set
             return ua.StatusCode(ua.StatusCodes.BadTypeMismatch)
+        elif attr == ua.AttributeIds.Value and not self._is_expected_value_rank(value, node):
+            if self.enforce_value_rank:
+                return ua.StatusCode(ua.StatusCodes.BadTypeMismatch)
+            self.logger.warning(
+                "Accepted a value for %s whose array dimensions do not match its ValueRank; "
+                "call Server.set_enforce_value_rank(True) to reject such writes",
+                nodeid,
+            )
 
         if attval.value_setter is not None:
             attval.value_setter(node, ua.AttributeIds(attr), value)
@@ -1179,6 +1188,31 @@ class AddressSpace:
                 return True
             vtype = builtin_vtype
         return self._accept_variant_type(value, {vtype})
+
+    @staticmethod
+    def _is_expected_value_rank(value: ua.DataValue, node: NodeData) -> bool:
+        variant = value.Value
+        if variant is None or variant.VariantType == ua.VariantType.Null:
+            return True
+        rank_av = node.attributes.get(ua.AttributeIds.ValueRank)
+        if rank_av is None or rank_av.value is None or rank_av.value.Value is None:
+            return True
+        value_rank = rank_av.value.Value.Value
+        if not isinstance(value_rank, int):
+            return True
+        if not variant.is_array:
+            dimensions = 0
+        else:
+            dimensions = len(variant.Dimensions) if variant.Dimensions else 1
+        if value_rank == ua.ValueRank.Scalar:
+            return dimensions == 0
+        if value_rank == ua.ValueRank.ScalarOrOneDimension:
+            return dimensions <= 1
+        if value_rank == ua.ValueRank.OneOrMoreDimensions:
+            return dimensions >= 1
+        if value_rank > 0:
+            return dimensions == value_rank
+        return True
 
     @staticmethod
     def _declared_data_type(node: NodeData) -> ua.NodeId | None:

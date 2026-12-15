@@ -244,6 +244,50 @@ async def test_write_value_to_abstract_data_type_variable(server, client, dataty
             await client_var.write_data_value(ua.DataValue(value))
 
 
+SCALAR = ua.Variant("a", ua.VariantType.String)
+ARRAY = ua.Variant(["a", "b"], ua.VariantType.String)
+MATRIX = ua.Variant([["a", "b"], ["c", "d"]], ua.VariantType.String)
+
+
+@pytest.mark.parametrize(
+    "value_rank, accepted, refused",
+    [
+        (ua.ValueRank.Scalar, [SCALAR], [ARRAY, MATRIX]),
+        (ua.ValueRank.OneDimension, [ARRAY], [SCALAR, MATRIX]),
+        (ua.ValueRank.OneOrMoreDimensions, [ARRAY, MATRIX], [SCALAR]),
+        (ua.ValueRank.TwoDimensions, [MATRIX], [SCALAR, ARRAY]),
+        (ua.ValueRank.Any, [SCALAR, ARRAY, MATRIX], []),
+        (ua.ValueRank.ScalarOrOneDimension, [SCALAR, ARRAY], [MATRIX]),
+    ],
+)
+async def test_write_value_checks_value_rank(server, client, value_rank, accepted, refused):
+    f = await server.nodes.objects.add_folder(3, f"write_value_rank_{value_rank}")
+    var = await f.add_variable(3, "var", ["a", "b"])
+    await var.write_value_rank(value_rank)
+    await var.set_writable()
+    client_var = client.get_node(var.nodeid)
+    server.set_enforce_value_rank(True)
+    try:
+        for value in accepted:
+            await client_var.write_data_value(ua.DataValue(value))
+        for value in refused:
+            with pytest.raises(ua.uaerrors.BadTypeMismatch):
+                await client_var.write_data_value(ua.DataValue(value))
+    finally:
+        server.set_enforce_value_rank(False)
+
+
+async def test_write_value_with_wrong_value_rank_is_accepted_with_a_warning_by_default(server, client, caplog):
+    f = await server.nodes.objects.add_folder(3, "write_value_rank_default")
+    var = await f.add_variable(3, "var", ["a", "b"])
+    await var.write_value_rank(ua.ValueRank.OneDimension)
+    await var.set_writable()
+    with caplog.at_level(logging.WARNING, logger="asyncua.server.address_space"):
+        await client.get_node(var.nodeid).write_data_value(ua.DataValue(SCALAR))
+    assert await var.read_value() == "a"
+    assert "ValueRank" in caplog.text
+
+
 async def test_read_and_write_status_check(server, client):
     f = await server.nodes.objects.add_folder(3, "read_and_write_status_check")
     v1 = await f.add_variable(3, "a", 1)
