@@ -959,6 +959,9 @@ class Server:
     def set_force_server_timestamp(self, force_server_timestamp: bool) -> None:
         self.aio_obj.set_force_server_timestamp(force_server_timestamp)
 
+    def set_enforce_value_rank(self, enforce_value_rank: bool) -> None:
+        self.aio_obj.set_enforce_value_rank(enforce_value_rank)
+
     def set_certificate_validator(self, validator: validator.CertificateValidatorMethod) -> None:
         self.aio_obj.set_certificate_validator(validator)
 
