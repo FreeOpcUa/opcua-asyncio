@@ -161,6 +161,15 @@ class Server:
         """
         self.iserver.aspace.force_server_timestamp = force_server_timestamp
 
+    def set_enforce_value_rank(self, enforce_value_rank: bool) -> None:
+        """
+        Enables or disables rejecting writes whose value does not match the ValueRank of the variable
+
+        When False (default), such a write is accepted and a warning is logged. When True, it is rejected
+        with BadTypeMismatch, as OPC UA Part 4 requires for a value that does not match the variable.
+        """
+        self.iserver.aspace.enforce_value_rank = enforce_value_rank
+
     async def set_build_info(
         self,
         product_uri: str,
