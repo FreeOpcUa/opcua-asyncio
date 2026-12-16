@@ -501,6 +501,17 @@ async def test_xml_datetime_array(opc, tmpdir):
     await opc.opc.delete_nodes([o])
 
 
+async def test_xml_datetime_export_format(opc):
+    idx = await opc.opc.register_namespace("http://examples.freeopcua.github.io/datetime_format")
+    dt = datetime.datetime(2021, 9, 22, 8, 30, 15, 250000, tzinfo=datetime.UTC)
+    o = await opc.opc.nodes.objects.add_variable(idx, "myxmlvar-dt-format", dt, ua.VariantType.DateTime)
+    exporter = XmlExporter(opc.opc, export_values=True)
+    await exporter.build_etree([o])
+    await opc.opc.delete_nodes([o])
+    values = [el.text for el in exporter.etree.iter("uax:DateTime")]
+    assert values == ["2021-09-22T08:30:15.250000+00:00"]
+
+
 async def test_xml_qualifiedname(opc, tmpdir):
     o = await opc.opc.nodes.objects.add_variable(2, "xmlltext", ua.QualifiedName("mytext", 5))
     await _test_xml_var_type(opc, tmpdir, o, "qualified_name")
