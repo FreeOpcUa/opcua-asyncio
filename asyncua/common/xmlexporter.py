@@ -13,6 +13,7 @@ import xml.etree.ElementTree as Et
 from collections import OrderedDict
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import is_dataclass
+from datetime import datetime
 from enum import Enum, IntFlag
 from pathlib import Path
 from typing import Any, ClassVar
@@ -524,6 +525,8 @@ class XmlExporter:
                 el.text = val.decode("utf-8")
             elif isinstance(val, Enum):
                 el.text = str(val.value)
+            elif isinstance(val, datetime):
+                el.text = val.isoformat()
             else:
                 el.text = str(val)
         else:
