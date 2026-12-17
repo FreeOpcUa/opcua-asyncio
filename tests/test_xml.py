@@ -1421,3 +1421,16 @@ async def test_xml_importer_rejects_extension_object_without_body():
     importer = XmlImporter.__new__(XmlImporter)
     with pytest.raises(ValueError):
         await importer._make_ext_obj(ExtObj())
+
+
+async def test_xml_roundtrip_reference_type_attributes(opc, tmpdir):
+    tmp_path = tmpdir.join("tmp_test_export-reftype.xml").strpath
+    parent = opc.opc.get_node(ua.NodeId(ua.ObjectIds.NonHierarchicalReferences))
+    ref = await parent.add_reference_type(await opc.opc.register_namespace("xmlref"), "XmlRoundTripRef", symmetric=True)
+    await ref.write_attribute(ua.AttributeIds.IsAbstract, ua.DataValue(ua.Variant(True, ua.VariantType.Boolean)))
+    await opc.opc.export_xml([ref], tmp_path)
+    await opc.opc.delete_nodes([ref])
+    await opc.opc.import_xml(tmp_path)
+    assert (await ref.read_attribute(ua.AttributeIds.Symmetric)).Value.Value is True
+    assert (await ref.read_attribute(ua.AttributeIds.IsAbstract)).Value.Value is True
+    await opc.opc.delete_nodes([ref])
