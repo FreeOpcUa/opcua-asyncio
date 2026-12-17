@@ -15,6 +15,7 @@ from ..common.events import Event, select_clauses_from_evtype
 from ..common.sql_injection import validate_table_name
 from ..common.utils import Buffer
 from ..ua.ua_binary import variant_from_binary, variant_to_binary
+from ..ua.uatypes import _bytestring_identifier
 from .history import HistoryStorageInterface, with_source_timestamp
 
 if TYPE_CHECKING:
@@ -244,7 +245,19 @@ class HistorySQLite(HistoryStorageInterface):
         return results, cont
 
     def _get_table_name(self, node_id: ua.NodeId) -> str:
-        return f"{node_id.NamespaceIndex}_{node_id.Identifier!r}"
+        """
+        String and opaque identifiers are written as hex, because validate_table_name rejects quotes and spaces
+        and SQLite compares table names without regard to ASCII case; the type letter keeps each kind apart
+        """
+        identifier = node_id.Identifier
+        if node_id.NodeIdType == ua.NodeIdType.String:
+            return f"{node_id.NamespaceIndex}_s={str(identifier).encode().hex()}"
+        if node_id.NodeIdType == ua.NodeIdType.ByteString:
+            return f"{node_id.NamespaceIndex}_b={_bytestring_identifier(identifier).hex()}"
+        text = str(identifier)
+        if node_id.NodeIdType == ua.NodeIdType.Guid:
+            return f"{node_id.NamespaceIndex}_g={text}"
+        return f"{node_id.NamespaceIndex}_{text}"
 
     async def _get_event_fields(self, evtypes: list[Node]) -> list[str]:
         """
