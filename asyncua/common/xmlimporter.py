@@ -485,6 +485,7 @@ class XmlImporter:
             attrs.MinimumSamplingInterval = obj.minsample
         if obj.dimensions:
             attrs.ArrayDimensions = obj.dimensions
+        attrs.Historizing = obj.historizing
         node.NodeAttributes = attrs
         res = await self._get_server().add_nodes([node])
         await self._add_refs(obj)
