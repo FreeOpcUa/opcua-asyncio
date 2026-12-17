@@ -74,6 +74,18 @@ class MonitoredItemValues:
         return self.old_dvalue
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _absolute_deadband_exceeded(old: Any, new: Any, deadband: float) -> bool:
+    if isinstance(old, list) and isinstance(new, list):
+        return len(old) != len(new) or any(_absolute_deadband_exceeded(o, n, deadband) for o, n in zip(old, new))
+    if _is_number(old) and _is_number(new):
+        return abs(new - old) > deadband
+    return bool(old != new)
+
+
 ReadDenial = Callable[[ua.ReadValueId], int | None]
 
 
@@ -330,8 +342,9 @@ class MonitoredItemService:
             return True
         if cur is None or cur.Value is None or old.Value is None:
             return True
-        delta = cur.Value.Value - old.Value.Value
-        if flt.DeadbandType == ua.DeadbandType.Absolute and ((abs(delta)) > flt.DeadbandValue):
+        if flt.DeadbandType == ua.DeadbandType.Absolute and _absolute_deadband_exceeded(
+            old.Value.Value, cur.Value.Value, flt.DeadbandValue
+        ):
             return True
         if flt.DeadbandType == ua.DeadbandType.Percent:
             self.logger.warning("DeadbandType Percent is not implemented !")
