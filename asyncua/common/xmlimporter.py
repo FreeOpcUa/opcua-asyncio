@@ -9,6 +9,7 @@ import base64
 import logging
 import uuid
 from dataclasses import fields, is_dataclass
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, get_type_hints
 
@@ -31,6 +32,7 @@ from asyncua.ua.uatypes import (
 )
 
 from ..ua.uaerrors import UaError
+from .ua_utils import string_to_val
 from .xmlparser import ExtObj, NodeData, XMLParser, ua_type_to_python
 
 if TYPE_CHECKING:
@@ -560,8 +562,10 @@ class XmlImporter:
         elif type_is_union(atttype):
             atttype = types_from_union(atttype)[0]
         if isinstance(val, str):
-            pval = ua_type_to_python(val, atttype.__name__)
-            fargs[attname] = pval
+            if isinstance(atttype, type) and issubclass(atttype, Enum):
+                fargs[attname] = string_to_val(val, atttype)
+            else:
+                fargs[attname] = ua_type_to_python(val, atttype.__name__)
             return
         # so we have either an object or a list...
         if type_is_list(atttype):
@@ -569,7 +573,10 @@ class XmlImporter:
             my_list = []
             for vtype, v2 in val:
                 if isinstance(v2, str):
-                    my_list.append(ua_type_to_python(v2, vtype))
+                    if isinstance(atttype, type) and issubclass(atttype, Enum):
+                        my_list.append(string_to_val(v2, atttype))
+                    else:
+                        my_list.append(ua_type_to_python(v2, vtype))
                 elif vtype == "ExtensionObject":
                     my_list.append(v2)
                 else:

@@ -138,12 +138,18 @@ def string_to_val(string: str, vtype: Any) -> Any:
         val = ua.StatusCode(string)
     elif vtype == ua.VariantType.Guid:
         val = uuid.UUID(string)
-    elif issubclass(vtype, Enum):
-        if string.isdigit():
-            enum_int = int(string)
+    elif isinstance(vtype, type) and issubclass(vtype, Enum):
+        if string in vtype.__members__:
+            val = vtype[string]
         else:
-            enum_int = int(string.rsplit("_", 1)[1])
-        val = vtype(enum_int)
+            try:
+                enum_int = int(string)
+            except ValueError:
+                _, sep, tail = string.rpartition("_")
+                if not sep:
+                    raise ValueError(f"Unknown {vtype.__name__} enum value: {string!r}") from None
+                enum_int = int(tail)
+            val = vtype(enum_int)
     else:
         # FIXME: Some types are probably missing!
         raise NotImplementedError
