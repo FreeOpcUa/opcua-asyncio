@@ -372,6 +372,11 @@ class XmlExporter:
 
     async def add_etree_reference_type(self, obj: Node) -> None:
         obj_el = await self._add_node_common("UAReferenceType", obj)
+        # the UANodeSet schema defaults both attributes to false
+        if (await obj.read_attribute(ua.AttributeIds.IsAbstract)).to_python():
+            obj_el.attrib["IsAbstract"] = "true"
+        if (await obj.read_attribute(ua.AttributeIds.Symmetric)).to_python():
+            obj_el.attrib["Symmetric"] = "true"
         inverse_name = (await obj.read_attribute(ua.AttributeIds.InverseName, raise_on_bad_status=False)).to_python()
         if inverse_name is not None and inverse_name.Text is not None:
             self._add_sub_el(obj_el, "InverseName", inverse_name.Text)
