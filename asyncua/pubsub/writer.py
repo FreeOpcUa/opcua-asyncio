@@ -713,8 +713,6 @@ class WriterGroup(PubSubInformationModel):
             current = (version.MajorVersion, version.MinorVersion)
             now = time.monotonic()
             if last_versions.get(w.get_id()) != current or w._metadata_due(now):
-                last_versions[w.get_id()] = current
-                w._last_metadata_sent = now
                 await sender.send_json_metadata(
                     self._cfg,
                     w._cfg,
@@ -726,6 +724,8 @@ class WriterGroup(PubSubInformationModel):
                         MetaData=pds.dataset._meta,
                     ),
                 )
+                last_versions[w.get_id()] = current
+                w._last_metadata_sent = now
             if isinstance(pds, PublishedEvents):
                 if JsonNetworkMessageContentMask.DataSetMessageHeader not in mask:
                     raise UaError("JSON Event DataSetMessages require a DataSetMessageHeader")
@@ -801,10 +801,17 @@ class WriterGroup(PubSubInformationModel):
             msg_cfg = self.get_msg_cfg()
             versions: dict[int, tuple[int, int]] = {}
             while 1:
-                if isinstance(msg_cfg, JsonWriterGroupMessageDataType):
-                    await self._generate_json(cast(JsonPubSubSender, sender), ps, versions)
+                try:
+                    if isinstance(msg_cfg, JsonWriterGroupMessageDataType):
+                        await self._generate_json(cast(JsonPubSubSender, sender), ps, versions)
+                    else:
+                        await self._generate_uadp(cast(UadpPubSubSender, sender), ps)
+                except Exception:
+                    logging.exception("WriterGroup %s failed to publish", self._cfg.Name)
+                    await self._set_state(PubSubState.Error)
                 else:
-                    await self._generate_uadp(cast(UadpPubSubSender, sender), ps)
+                    if await self.get_state() == PubSubState.Error:
+                        await self._set_state(PubSubState.Operational)
                 await asyncio.sleep(self._cfg.PublishingInterval / 1000)
             await self._set_state(PubSubState.Disabled)
         except Exception:

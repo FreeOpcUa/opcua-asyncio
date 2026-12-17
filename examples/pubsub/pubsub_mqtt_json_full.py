@@ -13,7 +13,14 @@ from datetime import UTC, datetime
 
 from asyncua import pubsub, ua
 from asyncua.pubsub.dataset import PubSubDataSourceDict
-from asyncua.pubsub.mqtt import MqttHandler, MqttMessage, MqttProtocolVersion, MqttSettings, topic_matches
+from asyncua.pubsub.mqtt import (
+    MqttConnectionOptions,
+    MqttHandler,
+    MqttMessage,
+    MqttProtocolVersion,
+    MqttSettings,
+    topic_matches,
+)
 from asyncua.ua.ua_json import JsonEncoding
 
 
@@ -35,8 +42,8 @@ class InMemoryMqttClient:
         self.broker = broker
         self.show = show
 
-    async def connect(self, settings: MqttSettings, publisher_id: str, will: MqttMessage | None = None) -> None:
-        pass
+    async def connect(self, options: MqttConnectionOptions, will: MqttMessage | None = None) -> None:
+        self.protocol_version = options.protocol_version
 
     async def disconnect(self) -> None:
         pass

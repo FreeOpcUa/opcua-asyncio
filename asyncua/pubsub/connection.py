@@ -6,7 +6,6 @@ over the network
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 from typing import TYPE_CHECKING, Any, Self
 
@@ -37,14 +36,18 @@ from ..ua.uaerrors import UaError, UaStatusCodeError
 from ..ua.uaprotocol_auto import (
     BrokerConnectionTransportDataType,
     BrokerTransportQualityOfService,
+    JsonDataSetReaderMessageDataType,
+    JsonNetworkMessageContentMask,
     JsonWriterGroupMessageDataType,
     ReaderGroupDataType,
+    UadpDataSetReaderMessageDataType,
     WriterGroupDataType,
 )
 from .json_message import JsonMetaDataMsg, JsonNetworkMsg
 from .mqtt import (
     MQTT_JSON_PROFILE,
     TYPE_APPLICATION,
+    TYPE_DATA,
     TYPE_ENDPOINTS,
     MqttClient,
     MqttMessage,
@@ -139,7 +142,7 @@ class PubSubConnection(PubSubInformationModel):
         cls,
         name: str,
         publisher_id: Byte | UInt16 | UInt32 | UInt64 | String | Variant,
-        mqtt_client: MqttClient,
+        mqtt_client: MqttClient | None = None,
         settings: MqttSettings | None = None,
         reader_groups: list[ReaderGroup] | None = None,
         writer_groups: list[WriterGroup] | None = None,
@@ -278,6 +281,17 @@ class PubSubConnection(PubSubInformationModel):
         and sends messages from writers
         """
         logging.info("Starting Connection %s", await self.get_name())
+        is_json = self._cfg.TransportProfileUri == MQTT_JSON_PROFILE
+        for group in self._writer_groups:
+            if isinstance(group.get_msg_cfg(), JsonWriterGroupMessageDataType) != is_json:
+                raise UaError("WriterGroup message encoding does not match the connection transport")
+        for reader_group in self._reader_groups:
+            for reader in reader_group._reader:
+                message_settings = reader._cfg.MessageSettings
+                if (isinstance(message_settings, JsonDataSetReaderMessageDataType) and not is_json) or (
+                    isinstance(message_settings, UadpDataSetReaderMessageDataType) and is_json
+                ):
+                    raise UaError("DataSetReader message encoding does not match the connection transport")
         if self._cfg.TransportProfileUri == MQTT_JSON_PROFILE:
             await self._start_mqtt()
             return
@@ -335,11 +349,12 @@ class PubSubConnection(PubSubInformationModel):
         await event_generator.trigger(message=f"MQTT packet size {actual} exceeds maximum {maximum}")
 
     async def _start_mqtt(self) -> None:
-        if self._mqtt_client is None:
-            raise UaError("No MqttClient injected, use PubSubConnection.mqtt_json or set_mqtt_client")
+        mqtt_client = self._mqtt_client or self._app.create_mqtt_client()
+        if mqtt_client is None:
+            raise UaError("No MqttClient injected or configured through PubSub.mqtt_client_factory")
         settings: MqttSettings = self._network_settings
         publisher_id = self._cfg.PublisherId.Value
-        transport = MqttJsonTransport(self._mqtt_client, settings, publisher_id, self._report_mqtt_transport_limit)
+        transport = MqttJsonTransport(mqtt_client, settings, publisher_id, self._report_mqtt_transport_limit)
         retained_topics = self._retained_metadata_topics(settings, str(publisher_id))
         self._mqtt_transport = transport
         try:
@@ -386,16 +401,48 @@ class PubSubConnection(PubSubInformationModel):
         reader_pubid = reader._cfg.PublisherId
         pubid = str(reader_pubid.Value) if reader_pubid is not None and reader_pubid.Value is not None else "+"
         transport_settings = reader._cfg.TransportSettings
+        data_topic_writers: dict[str, set[int]] = {}
+        network_mask = reader._json_network_mask
+        dataset_mask = reader._json_mask
 
         async def on_data(message: MqttMessage) -> None:
-            decoded = transport.decode(message)
+            decoded = transport.decode(message, network_mask, dataset_mask, reader._cfg.DataSetFieldContentMask)
             if isinstance(decoded, JsonNetworkMsg):
+                has_dataset_header = (
+                    network_mask is None or JsonNetworkMessageContentMask.DataSetMessageHeader in network_mask
+                )
+                if not has_dataset_header:
+                    writer_ids = data_topic_writers.get(message.topic, set())
+                    wanted_writer = reader._cfg.DataSetWriterId
+                    if len(writer_ids) != 1 or (wanted_writer not in (0, next(iter(writer_ids)))):
+                        return
                 await reader.handle_json_message(decoded)
 
         async def on_metadata(message: MqttMessage) -> None:
             decoded = transport.decode(message)
             if isinstance(decoded, JsonMetaDataMsg):
-                await reader.handle_json_metadata(decoded)
+                if not reader._publisher_matches(decoded.PublisherId):
+                    return
+                queue_name = getattr(transport_settings, "QueueName", None)
+                topics = []
+                if decoded.WriterGroupName:
+                    topics.append(build_topic(settings, TYPE_DATA, decoded.PublisherId, decoded.WriterGroupName))
+                    if decoded.DataSetWriterName:
+                        topics.append(
+                            build_topic(
+                                settings,
+                                TYPE_DATA,
+                                decoded.PublisherId,
+                                decoded.WriterGroupName,
+                                decoded.DataSetWriterName,
+                            )
+                        )
+                if queue_name:
+                    topics.append(str(queue_name))
+                for topic in topics:
+                    data_topic_writers.setdefault(topic, set()).add(decoded.DataSetWriterId)
+                if reader._writer_matches(decoded.DataSetWriterId):
+                    await reader.handle_json_metadata(decoded)
 
         data_filter = reader_data_filter(settings, pubid, transport_settings)
         meta_filter = reader_metadata_filter(settings, pubid, transport_settings)
@@ -406,7 +453,7 @@ class PubSubConnection(PubSubInformationModel):
         ):
             raise UaError(f"DataSetReader {reader._cfg.Name} requires a RequestedDeliveryGuarantee")
         qos = qos_from_broker(requested_qos, settings.qos)
-        for topic_filter, handler in ((data_filter, on_data), (meta_filter, on_metadata)):
+        for topic_filter, handler in ((meta_filter, on_metadata), (data_filter, on_data)):
             granted_qos = await transport.subscribe(topic_filter, qos, handler)
             if granted_qos < qos:
                 await reader._set_state(PubSubState.Error)
@@ -435,8 +482,15 @@ class PubSubConnection(PubSubInformationModel):
         await reader_tasks
         if self._writer_tasks is not None:
             self._writer_tasks.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._writer_tasks
+            results = await asyncio.gather(self._writer_tasks, return_exceptions=True)
+            for result in results:
+                if isinstance(result, Exception):
+                    logger.error(
+                        "WriterGroup failed before connection shutdown: %s",
+                        result,
+                        exc_info=(type(result), result, result.__traceback__),
+                    )
+            self._writer_tasks = None
         await self._stop_mqtt()
         if self._transport is not None:
             self._transport.close()

@@ -9,7 +9,7 @@ import logging
 
 from asyncua import pubsub, ua
 from asyncua.pubsub.dataset import PubSubDataSourceDict
-from asyncua.pubsub.mqtt import MqttHandler, MqttMessage, MqttProtocolVersion, MqttSettings, topic_matches
+from asyncua.pubsub.mqtt import MqttConnectionOptions, MqttHandler, MqttMessage, MqttProtocolVersion, topic_matches
 
 
 class InMemoryBroker:
@@ -24,8 +24,8 @@ class InMemoryMqttClient:
     def __init__(self, broker: InMemoryBroker) -> None:
         self.broker = broker
 
-    async def connect(self, settings: MqttSettings, publisher_id: str, will: MqttMessage | None = None) -> None:
-        pass
+    async def connect(self, options: MqttConnectionOptions, will: MqttMessage | None = None) -> None:
+        self.protocol_version = options.protocol_version
 
     async def disconnect(self) -> None:
         pass
@@ -111,7 +111,7 @@ async def main() -> None:
     await ps_sub.add_connection(subscriber)
     async with ps_sub, ps_pub:
         for i in range(5):
-            source.datasources["Simple"] = {"Counter": ua.DataValue(ua.Variant(ua.Int32(i)))}
+            source.datasources["Simple"] = {"Counter": ua.DataValue(ua.Variant(ua.Int32(i), ua.VariantType.Int32))}
             await asyncio.sleep(1)
 
 

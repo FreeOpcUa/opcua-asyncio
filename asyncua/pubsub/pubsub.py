@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Self
@@ -22,10 +23,11 @@ from ..ua.uaprotocol_auto import (
     PubSubState,
     UABinaryFileDataType,
 )
-from ..ua.uatypes import QualifiedName, Variant
+from ..ua.uatypes import Variant
 from .connection import PubSubConnection
 from .dataset import PublishedDataItems, PublishedDataSet, PublishedEvents
 from .information_model import PubSubInformationModel
+from .mqtt import MqttClient
 
 if TYPE_CHECKING:
     from ..server.server import Server
@@ -38,13 +40,19 @@ class PubSub(PubSubInformationModel):
     Top Level PubSub Entry. Manages DataSets and Connections.
     """
 
-    def __init__(self, cfg: PubSubConfigurationDataType | None = None, server: Server | None = None) -> None:
+    def __init__(
+        self,
+        cfg: PubSubConfigurationDataType | None = None,
+        server: Server | None = None,
+        mqtt_client_factory: Callable[[], MqttClient] | None = None,
+    ) -> None:
         super().__init__()
         self._running = False
         self._pds: list[PublishedDataSet | PublishedDataItems | PublishedEvents] = []
         self._con: list[PubSubConnection] = []
         self._enabled = False
         self._server = server
+        self._mqtt_client_factory = mqtt_client_factory
         self._node = None
         if cfg is not None:
             self._pds = [self._wrap_dataset(pds) for pds in cfg.PublishedDataSets]
@@ -64,8 +72,9 @@ class PubSub(PubSubInformationModel):
         cls,
         connections: list[PubSubConnection] | None = None,
         datasets: list[PublishedDataSet | PublishedDataItems | PublishedEvents] | None = None,
+        mqtt_client_factory: Callable[[], MqttClient] | None = None,
     ) -> Self:
-        o = cls()
+        o = cls(mqtt_client_factory=mqtt_client_factory)
         if connections is not None:
             o._con = connections
             for con in connections:
@@ -73,6 +82,11 @@ class PubSub(PubSubInformationModel):
         if datasets is not None:
             o._pds = datasets
         return o
+
+    def create_mqtt_client(self) -> MqttClient | None:
+        if self._mqtt_client_factory is None:
+            return None
+        return self._mqtt_client_factory()
 
     async def init_information_model(self) -> None:
         """

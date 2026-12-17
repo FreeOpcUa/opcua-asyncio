@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, cast, get_args, get_origin
 
 from . import uatypes
 from .status_codes import StatusCodes
+from .ua_binary import _reshape, get_safe_type_hints
 from .uaerrors import UaError
 from .uatypes import (
     DataValue,
@@ -91,47 +92,26 @@ def _builtin_classes() -> dict[type, VariantType]:
 _BUILTIN_BY_CLASS = _builtin_classes()
 
 
-def _normalize_annotation(annotation: str) -> tuple[bool, bool, str]:
-    annotation = annotation.strip()
-    while len(annotation) >= 2 and annotation[0] == annotation[-1] and annotation[0] in "'\"":
-        annotation = annotation[1:-1].strip()
-    optional = False
-    if annotation.endswith("| None"):
-        annotation = annotation[: -len("| None")].strip()
-        optional = True
-    for wrapper in ("typing.Optional[", "Optional[", "ua.Nullable[", "Nullable["):
-        if annotation.startswith(wrapper) and annotation.endswith("]"):
-            annotation = annotation[len(wrapper) : -1].strip()
-            optional = True
-            break
-    is_list = annotation.startswith(("list[", "typing.List[", "List[")) and annotation.endswith("]")
-    if is_list:
-        annotation = annotation[annotation.index("[") + 1 : -1].strip()
-    for wrapper in ("ua.AllowSubtypes[", "AllowSubtypes["):
-        if annotation.startswith(wrapper) and annotation.endswith("]"):
-            annotation = annotation[len(wrapper) : -1].strip()
-            break
-    annotation = annotation.removeprefix("ua.")
-    match = re.fullmatch(r"(?P<name>\w+)", annotation)
-    if match is None:
-        raise UaError(f"Unsupported annotation for JSON encoding: {annotation}")
-    return is_list, optional, match.group("name")
+def _field_types(cls: type[Any]) -> dict[str, Any]:
+    from .. import ua
+
+    return get_safe_type_hints(cls, {"ua": ua})
 
 
-def _resolve_annotation(annotation: str) -> tuple[bool, str]:
-    is_list, _, name = _normalize_annotation(annotation)
-    return is_list, name
-
-
-def _is_optional_annotation(annotation: str) -> bool:
-    return _normalize_annotation(annotation)[1]
+def _value_type(value_type: Any) -> Any:
+    if uatypes.type_is_optional(value_type):
+        value_type = uatypes.type_from_optional(value_type)
+    if uatypes.type_allow_subclass(value_type):
+        value_type = uatypes.type_from_allow_subtype(value_type)
+    return value_type
 
 
 def _optional_structure_fields(cls: type[Any]) -> list[dataclasses.Field[Any]]:
     fields = dataclasses.fields(cls)
     if not any(fld.name == "Encoding" for fld in fields):
         return []
-    return [fld for fld in fields if fld.name != "Encoding" and _is_optional_annotation(str(fld.type))]
+    types = _field_types(cls)
+    return [fld for fld in fields if fld.name != "Encoding" and uatypes.type_is_optional(types[fld.name])]
 
 
 def _union_fields(cls: type[Any]) -> list[str]:
@@ -141,13 +121,12 @@ def _union_fields(cls: type[Any]) -> list[str]:
     return [name for name, value in vars(cls).items() if isinstance(value, property)]
 
 
-def _default_for_annotation(annotation: str) -> Any:
-    is_list, name = _resolve_annotation(annotation)
-    if is_list:
+def _default_for_type(value_type: Any) -> Any:
+    cls = _value_type(value_type)
+    if uatypes.type_is_list(cls):
         return []
-    cls = _resolve_type(name)
-    if cls is None:
-        raise UaError(f"Unknown type for optional UA field: {name}")
+    if _BUILTIN_BY_CLASS.get(cls) is VariantType.Boolean:
+        return False
     if cls is datetime:
         return MIN_DATETIME
     if cls is uuid.UUID:
@@ -155,17 +134,14 @@ def _default_for_annotation(annotation: str) -> Any:
     if isinstance(cls, type) and issubclass(cls, IntFlag):
         return cls(0)
     if isinstance(cls, type) and issubclass(cls, IntEnum):
-        return next(iter(cls))
+        try:
+            return cls(0)
+        except ValueError:
+            return 0
     try:
         return cls()
     except (TypeError, ValueError) as exc:
-        raise UaError(f"Cannot determine default value for optional UA field type {name}") from exc
-
-
-def _resolve_type(name: str) -> type | None:
-    from .. import ua
-
-    return getattr(ua, name, None)
+        raise UaError(f"Cannot determine default value for optional UA field type {cls}") from exc
 
 
 def _is_null_datetime(value: Any) -> bool:
@@ -200,11 +176,13 @@ def parse_datetime(text: str) -> datetime:
     return result
 
 
-def _is_default(value: Any, field: dataclasses.Field[Any]) -> bool:
-    if field.default is not dataclasses.MISSING:
-        return bool(value == field.default)
-    if field.default_factory is not dataclasses.MISSING:
-        return bool(value == field.default_factory())
+def _is_default(value: Any, value_type: Any) -> bool:
+    value_type = _value_type(value_type)
+    vt = _BUILTIN_BY_CLASS.get(value_type)
+    if vt in _INTEGER_TYPES | _STRING_INTEGER_TYPES | {VariantType.Boolean, VariantType.Float, VariantType.Double}:
+        return value == 0
+    if isinstance(value_type, type) and issubclass(value_type, (IntEnum, IntFlag)):
+        return value == 0
     return False
 
 
@@ -338,8 +316,10 @@ class JsonEncoder:
             return str(int(value))
         if vt in (VariantType.Float, VariantType.Double):
             return _encode_float(float(value))
-        if vt in (VariantType.String, VariantType.XmlElement):
+        if vt is VariantType.String:
             return str(value)
+        if vt is VariantType.XmlElement:
+            return value.Value
         if vt is VariantType.DateTime:
             return None if _is_null_datetime(value) else format_datetime(value)
         if vt is VariantType.Guid:
@@ -480,6 +460,7 @@ class JsonEncoder:
         if isinstance(obj, UaUnion):
             return self._encode_union(obj)
         fields = dataclasses.fields(obj)
+        field_types = _field_types(type(obj))
         optional_fields = _optional_structure_fields(type(obj))
         optional_names = {fld.name for fld in optional_fields}
         field_names = {fld.name for fld in fields}
@@ -503,13 +484,13 @@ class JsonEncoder:
                 continue
             if self.ctx.is_compact:
                 is_default = (
-                    value == _default_for_annotation(str(fld.type))
+                    value == _default_for_type(field_types[fld.name])
                     if fld.name in optional_names
-                    else _is_default(value, fld)
+                    else _is_default(value, field_types[fld.name])
                 )
                 if is_default:
                     continue
-            result[fld.name] = self.encode_field(str(fld.type), value)
+            result[fld.name] = self._encode_value_for_type(field_types[fld.name], value)
         return result
 
     def _encode_union(self, obj: Any) -> dict[str, Any]:
@@ -535,6 +516,7 @@ class JsonEncoder:
         return result
 
     def _encode_value_for_type(self, value_type: Any, value: Any) -> Any:
+        value_type = _value_type(value_type)
         origin = get_origin(value_type)
         if origin is list:
             item_type = get_args(value_type)[0]
@@ -549,27 +531,6 @@ class JsonEncoder:
         if isinstance(value_type, type) and dataclasses.is_dataclass(value_type):
             return self.encode_structure(value)
         raise UaError(f"Cannot JSON encode union field type {value_type}")
-
-    def encode_field(self, annotation: str, value: Any) -> Any:
-        is_list, name = _resolve_annotation(annotation)
-        if is_list:
-            return [self._encode_typed(name, item) for item in (value or [])]
-        return self._encode_typed(name, value)
-
-    def _encode_typed(self, name: str, value: Any) -> Any:
-        cls = _resolve_type(name)
-        if cls is None:
-            raise UaError(f"Unknown type for JSON encoding: {name}")
-        vt = _BUILTIN_BY_CLASS.get(cls)
-        if vt is not None:
-            return self.encode_builtin(vt, value)
-        if isinstance(cls, type) and issubclass(cls, IntFlag):
-            return int(value)
-        if isinstance(cls, type) and issubclass(cls, IntEnum):
-            return self._encode_enum(cls, value)
-        if dataclasses.is_dataclass(cls):
-            return self.encode_structure(value)
-        raise UaError(f"Cannot JSON encode type {name}")
 
     def _encode_enum(self, cls: type[IntEnum], value: Any) -> Any:
         if self.ctx.is_compact:
@@ -601,12 +562,67 @@ class JsonDecoder:
             default_type = _guess_type(obj)
         return self._variant_from_body(default_type, obj, None)
 
+    def decode_field_value(
+        self,
+        obj: Any,
+        variant_type: VariantType,
+        data_type: NodeId,
+        value_rank: int,
+    ) -> Variant:
+        if obj is None:
+            return Variant()
+        try:
+            expected_type = uatypes.get_type(data_type)
+        except KeyError:
+            expected_type = None
+
+        def decode_item(item: Any) -> Any:
+            if item is None:
+                return None
+            if isinstance(expected_type, type) and issubclass(expected_type, IntEnum):
+                return expected_type(_decode_enum_value(item))
+            if variant_type is VariantType.ExtensionObject and isinstance(item, dict):
+                if "UaTypeId" in item or "TypeId" in item:
+                    decoded = self.decode_extension_object(item)
+                    if decoded is not item:
+                        return decoded
+                if isinstance(expected_type, type) and dataclasses.is_dataclass(expected_type):
+                    return self.decode_structure(expected_type, item)
+            return self.decode_builtin(variant_type, item)
+
+        if isinstance(obj, dict) and ("UaType" in obj or "Type" in obj):
+            type_value = obj.get("UaType", obj.get("Type"))
+            if type_value is not None and VariantType(int(type_value)) is not variant_type:
+                return self.decode_variant(obj, variant_type)
+            body = obj.get("Value", obj.get("Body"))
+            dimensions = _validate_dimensions(obj.get("Dimensions"))
+            if isinstance(body, list):
+                values = [decode_item(item) for item in body]
+                if dimensions is not None:
+                    if math.prod(dimensions) != len(values):
+                        raise UaError("Variant Dimensions do not match the number of values")
+                if dimensions is not None and len(dimensions) > 1:
+                    return Variant(_reshape(values, dimensions), variant_type, dimensions, True)
+                return Variant(values, variant_type, is_array=True)
+            if dimensions is not None:
+                raise UaError("Variant Dimensions require an array value")
+            return Variant(decode_item(body), variant_type)
+        if isinstance(obj, list):
+            return Variant([decode_item(item) for item in obj], variant_type, is_array=True)
+        return Variant(decode_item(obj), variant_type)
+
     def _variant_from_body(self, vt: VariantType, body: Any, dims: list[int] | None) -> Variant:
+        dims = _validate_dimensions(dims)
         if isinstance(body, list):
             values = [self.decode_builtin(vt, item) for item in body]
-            if dims and len(dims) > 1:
-                return Variant(_reshape(values, dims), vt, [int(d) for d in dims], True)
+            if dims is not None:
+                if math.prod(dims) != len(values):
+                    raise UaError("Variant Dimensions do not match the number of values")
+            if dims is not None and len(dims) > 1:
+                return Variant(_reshape(values, dims), vt, dims, True)
             return Variant(values, vt, is_array=True)
+        if dims is not None:
+            raise UaError("Variant Dimensions require an array value")
         return Variant(self.decode_builtin(vt, body), vt)
 
     def decode_datavalue(self, obj: Any, default_type: VariantType | None = None) -> DataValue:
@@ -645,8 +661,14 @@ class JsonDecoder:
             return int(obj)
         if vt in (VariantType.Float, VariantType.Double):
             return _decode_float(obj)
-        if vt in (VariantType.String, VariantType.XmlElement):
+        if vt is VariantType.String:
             return str(obj)
+        if vt is VariantType.XmlElement:
+            from .uaprotocol_hand import XmlElement
+
+            if not isinstance(obj, str):
+                raise UaError("XmlElement must be a JSON string")
+            return XmlElement(obj)
         if vt is VariantType.DateTime:
             value = parse_datetime(obj)
             return None if _is_null_datetime(value) else value
@@ -784,6 +806,21 @@ class JsonDecoder:
                 raise UaError("Binary ExtensionObject requires a Base64 body")
             return ExtensionObject(nodeid, uatypes.ByteString(base64.b64decode(body)))
         cls = uatypes.extension_objects_by_datatype.get(nodeid)
+        if cls is None and nodeid.NamespaceIndex == 0:
+            from .. import ua
+
+            cls = next(
+                (
+                    registered
+                    for registered in uatypes.extension_objects_by_typeid.values()
+                    if getattr(registered, "data_type", None) == nodeid
+                ),
+                None,
+            )
+            if cls is not None:
+                public_cls = getattr(ua, cls.__name__, cls)
+                if getattr(public_cls, "data_type", None) == nodeid:
+                    cls = public_cls
         if cls is None:
             raise UaError(f"Unknown DataType for ExtensionObject: {nodeid}")
         return self.decode_structure(cls, body if body is not None else obj)
@@ -815,6 +852,7 @@ class JsonDecoder:
                     raise UaError("EncodingMask is not allowed in VerboseEncoding")
                 optional_mask = sum(1 << index for index, fld in enumerate(optional_fields) if fld.name in obj)
         optional_indexes = {fld.name: index for index, fld in enumerate(optional_fields)}
+        field_types = _field_types(cls)
         kwargs: dict[str, Any] = {}
         for fld in dataclasses.fields(cast(Any, cls)):
             if not fld.init or fld.name == "Encoding":
@@ -825,11 +863,17 @@ class JsonDecoder:
                     kwargs[fld.name] = None
                     continue
                 if fld.name not in obj:
-                    kwargs[fld.name] = _default_for_annotation(str(fld.type))
+                    kwargs[fld.name] = _default_for_type(field_types[fld.name])
                     continue
             if fld.name not in obj:
+                field_type = _value_type(field_types[fld.name])
+                if self.ctx.is_compact and _is_default(0, field_type):
+                    kwargs[fld.name] = _default_for_type(field_type)
                 continue
-            kwargs[fld.name] = self.decode_field(str(fld.type), obj[fld.name])
+            if obj[fld.name] is None:
+                kwargs[fld.name] = None
+            else:
+                kwargs[fld.name] = self._decode_value_for_type(field_types[fld.name], obj[fld.name])
         return cls(**kwargs)
 
     def _decode_union(self, cls: type, obj: dict[str, Any]) -> Any:
@@ -862,6 +906,7 @@ class JsonDecoder:
         return result
 
     def _decode_value_for_type(self, value_type: Any, obj: Any) -> Any:
+        value_type = _value_type(value_type)
         origin = get_origin(value_type)
         if origin is list:
             item_type = get_args(value_type)[0]
@@ -878,29 +923,6 @@ class JsonDecoder:
         if isinstance(value_type, type) and dataclasses.is_dataclass(value_type):
             return self.decode_structure(value_type, obj)
         raise UaError(f"Cannot JSON decode union field type {value_type}")
-
-    def decode_field(self, annotation: str, obj: Any) -> Any:
-        is_list, name = _resolve_annotation(annotation)
-        if obj is None:
-            return None
-        if is_list:
-            return [self._decode_typed(name, item) for item in obj]
-        return self._decode_typed(name, obj)
-
-    def _decode_typed(self, name: str, obj: Any) -> Any:
-        cls = _resolve_type(name)
-        if cls is None:
-            raise UaError(f"Unknown type for JSON decoding: {name}")
-        vt = _BUILTIN_BY_CLASS.get(cls)
-        if vt is not None:
-            return self.decode_builtin(vt, obj)
-        if isinstance(cls, type) and issubclass(cls, IntFlag):
-            return cls(int(obj))
-        if isinstance(cls, type) and issubclass(cls, IntEnum):
-            return cls(_decode_enum_value(obj))
-        if dataclasses.is_dataclass(cls) and isinstance(cls, type):
-            return self.decode_structure(cls, obj)
-        raise UaError(f"Cannot JSON decode type {name}")
 
 
 def _status_symbol(status: StatusCode) -> str | None:
@@ -931,6 +953,18 @@ def _decode_enum_value(obj: Any) -> int:
     return int(obj)
 
 
+def _validate_dimensions(dimensions: Any) -> list[int] | None:
+    if dimensions is None:
+        return None
+    if (
+        not isinstance(dimensions, list)
+        or not dimensions
+        or any(type(dimension) is not int or dimension < 0 for dimension in dimensions)
+    ):
+        raise UaError("Variant Dimensions must contain non-negative integers")
+    return dimensions
+
+
 def _encode_uri(uri: str) -> str:
     return uri.replace("%", "%25").replace(";", "%3B")
 
@@ -951,13 +985,6 @@ def _flatten(value: Any) -> list[Any]:
         else:
             result.append(item)
     return result
-
-
-def _reshape(values: list[Any], dims: list[int]) -> list[Any]:
-    if len(dims) == 1:
-        return values
-    step = len(values) // dims[0] if dims[0] else 0
-    return [_reshape(values[i * step : (i + 1) * step], dims[1:]) for i in range(dims[0])]
 
 
 def _looks_like_container(obj: dict[str, Any]) -> bool:

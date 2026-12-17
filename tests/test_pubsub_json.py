@@ -1,6 +1,7 @@
 import asyncio
 import json
 from datetime import UTC, datetime
+from enum import IntEnum
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -22,6 +23,7 @@ from asyncua.pubsub.json_message import (
     JsonMetaDataMsg,
     JsonNetworkMsg,
     decode_message,
+    decode_payload,
     encode_action_metadata_message,
     encode_action_network_message,
     encode_action_responder_message,
@@ -36,6 +38,7 @@ from asyncua.pubsub.mqtt import (
     CONTENT_TYPE_JSON_GZIP,
     JsonFileRetainedTopicStore,
     MqttClient,
+    MqttConnectionOptions,
     MqttHandler,
     MqttMessage,
     MqttProtocolVersion,
@@ -44,6 +47,8 @@ from asyncua.pubsub.mqtt import (
     action_response_topic,
     build_topic,
     mqtt_publish_packet_size,
+    reader_data_filter,
+    reader_metadata_filter,
     topic_matches,
     validate_topic_filter,
 )
@@ -87,8 +92,9 @@ class FakeMqttClient:
         self.connected = False
         self.own: list[tuple[str, MqttHandler]] = []
 
-    async def connect(self, settings: MqttSettings, publisher_id: str, will: MqttMessage | None = None) -> None:
+    async def connect(self, options: MqttConnectionOptions, will: MqttMessage | None = None) -> None:
         self.will = will
+        self.protocol_version = options.protocol_version
         self.connected = True
 
     async def disconnect(self) -> None:
@@ -117,6 +123,13 @@ def test_fake_client_is_a_mqtt_client() -> None:
     assert isinstance(FakeMqttClient(FakeBroker()), MqttClient)
 
 
+def test_pubsub_mqtt_client_factory_creates_a_client() -> None:
+    client = FakeMqttClient(FakeBroker())
+    application = pubsub.PubSub.new(mqtt_client_factory=lambda: client)
+
+    assert application.create_mqtt_client() is client
+
+
 def test_optional_gmqtt_adapter_implements_mqtt_client_protocol() -> None:
     assert isinstance(pubsub.GmqttClient(), MqttClient)
 
@@ -127,6 +140,8 @@ def test_topics() -> None:
     assert build_topic(settings, "metadata", "pub") == "opcua/json/metadata/pub"
     assert action_request_topic(settings, "responder", "actions") == "opcua/json/action-request/responder/actions"
     assert action_response_topic(settings, "responder", "actions") == "opcua/json/action-response/responder/actions"
+    assert reader_data_filter(settings, "+", None) == "opcua/json/data/+/#"
+    assert reader_metadata_filter(settings, "+", None) == "opcua/json/metadata/+/#"
     for bad in ["a/b", "a+", "#", "$SYS", ""]:
         with pytest.raises(UaError):
             build_topic(settings, "data", bad)
@@ -362,6 +377,133 @@ def test_metadata_structure_roundtrip() -> None:
     meta = ua.DataSetMetaDataType(Name="x", Fields=[ua.FieldMetaData(Name="a", BuiltInType=6, DataType=ua.NodeId(6))])
     encoded = JsonEncoder().encode_structure(meta)
     assert JsonDecoder().decode_structure(ua.DataSetMetaDataType, encoded) == meta
+
+
+@pytest.mark.parametrize("encoding", [JsonEncoding.COMPACT, JsonEncoding.VERBOSE])
+@pytest.mark.parametrize("value", [ua.EUInformation(UnitId=3), ua.Argument(Name="test", ValueRank=-1)])
+def test_builtin_extension_object_roundtrip(encoding, value) -> None:
+    context = JsonContext(encoding)
+    encoded = JsonEncoder(context).encode_variant(ua.Variant(value, ua.VariantType.ExtensionObject))
+    decoded = JsonDecoder(context).decode_variant(encoded)
+    assert decoded.Value == value
+
+
+@pytest.mark.parametrize("is_optional", [False, True])
+def test_compact_structure_uses_ua_default_not_constructor_default(is_optional) -> None:
+    value = ua.StructureField(Name="field", IsOptional=is_optional)
+    encoded = JsonEncoder().encode_structure(value)
+    assert ("IsOptional" in encoded) is is_optional
+    assert JsonDecoder().decode_structure(ua.StructureField, encoded).IsOptional is is_optional
+
+
+def test_variant_rejects_excessive_dimensions() -> None:
+    with pytest.raises(UaError, match="Dimensions"):
+        JsonDecoder().decode_variant({"UaType": int(ua.VariantType.Int32), "Value": [], "Dimensions": [100000000, 2]})
+    with pytest.raises(UaError, match="Dimensions"):
+        JsonDecoder().decode_variant({"UaType": int(ua.VariantType.Int32), "Value": [1], "Dimensions": 1})
+    with pytest.raises(UaError, match="MAX_RESHAPE_ELEMENTS"):
+        JsonDecoder().decode_variant(
+            {
+                "UaType": int(ua.VariantType.Int32),
+                "Value": [0] * 1_000_001,
+                "Dimensions": [1_000_001, 1],
+            }
+        )
+
+
+def test_xml_element_roundtrip() -> None:
+    value = ua.Variant(ua.XmlElement("<a/>"), ua.VariantType.XmlElement)
+    encoded = JsonEncoder().encode_variant(value)
+    assert encoded["Value"] == "<a/>"
+    assert JsonDecoder().decode_variant(encoded) == value
+    with pytest.raises(UaError):
+        JsonDecoder().decode_variant({"UaType": int(ua.VariantType.XmlElement), "Value": 123})
+
+
+def test_custom_structure_with_nested_custom_types(monkeypatch) -> None:
+    class CustomEnum(IntEnum):
+        Zero = 0
+        One = 1
+
+    inner_id, enum_id = ua.NodeId(50101, 2), ua.NodeId(50102, 2)
+    inner = make_structure(
+        inner_id,
+        "JsonNestedInner",
+        ua.StructureDefinition(
+            Fields=[ua.StructureField(Name="Number", DataType=ua.NodeId(ua.ObjectIds.Int32), IsOptional=False)]
+        ),
+    )["JsonNestedInner"]
+    monkeypatch.setitem(ua.extension_objects_by_datatype, inner_id, inner)
+    monkeypatch.setitem(ua.enums_by_datatype, enum_id, CustomEnum)
+    outer = make_structure(
+        ua.NodeId(50103, 2),
+        "JsonNestedOuter",
+        ua.StructureDefinition(
+            Fields=[
+                ua.StructureField(Name="Inner", DataType=inner_id, IsOptional=False),
+                ua.StructureField(Name="Choice", DataType=enum_id, IsOptional=False),
+            ]
+        ),
+    )["JsonNestedOuter"]
+    value = outer(Inner=inner(Number=7), Choice=CustomEnum.One)
+    for encoding in (JsonEncoding.COMPACT, JsonEncoding.VERBOSE):
+        context = JsonContext(encoding)
+        encoded = JsonEncoder(context).encode_structure(value)
+        assert JsonDecoder(context).decode_structure(outer, encoded) == value
+
+
+def test_dataset_payload_uses_metadata_type_and_field_mask(monkeypatch) -> None:
+    holder_id = ua.NodeId(50104, 2)
+    holder = make_structure(
+        holder_id,
+        "JsonValueHolder",
+        ua.StructureDefinition(
+            Fields=[
+                ua.StructureField(
+                    Name="Value",
+                    DataType=ua.NodeId(ua.ObjectIds.Int32),
+                    IsOptional=False,
+                )
+            ]
+        ),
+    )["JsonValueHolder"]
+    monkeypatch.setitem(ua.extension_objects_by_datatype, holder_id, holder)
+    field = ua.FieldMetaData(
+        Name="Holder",
+        BuiltInType=int(ua.VariantType.ExtensionObject),
+        DataType=holder_id,
+        ValueRank=-1,
+    )
+    decoded = decode_payload({"Holder": {"Value": 42}}, [field])
+    assert decoded["Holder"].Value == ua.Variant(holder(Value=42), ua.VariantType.ExtensionObject)
+
+    scalar = ua.FieldMetaData(
+        Name="Count",
+        BuiltInType=int(ua.VariantType.Int32),
+        DataType=ua.NodeId(ua.ObjectIds.Int32),
+        ValueRank=-1,
+    )
+    datavalue = decode_payload(
+        {"Count": {"Value": 42, "Status": {"Code": 0x40000000}}},
+        [scalar],
+        field_mask=ua.DataSetFieldContentMask.StatusCode,
+    )["Count"]
+    assert datavalue.Value == ua.Variant(42, ua.VariantType.Int32)
+    assert datavalue.StatusCode == ua.StatusCode(0x40000000)
+
+
+def test_decode_headerless_json_uses_reader_masks() -> None:
+    message = JsonNetworkMsg(Messages=[_dataset_msg(DS.FieldEncoding1 | DS.FieldEncoding2)])
+    encoded = encode_network_message(message, NW.SingleDataSetMessage)
+    decoded = decode_message(
+        to_bytes(encoded),
+        network_mask=NW.SingleDataSetMessage,
+        dataset_mask=DS(0),
+    )
+
+    assert isinstance(decoded, JsonNetworkMsg)
+    assert decoded.has_network_header is False
+    assert decoded.Messages[0].RawPayload == {"a": {"UaType": 6, "Value": 1}}
 
 
 def test_optional_structure_fields_follow_compact_and_verbose_mappings() -> None:
@@ -843,6 +985,8 @@ def test_action_request_and_response_message_mappings_roundtrip() -> None:
         ],
     )
     encoded_request = encode_action_network_message(request, mask)
+    assert "Message" in encoded_request
+    assert "Messages" not in encoded_request
     decoded_request = decode_message(to_bytes(encoded_request))
 
     assert isinstance(decoded_request, JsonActionNetworkMsg)
@@ -851,6 +995,9 @@ def test_action_request_and_response_message_mappings_roundtrip() -> None:
     assert decoded_request.ResponseAddress == request.ResponseAddress
     assert decoded_request.CorrelationData == b"correlation"
     assert decoded_request.Messages[0].Payload["Setpoint"] == 12.5
+    for timeout_hint in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(UaError, match="TimeoutHint"):
+            decode_message({**encoded_request, "TimeoutHint": timeout_hint})
 
     response = JsonActionNetworkMsg(
         PublisherId="Responder",
@@ -983,6 +1130,41 @@ async def _published_dataset(name: str = "Simple") -> pubsub.PublishedDataSet:
         "Double": ua.DataValue(ua.Variant(1.5, ua.VariantType.Double)),
     }
     return pds
+
+
+async def test_headerless_reader_matches_data_topic_to_writer_metadata() -> None:
+    broker = FakeBroker()
+    client = FakeMqttClient(broker)
+    sink = Sink()
+    field = ua.FieldMetaData(
+        Name="Count",
+        BuiltInType=int(ua.VariantType.Int32),
+        DataType=ua.NodeId(ua.ObjectIds.Int32),
+        ValueRank=-1,
+    )
+    meta = ua.DataSetMetaDataType(Name="D", Fields=[field])
+    reader = pubsub.DataSetReader.new_json(
+        ua.Variant("Pub", ua.VariantType.String),
+        ua.UInt16(1),
+        meta=pubsub.DataSetMeta(meta),
+        subscribed=sink,
+        network_mask=NW.SingleDataSetMessage,
+    )
+    connection = pubsub.PubSubConnection.mqtt_json("sub", "Sub", client)
+    settings = MqttSettings()
+    transport = pubsub.MqttJsonTransport(client, settings, "Sub")
+    await connection._subscribe_reader(transport, settings, "Pub", reader)
+
+    for writer_id, writer_name in ((1, "W1"), (2, "W2")):
+        message = JsonMetaDataMsg("Pub", writer_id, "G", writer_name, meta)
+        topic = f"opcua/json/metadata/Pub/G/{writer_name}"
+        await broker.deliver(MqttMessage(topic, to_bytes(encode_metadata_message(message))))
+
+    await broker.deliver(MqttMessage("opcua/json/data/Pub/G", to_bytes({"Count": 10})))
+    assert "Count" not in sink.values
+
+    await broker.deliver(MqttMessage("opcua/json/data/Pub/G/W1", to_bytes({"Count": 42})))
+    assert sink.values["Count"].Value == ua.Variant(42, ua.VariantType.Int32)
 
 
 @pytest.mark.parametrize("encoding", [JsonEncoding.COMPACT, JsonEncoding.VERBOSE])

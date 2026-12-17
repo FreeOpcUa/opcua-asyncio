@@ -36,6 +36,7 @@ from ..ua.uaprotocol_auto import (
     FieldMetaData,
     JsonDataSetMessageContentMask,
     JsonDataSetReaderMessageDataType,
+    JsonNetworkMessageContentMask,
     PubSubState,
     ReaderGroupDataType,
     SubscribedDataSetMirrorDataType,
@@ -136,6 +137,7 @@ class DataSetReader(PubSubInformationModel):
         subscribed: SubscribedDataSet | None = None,
         *,
         writer_group_id: UInt16 = UInt16(0),
+        network_mask: JsonNetworkMessageContentMask | None = None,
         message_mask: JsonDataSetMessageContentMask | None = None,
         queue_name: String | None = None,
         metadata_queue_name: String | None = None,
@@ -149,8 +151,16 @@ class DataSetReader(PubSubInformationModel):
         metadata_queue_name: MQTT topic filter of the metadata messages
         """
         o = cls.new(publisher_id, writer_group_id, dataset_writer_id, meta, name, enabled, subscribed)
+        if network_mask is None:
+            network_mask = (
+                JsonNetworkMessageContentMask.NetworkMessageHeader
+                | JsonNetworkMessageContentMask.DataSetMessageHeader
+                | JsonNetworkMessageContentMask.PublisherId
+                | JsonNetworkMessageContentMask.WriterGroupName
+            )
         o._cfg.MessageSettings = JsonDataSetReaderMessageDataType(
-            DataSetMessageContentMask=message_mask if message_mask is not None else JsonDataSetMessageContentMask(0)
+            NetworkMessageContentMask=network_mask,
+            DataSetMessageContentMask=message_mask if message_mask is not None else JsonDataSetMessageContentMask(0),
         )
         if qos == BrokerTransportQualityOfService.NotSpecified:
             raise UaError("A DataSetReader requires a RequestedDeliveryGuarantee")
@@ -196,6 +206,8 @@ class DataSetReader(PubSubInformationModel):
         self._cfg.DataSetMetaData = meta._meta
 
     async def handle_dataset(self, ds: UadpDataSetMessage) -> None:
+        if self.timeout_ev is not None:
+            self.timeout_ev.set()
         if isinstance(ds, UadpDataSetDataValue):
             fields = [DataSetValue(m.Name, d, m) for d, m in zip(ds.Data, self._meta._fields)]
         elif isinstance(ds, UadpDataSetDeltaDataValue):
@@ -241,9 +253,9 @@ class DataSetReader(PubSubInformationModel):
         for ds in msg.Messages:
             if not self._publisher_matches(ds.PublisherId) or not self._writer_matches(ds.DataSetWriterId):
                 continue
+            if self.timeout_ev is not None:
+                self.timeout_ev.set()
             if ds.RawPayload is None:
-                if self.timeout_ev is not None:
-                    self.timeout_ev.set()
                 continue
             await self.handle_json_dataset(ds, msg.promoted_fields)
             delivered = True
@@ -253,7 +265,13 @@ class DataSetReader(PubSubInformationModel):
         if ds.RawPayload is None:
             return
         namespaces = tuple(self._meta._meta.Namespaces)
-        values = decode_payload(ds.RawPayload, self._meta._meta.Fields, self._json_mask, namespaces)
+        values = decode_payload(
+            ds.RawPayload,
+            self._meta._meta.Fields,
+            self._json_mask,
+            namespaces,
+            self._cfg.DataSetFieldContentMask,
+        )
         metadata_fields = {str(field.Name): field for field in self._meta._meta.Fields if field.Name is not None}
         for name, encoded in (promoted_fields or {}).items():
             metadata_field = metadata_fields.get(name)
@@ -280,6 +298,13 @@ class DataSetReader(PubSubInformationModel):
         settings = self._cfg.MessageSettings
         if isinstance(settings, JsonDataSetReaderMessageDataType):
             return settings.DataSetMessageContentMask
+        return None
+
+    @property
+    def _json_network_mask(self) -> JsonNetworkMessageContentMask | None:
+        settings = self._cfg.MessageSettings
+        if isinstance(settings, JsonDataSetReaderMessageDataType):
+            return settings.NetworkMessageContentMask
         return None
 
     def _datavalues_from_raw(self, data: UadpDataSetRaw, header: UadpDataSetMessageHeader) -> list[DataValue]:
@@ -316,7 +341,8 @@ class DataSetReader(PubSubInformationModel):
                 await asyncio.sleep(0.1)
             else:
                 try:
-                    await asyncio.wait_for(self.timeout_ev.wait(), self._cfg.MessageReceiveTimeout * 1000)
+                    await asyncio.wait_for(self.timeout_ev.wait(), self._cfg.MessageReceiveTimeout / 1000)
+                    self.timeout_ev.clear()
                 except TimeoutError:
                     logger.warning("%s: Timed out", self._cfg.Name)
                     await self._set_state(PubSubState.Error)

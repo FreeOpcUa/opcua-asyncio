@@ -14,6 +14,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..ua.ua_json import JsonContext, JsonEncoder, JsonEncoding
 from ..ua.uaerrors import UaError
@@ -26,6 +27,7 @@ from ..ua.uaprotocol_auto import (
     EndpointDescription,
     FieldMetaData,
     JsonDataSetMessageContentMask,
+    JsonNetworkMessageContentMask,
     KeyValuePair,
     PubSubConnectionDataType,
     PubSubState,
@@ -70,6 +72,7 @@ from .mqtt import (
     TYPE_METADATA,
     TYPE_STATUS,
     MqttClient,
+    MqttConnectionOptions,
     MqttHandler,
     MqttMessage,
     MqttProtocolVersion,
@@ -240,7 +243,10 @@ class MqttJsonTransport:
             return
         while True:
             await asyncio.sleep(interval)
-            await self._publish_status(PubSubState.Operational)
+            try:
+                await self._publish_status(PubSubState.Operational)
+            except Exception:
+                logger.exception("Cannot publish cyclic MQTT PubSub status")
 
     def _message(self, topic: str, payload: bytes, message_type: str, qos: int | None = None) -> MqttMessage:
         content_type = CONTENT_TYPE_JSON
@@ -267,7 +273,8 @@ class MqttJsonTransport:
         endpoints: list[EndpointDescription] | None = None,
     ) -> None:
         will = None if self._settings.status_interval is not None else self._status_message(PubSubState.Error)
-        await self._client.connect(self._settings, str(self._publisher_id), will)
+        options = await self._connection_options()
+        await self._client.connect(options, will)
         self._connected = True
         if (
             self._settings.mqtt_version != "BestAvailable"
@@ -323,6 +330,67 @@ class MqttJsonTransport:
             except Exception:
                 logger.exception("Cannot clean up MQTT transport after startup failure")
             raise
+
+    async def _connection_options(self) -> MqttConnectionOptions:
+        settings = self._settings
+        address = urlsplit(settings.url)
+        if address.scheme not in {"mqtt", "mqtts"} or address.hostname is None:
+            raise UaError(f"Unsupported MQTT URL: {settings.url}")
+        username, password = settings.username, settings.password
+        if settings.credential_provider is not None:
+            credentials = await settings.credential_provider(settings.resource_uri, settings.authentication_profile_uri)
+            if credentials is not None:
+                username, password = credentials
+        supported_profile = "http://opcfoundation.org/UA-Profile/Authentication/mqtt-username"
+        if settings.authentication_profile_uri not in (None, "", supported_profile):
+            raise UaError(f"Unsupported MQTT authentication profile: {settings.authentication_profile_uri}")
+        if settings.authentication_profile_uri == supported_profile and username is None and password is None:
+            raise UaError("The MQTT username authentication profile requires credentials")
+        if settings.resource_uri and username is None and password is None:
+            raise UaError("ResourceUri requires a credential provider or configured MQTT credentials")
+        return MqttConnectionOptions(
+            url=settings.url,
+            client_id=settings.client_id or str(self._publisher_id),
+            protocol_version=(
+                MqttProtocolVersion.V311 if settings.mqtt_version == "3.1.1" else MqttProtocolVersion.V50
+            ),
+            keep_alive=settings.keep_alive,
+            ssl_context=settings.ssl_context or address.scheme == "mqtts",
+            username=username,
+            password=password,
+            properties=self._connection_properties(),
+        )
+
+    def _connection_properties(self) -> dict[str, Any]:
+        property_names = {
+            "ReceiveMaximum": "receive_maximum",
+            "MaximumPacketSize": "maximum_packet_size",
+            "SessionExpiryInterval": "session_expiry_interval",
+            "TopicAliasMaximum": "topic_alias_maximum",
+            "RequestResponseInformation": "request_response_info",
+            "RequestProblemInformation": "request_problem_info",
+        }
+        properties: dict[str, Any] = {}
+        user_properties: list[tuple[str, str]] = []
+        for pair in self._settings.connection_properties:
+            name = str(pair.Key.Name).removeprefix("connection-")
+            if name in {"MqttVersion", "MqttTopicPrefix", "ClientID"}:
+                continue
+            value = pair.Value.Value
+            if name in property_names:
+                properties[property_names[name]] = value
+            else:
+                user_properties.append((name, self._encode_user_property(pair.Value)))
+        if user_properties:
+            properties["user_property"] = user_properties
+        return properties
+
+    @staticmethod
+    def _encode_user_property(value: Variant) -> str:
+        if value.VariantType is VariantType.String:
+            return str(value.Value)
+        encoded = JsonEncoder(JsonContext(JsonEncoding.VERBOSE)).encode_variant(value)
+        return json.dumps(encoded, separators=(",", ":"), ensure_ascii=False)
 
     async def _cancel_task(self, task: asyncio.Task[None] | None) -> None:
         if task is None:
@@ -588,7 +656,11 @@ class MqttJsonTransport:
         return MESSAGE_TYPE_DATA
 
     def decode(
-        self, message: MqttMessage
+        self,
+        message: MqttMessage,
+        network_mask: JsonNetworkMessageContentMask | None = None,
+        dataset_mask: JsonDataSetMessageContentMask | None = None,
+        field_mask: DataSetFieldContentMask = DataSetFieldContentMask(0),
     ) -> (
         JsonNetworkMsg
         | JsonMetaDataMsg
@@ -608,12 +680,17 @@ class MqttJsonTransport:
                     payload = stream.read(self._settings.max_decompressed_size + 1)
                 if len(payload) > self._settings.max_decompressed_size:
                     raise UaError("Compressed MQTT PubSub message exceeds max_decompressed_size")
-            decoded = decode_message(payload)
+            decoded = decode_message(
+                payload,
+                network_mask=network_mask,
+                dataset_mask=dataset_mask,
+                field_mask=field_mask,
+            )
             if self._client.protocol_version is MqttProtocolVersion.V50:
-                if message.content_type not in {CONTENT_TYPE_JSON, CONTENT_TYPE_JSON_GZIP}:
-                    raise UaError("MQTT 5 PubSub message has an unsupported or missing ContentType")
+                if message.content_type not in {None, CONTENT_TYPE_JSON, CONTENT_TYPE_JSON_GZIP}:
+                    raise UaError("MQTT 5 PubSub message has an unsupported ContentType")
                 expected_type = self._message_type_for(decoded)
-                if message.user_properties.get(UA_MESSAGE_TYPE) != expected_type:
+                if message.user_properties.get(UA_MESSAGE_TYPE) not in (None, expected_type):
                     raise UaError(f"MQTT UAMessageType must be {expected_type}")
             if isinstance(decoded, JsonNetworkMsg):
                 decoded.promoted_fields = {

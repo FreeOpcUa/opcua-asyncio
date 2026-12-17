@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 from uuid import uuid4
 
 from ..ua.uaerrors import UaError
@@ -86,6 +86,20 @@ class MqttMessage:
     message_expiry: int | None = None
 
 
+@dataclass(frozen=True)
+class MqttConnectionOptions:
+    """Resolved MQTT broker and client options, without PubSub configuration."""
+
+    url: str
+    client_id: str
+    protocol_version: MqttProtocolVersion
+    keep_alive: int
+    ssl_context: ssl.SSLContext | bool
+    username: str | None = None
+    password: str | None = field(default=None, repr=False)
+    properties: dict[str, Any] = field(default_factory=dict, repr=False)
+
+
 MqttHandler = Callable[[MqttMessage], Awaitable[None]]
 MqttCredentialProvider = Callable[[str | None, str | None], Awaitable[tuple[str | None, str | None] | None]]
 
@@ -101,13 +115,8 @@ class MqttClient(Protocol):
     @property
     def protocol_version(self) -> MqttProtocolVersion: ...
 
-    async def connect(
-        self,
-        settings: MqttSettings,
-        publisher_id: str,
-        will: MqttMessage | None = None,
-    ) -> None:
-        """Connects with PubSub settings, using PublisherId as ClientID when none is configured."""
+    async def connect(self, options: MqttConnectionOptions, will: MqttMessage | None = None) -> None:
+        """Connects using resolved MQTT options."""
         ...
 
     async def disconnect(self) -> None:
@@ -425,12 +434,16 @@ def metadata_topic(
 def reader_data_filter(settings: MqttSettings, publisher_id: str, transport: object | None) -> str:
     if isinstance(transport, BrokerDataSetReaderTransportDataType) and transport.QueueName:
         return validate_topic_filter(transport.QueueName)
+    if publisher_id == "+":
+        return build_topic(settings, TYPE_DATA, "_").rsplit("/", 1)[0] + "/+/#"
     return build_topic(settings, TYPE_DATA, publisher_id) + "/#"
 
 
 def reader_metadata_filter(settings: MqttSettings, publisher_id: str, transport: object | None) -> str:
     if isinstance(transport, BrokerDataSetReaderTransportDataType) and transport.MetaDataQueueName:
         return validate_topic_filter(transport.MetaDataQueueName)
+    if publisher_id == "+":
+        return build_topic(settings, TYPE_METADATA, "_").rsplit("/", 1)[0] + "/+/#"
     return build_topic(settings, TYPE_METADATA, publisher_id) + "/#"
 
 
