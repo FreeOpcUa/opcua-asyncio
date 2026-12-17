@@ -10,6 +10,7 @@ from .subscribed_dataset import *
 from .mqtt import (
     JsonFileRetainedTopicStore,
     MqttClient,
+    MqttConnectionOptions,
     MqttCredentialProvider,
     MqttMessage,
     MqttProtocolVersion,

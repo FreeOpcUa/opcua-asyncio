@@ -8,6 +8,7 @@ from ..ua.uaprotocol_auto import DataSetWriterDataType, FieldMetaData, PubSubSta
 from ..ua.uatypes import Byte, String, UInt16, UInt32, UInt64, Variant
 from .dataset import DataSetMeta, DataSetValue, PublishedDataItems, PublishedDataSet, PublishedEvents
 from .json_message import JsonMetaDataMsg
+from .mqtt import MqttClient
 from .uadp import UadpNetworkMessage
 
 
@@ -45,6 +46,9 @@ class IPubSub(Protocol):
     def get_published_dataset(
         self, name: String | None
     ) -> PublishedDataSet | PublishedDataItems | PublishedEvents | None:
+        raise NotImplementedError
+
+    def create_mqtt_client(self) -> MqttClient | None:
         raise NotImplementedError
 
 

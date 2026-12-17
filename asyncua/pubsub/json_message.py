@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -542,13 +543,15 @@ def encode_action_network_message(
         raise UaError("Action NetworkMessage cannot mix requests and responses")
     if not is_response and (message.ResponseAddress is None or message.TimeoutHint is None):
         raise UaError("Action request NetworkMessage requires ResponseAddress and TimeoutHint")
+    if message.TimeoutHint is not None and not math.isfinite(message.TimeoutHint):
+        raise UaError("Action TimeoutHint must be finite")
     result: dict[str, Any] = {
         "MessageId": message.MessageId,
         "MessageType": MESSAGE_TYPE_ACTION_RESPONSE if is_response else MESSAGE_TYPE_ACTION_REQUEST,
         "PublisherId": message.PublisherId,
         "Timestamp": format_datetime(message.Timestamp),
         "RequestorId": message.RequestorId,
-        "Messages": [
+        "Message": [
             _encode_action_dataset_message(item, mask, field_mask, namespaces, is_response) for item in message.Messages
         ],
     }
@@ -564,9 +567,20 @@ def to_bytes(obj: Any) -> bytes:
     return json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
-def _decode_dataset_message(obj: dict[str, Any], decoder: JsonDecoder) -> JsonDataSetMsg:
-    msg = JsonDataSetMsg()
-    if not _has_header_keys(obj):
+def _decode_dataset_message(
+    obj: Any,
+    decoder: JsonDecoder,
+    has_header: bool | None = None,
+    content_mask: JsonDataSetMessageContentMask | None = None,
+    field_mask: DataSetFieldContentMask = DataSetFieldContentMask(0),
+) -> JsonDataSetMsg:
+    if not isinstance(obj, dict):
+        raise UaError("JSON DataSetMessage must be an object")
+    msg = JsonDataSetMsg(
+        content_mask=content_mask or JsonDataSetMessageContentMask(0),
+        field_mask=field_mask,
+    )
+    if has_header is False or (has_header is None and not _has_header_keys(obj)):
         msg.RawPayload = obj or None
         msg.MessageType = DATASET_KEEPALIVE if not obj else None
         return msg
@@ -653,19 +667,22 @@ def decode_action_network_message(obj: dict[str, Any], namespaces: tuple[str, ..
     if message_type not in (MESSAGE_TYPE_ACTION_REQUEST, MESSAGE_TYPE_ACTION_RESPONSE):
         raise UaError(f"Unsupported JSON Action MessageType: {message_type}")
     is_response = message_type == MESSAGE_TYPE_ACTION_RESPONSE
-    required = {"MessageId", "MessageType", "PublisherId", "Timestamp", "RequestorId", "Messages"}
+    required = {"MessageId", "MessageType", "PublisherId", "Timestamp", "RequestorId", "Message"}
     if not is_response:
         required.update({"ResponseAddress", "TimeoutHint"})
     _require_fields(obj, required, message_type)
-    messages = obj["Messages"]
+    messages = obj["Message"]
     if not isinstance(messages, list) or not messages:
-        raise UaError("Action NetworkMessage Messages must be a non-empty array")
+        raise UaError("Action NetworkMessage Message must be a non-empty array")
+    timeout_hint = float(obj["TimeoutHint"]) if "TimeoutHint" in obj else None
+    if timeout_hint is not None and not math.isfinite(timeout_hint):
+        raise UaError("Action TimeoutHint must be finite")
     return JsonActionNetworkMsg(
         MessageId=obj["MessageId"],
         PublisherId=obj["PublisherId"],
         RequestorId=obj["RequestorId"],
         Timestamp=parse_datetime(obj["Timestamp"]),
-        TimeoutHint=float(obj["TimeoutHint"]) if "TimeoutHint" in obj else None,
+        TimeoutHint=timeout_hint,
         ResponseAddress=obj.get("ResponseAddress"),
         CorrelationData=base64.b64decode(obj["CorrelationData"], validate=True) if "CorrelationData" in obj else None,
         Messages=[_decode_action_dataset_message(item, is_response, namespaces) for item in messages],
@@ -673,7 +690,11 @@ def decode_action_network_message(obj: dict[str, Any], namespaces: tuple[str, ..
 
 
 def decode_message(
-    data: bytes | str | dict[str, Any] | list[Any], namespaces: tuple[str, ...] = ()
+    data: bytes | str | dict[str, Any] | list[Any],
+    namespaces: tuple[str, ...] = (),
+    network_mask: JsonNetworkMessageContentMask | None = None,
+    dataset_mask: JsonDataSetMessageContentMask | None = None,
+    field_mask: DataSetFieldContentMask = DataSetFieldContentMask(0),
 ) -> (
     JsonNetworkMsg
     | JsonMetaDataMsg
@@ -687,13 +708,35 @@ def decode_message(
 ):
     obj = json.loads(data) if isinstance(data, (bytes, str)) else data
     decoder = JsonDecoder(JsonContext(JsonEncoding.COMPACT, namespaces=namespaces))
+    has_network_header = (
+        None if network_mask is None else JsonNetworkMessageContentMask.NetworkMessageHeader in network_mask
+    )
+    has_dataset_header = (
+        None if network_mask is None else JsonNetworkMessageContentMask.DataSetMessageHeader in network_mask
+    )
     if isinstance(obj, list):
         return JsonNetworkMsg(
-            Messages=[_decode_dataset_message(item, decoder) for item in obj],
+            Messages=[
+                _decode_dataset_message(item, decoder, has_dataset_header, dataset_mask, field_mask) for item in obj
+            ],
             has_network_header=False,
+            has_dataset_header=bool(has_dataset_header),
         )
     if not isinstance(obj, dict):
         raise UaError("JSON NetworkMessage must be an object or an array")
+    if has_network_header is False:
+        single = network_mask is not None and JsonNetworkMessageContentMask.SingleDataSetMessage in network_mask
+        items = [obj] if single else obj
+        if not single and not isinstance(items, list):
+            raise UaError("JSON DataSetMessages without a NetworkMessageHeader must be an array")
+        return JsonNetworkMsg(
+            Messages=[
+                _decode_dataset_message(item, decoder, has_dataset_header, dataset_mask, field_mask) for item in items
+            ],
+            has_network_header=False,
+            has_dataset_header=bool(has_dataset_header),
+            single=single,
+        )
     message_type = obj.get("MessageType")
     if message_type == MESSAGE_TYPE_METADATA:
         _require_fields(
@@ -828,12 +871,16 @@ def decode_message(
             PublisherId=obj.get("PublisherId"),
             WriterGroupName=obj.get("WriterGroupName"),
             DataSetClassId=obj.get("DataSetClassId"),
-            Messages=[_decode_dataset_message(item, decoder) for item in items],
+            Messages=[
+                _decode_dataset_message(item, decoder, has_dataset_header, dataset_mask, field_mask) for item in items
+            ],
+            has_dataset_header=bool(has_dataset_header) if has_dataset_header is not None else True,
             single=single,
         )
     return JsonNetworkMsg(
-        Messages=[_decode_dataset_message(obj, decoder)],
+        Messages=[_decode_dataset_message(obj, decoder, has_dataset_header, dataset_mask, field_mask)],
         has_network_header=False,
+        has_dataset_header=bool(has_dataset_header),
         single=True,
     )
 
@@ -852,6 +899,7 @@ def decode_payload(
     fields: list[FieldMetaData],
     ds_mask: JsonDataSetMessageContentMask | None = None,
     namespaces: tuple[str, ...] = (),
+    field_mask: DataSetFieldContentMask = DataSetFieldContentMask(0),
 ) -> dict[str, DataValue]:
     ctx = JsonContext(
         encoding_from_mask(ds_mask) if ds_mask is not None else JsonEncoding.COMPACT, namespaces=namespaces
@@ -861,6 +909,32 @@ def decode_payload(
     result: dict[str, DataValue] = {}
     for name, value in raw.items():
         meta = by_name.get(name)
-        default_type = VariantType(meta.BuiltInType) if meta is not None and meta.BuiltInType else None
-        result[name] = decoder.decode_datavalue(value, default_type)
+        if meta is None or not meta.BuiltInType:
+            result[name] = decoder.decode_datavalue(value)
+            continue
+        as_datavalue = bool(field_mask & _DATAVALUE_BITS)
+        field_value = value
+        if as_datavalue:
+            if not isinstance(value, dict):
+                raise UaError(f"DataValue field {name} must be a JSON object")
+            field_value = value.get("Value")
+        variant = decoder.decode_field_value(
+            field_value,
+            VariantType(meta.BuiltInType),
+            meta.DataType,
+            meta.ValueRank,
+        )
+        data_value = DataValue(variant)
+        if as_datavalue:
+            if field_mask & DataSetFieldContentMask.StatusCode and "Status" in value:
+                data_value.StatusCode = decoder.decode_statuscode(value["Status"])
+            if field_mask & DataSetFieldContentMask.SourceTimestamp and "SourceTimestamp" in value:
+                data_value.SourceTimestamp = parse_datetime(value["SourceTimestamp"])
+            if field_mask & DataSetFieldContentMask.ServerTimestamp and "ServerTimestamp" in value:
+                data_value.ServerTimestamp = parse_datetime(value["ServerTimestamp"])
+            if field_mask & DataSetFieldContentMask.SourcePicoSeconds and "SourcePicoseconds" in value:
+                data_value.SourcePicoseconds = int(value["SourcePicoseconds"])
+            if field_mask & DataSetFieldContentMask.ServerPicoSeconds and "ServerPicoseconds" in value:
+                data_value.ServerPicoseconds = int(value["ServerPicoseconds"])
+        result[name] = data_value
     return result
