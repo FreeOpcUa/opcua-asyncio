@@ -1352,6 +1352,16 @@ async def test_program_state_machine_phase_two(server: Server) -> None:
     start_method = await machine._state_machine_node.get_child_from_string("0:Start")
     await machine._state_machine_node.call_method(start_method.nodeid)
     assert machine._current_state.name == "Running"
+    event_filter = await server.get_event_filter([ua.NodeId(ua.ObjectIds.ProgramTransitionEventType)])
+    event_fields = machine._evgen.event.to_event_fields(event_filter.SelectClauses)
+    for event_field in event_fields:
+        variant_to_binary(event_field)
+    intermediate_result_index = next(
+        index
+        for index, clause in enumerate(event_filter.SelectClauses)
+        if [name.Name for name in clause.BrowsePath] == ["IntermediateResult"]
+    )
+    assert event_fields[intermediate_result_index].Value == ua.Variant.from_python("Running")
     await machine.suspend(server.nodes.objects.nodeid)
     assert machine._current_state.name == "Suspended"
     await machine.resume(server.nodes.objects.nodeid)

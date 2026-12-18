@@ -31,6 +31,12 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 
+def _event_variant(value: Any) -> ua.Variant:
+    if isinstance(value, ua.Variant):
+        return value
+    return ua.Variant.from_python(value)
+
+
 class TransitionGuard:
     async def can_transition(self, from_state: "State", to_state: "State") -> bool:
         raise NotImplementedError
@@ -366,10 +372,14 @@ class StateMachine:
             if transition:
                 self._evgen.event.Transition = ua.LocalizedText(transition.name, self.locale)
                 setattr(
-                    self._evgen.event, "Transition/Id", transition.node.nodeid if transition.node else transition.id
+                    self._evgen.event,
+                    "Transition/Id",
+                    _event_variant(transition.node.nodeid),
                 )
-            setattr(self._evgen.event, "FromState/Id", from_state.node.nodeid if from_state.node else from_state.id)
-            setattr(self._evgen.event, "ToState/Id", state.node.nodeid if state.node else state.id)
+            from_state_id = from_state.node.nodeid if from_state.node else from_state.id
+            to_state_id = state.node.nodeid if state.node else state.id
+            setattr(self._evgen.event, "FromState/Id", _event_variant(from_state_id))
+            setattr(self._evgen.event, "ToState/Id", _event_variant(to_state_id))
             await self._evgen.trigger()
             self._current_state = state
 
@@ -1129,14 +1139,14 @@ class ProgramStateMachine(FiniteStateMachine):
         if current_state.name != "Halted":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
         from_name = current_state.name or "Unknown"
-        setattr(self._evgen.event, "IntermediateResult", "Starting")
+        setattr(self._evgen.event, "IntermediateResult", ua.Variant.from_python("Starting"))
         ready = self._states_by_name["Ready"]
         await self.change_state(
             ready,
             self._get_transition(current_state, ready),
             event_msg="Program starting",
         )
-        setattr(self._evgen.event, "IntermediateResult", "Running")
+        setattr(self._evgen.event, "IntermediateResult", ua.Variant.from_python("Running"))
         running = self._states_by_name["Running"]
         await self.change_state(
             running,
@@ -1150,7 +1160,7 @@ class ProgramStateMachine(FiniteStateMachine):
         current_state = await self.read_current_state()
         if current_state.name != "Running":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        setattr(self._evgen.event, "IntermediateResult", "Suspended")
+        setattr(self._evgen.event, "IntermediateResult", ua.Variant.from_python("Suspended"))
         suspended = self._states_by_name["Suspended"]
         await self.change_state(
             suspended,
@@ -1164,7 +1174,7 @@ class ProgramStateMachine(FiniteStateMachine):
         current_state = await self.read_current_state()
         if current_state.name != "Suspended":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        setattr(self._evgen.event, "IntermediateResult", "Running")
+        setattr(self._evgen.event, "IntermediateResult", ua.Variant.from_python("Running"))
         running = self._states_by_name["Running"]
         await self.change_state(
             running,
@@ -1179,7 +1189,7 @@ class ProgramStateMachine(FiniteStateMachine):
         if current_state.name not in ("Running", "Ready", "Suspended"):
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
         from_name = current_state.name or "Unknown"
-        setattr(self._evgen.event, "IntermediateResult", "Halted")
+        setattr(self._evgen.event, "IntermediateResult", ua.Variant.from_python("Halted"))
         halted = self._states_by_name["Halted"]
         await self.change_state(
             halted,
@@ -1193,7 +1203,7 @@ class ProgramStateMachine(FiniteStateMachine):
         current_state = await self.read_current_state()
         if current_state.name != "Halted":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        setattr(self._evgen.event, "IntermediateResult", "Halted")
+        setattr(self._evgen.event, "IntermediateResult", ua.Variant.from_python("Halted"))
         self.execution_history.clear()
         self.intermediate_result = None
         return []
