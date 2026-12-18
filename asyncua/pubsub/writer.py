@@ -612,8 +612,7 @@ class WriterGroup(PubSubInformationModel):
         # ua-keepalive is sent with the publishing interval, so the interval must not exceed it
         if keep_alive_time > 0 and publishing_interval > keep_alive_time:
             raise UaError(
-                f"PublishingInterval ({publishing_interval} ms) must not exceed "
-                f"KeepAliveTime ({keep_alive_time} ms)"
+                f"PublishingInterval ({publishing_interval} ms) must not exceed KeepAliveTime ({keep_alive_time} ms)"
             )
 
     async def add_writer(self, writer: DataSetWriter) -> None:

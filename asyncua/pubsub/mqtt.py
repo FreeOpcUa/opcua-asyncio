@@ -268,6 +268,7 @@ class MqttSettings:
                 raise UaError("MQTT connection property QualifiedName must use NamespaceIndex 0")
             if pair.Value.Value is not None:
                 settings[str(pair.Key.Name)] = str(pair.Value.Value)
+
         # Table 201: accept the connection- prefixed keys this implementation writes as
         # well as the literal ns=0 Name spellings for interoperability
         def get(*names: str) -> str | None:
