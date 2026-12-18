@@ -281,7 +281,9 @@ def _encode_dataset_header(
         result["MinorVersion"] = msg.MinorVersion
     if DSMask.Timestamp in mask and msg.Timestamp is not None:
         result["Timestamp"] = format_datetime(msg.Timestamp)
-    if DSMask.Status in mask and msg.Status is not None and msg.Status.value != 0:
+    # Table 185: the presence of Status depends on the DataSetMessageContentMask only,
+    # it is emitted even when Good (a Good value is the default status of the message)
+    if DSMask.Status in mask and msg.Status is not None:
         result["Status"] = encoder.encode_statuscode(msg.Status)
     if DSMask.MessageType in mask and msg.MessageType is not None:
         result["MessageType"] = msg.MessageType
