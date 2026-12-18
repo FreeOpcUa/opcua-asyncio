@@ -487,18 +487,12 @@ async def test_xml_datetime(opc, tmpdir):
 
 
 async def test_xml_datetime_array(opc, tmpdir):
-    o = await opc.opc.nodes.objects.add_variable(
-        3,
-        "myxmlvar-array",
-        [
-            datetime.datetime.now(),
-            datetime.datetime.now(datetime.UTC),
-            datetime.datetime.now(timezone("Asia/Tokyo")),
-        ],
-        ua.VariantType.DateTime,
-    )
-    await _test_xml_var_type(opc, tmpdir, o, "datetime_array")
-    await opc.opc.delete_nodes([o])
+    naive = datetime.datetime.now()
+    values = [naive, datetime.datetime.now(datetime.UTC), datetime.datetime.now(timezone("Asia/Tokyo"))]
+    o = await opc.opc.nodes.objects.add_variable(3, "myxmlvar-array", values, ua.VariantType.DateTime)
+    node2 = await _test_xml_var_type(opc, tmpdir, o, "datetime_array", test_equality=False)
+    assert await node2.read_value() == [naive.replace(tzinfo=datetime.UTC), *values[1:]]
+    await opc.opc.delete_nodes([node2])
 
 
 async def test_xml_datetime_export_format(opc):
@@ -1412,6 +1406,32 @@ async def test_xml_parser_rejects_empty_elements(content):
         parser.get_used_namespaces()
         parser.get_aliases()
         parser.get_node_datas()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("2024-05-01T10:00:00", datetime.datetime(2024, 5, 1, 10, 0, tzinfo=datetime.UTC)),
+        ("2024-05-01T10:00:00Z", datetime.datetime(2024, 5, 1, 10, 0, tzinfo=datetime.UTC)),
+        (
+            "2024-05-01T10:00:00+02:00",
+            datetime.datetime(2024, 5, 1, 10, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=2))),
+        ),
+    ],
+)
+async def test_xml_parser_datetime_timezone(text: str, expected: datetime.datetime) -> None:
+    from asyncua.common.xmlparser import XMLParser
+
+    parser = XMLParser()
+    parser.parse_string(
+        '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"'
+        ' xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">'
+        + _EMPTY_VALUE_VARIABLE.format(f"<uax:DateTime>{text}</uax:DateTime>")
+        + "</UANodeSet>"
+    )
+    (node_data,) = parser.get_node_datas()
+    assert node_data.value == expected
+    assert node_data.value.utcoffset() == expected.utcoffset()
 
 
 async def test_xml_importer_rejects_extension_object_without_body():
