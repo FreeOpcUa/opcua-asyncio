@@ -563,9 +563,7 @@ class StateMachine:
         if not transition.id:
             transition.id = transition.node.nodeid
         if transition.source_state and transition.source_state.node:
-            source_refs = await transition.node.get_references(
-                ua.NodeId(ua.ObjectIds.FromState), includesubtypes=False
-            )
+            source_refs = await transition.node.get_references(ua.NodeId(ua.ObjectIds.FromState), includesubtypes=False)
             if not any(ref.NodeId == transition.source_state.node.nodeid for ref in source_refs):
                 await transition.node.add_reference(
                     transition.source_state.node.nodeid,
@@ -646,6 +644,20 @@ class FiniteStateMachine(StateMachine):
             await self._available_transitions_node.write_value(transitions, varianttype=ua.VariantType.NodeId)
         else:
             raise ValueError(f"Statemachine: {self._name} -> transitions: {transitions} must be a list of NodeIds")
+
+    def _get_transition(self, source_state: State, destination_state: State) -> Transition | None:
+        source_nodeid = getattr(source_state.node, "nodeid", None)
+        destination_nodeid = getattr(destination_state.node, "nodeid", None)
+        if source_nodeid is None or destination_nodeid is None:
+            return None
+        for transition in self._transitions.values():
+            transition_source = getattr(transition.source_state, "node", None)
+            transition_destination = getattr(transition.destination_state, "node", None)
+            transition_source_nodeid = getattr(transition_source, "nodeid", None)
+            transition_destination_nodeid = getattr(transition_destination, "nodeid", None)
+            if transition_source_nodeid == source_nodeid and transition_destination_nodeid == destination_nodeid:
+                return transition
+        return None
 
     async def _initialize_transition(
         self,
@@ -821,7 +833,12 @@ class ExclusiveLimitStateMachine(FiniteStateMachine):
         else:
             return await self.read_current_state()
         state = self._states_by_name[name]
-        await self.change_state(state)
+        from_state = await self.read_current_state()
+        if from_state.node is not None and state.node is not None and from_state.node.nodeid != state.node.nodeid:
+            transition = self._get_transition(from_state, state)
+            await self.change_state(state, transition)
+        else:
+            await self.change_state(state)
         return state
 
 
@@ -896,9 +913,7 @@ class FileTransferStateMachine(FiniteStateMachine):
         for name, number in names:
             try:
                 node = await self._state_machine_node.get_child_from_string(f"0:{name}")
-                await (await node.get_child_from_string("0:StateNumber")).write_value(
-                    number, ua.VariantType.UInt32
-                )
+                await (await node.get_child_from_string("0:StateNumber")).write_value(number, ua.VariantType.UInt32)
                 state = State(node.nodeid, name, number, node=node)
                 self._states[node.nodeid] = state
             except ua.UaStatusCodeError:
@@ -915,31 +930,46 @@ class FileTransferStateMachine(FiniteStateMachine):
         self._server.link_method(method, callback)
 
     async def generate_file_for_read(self, parent: ua.NodeId) -> list[Any]:
-        await self.change_state(self._states_by_name["ReadPrepare"])
-        await self.change_state(self._states_by_name["ReadTransfer"])
+        read_prepare = self._states_by_name["ReadPrepare"]
+        read_transfer = self._states_by_name["ReadTransfer"]
+        from_state = await self.read_current_state()
+        await self.change_state(
+            read_prepare,
+            self._get_transition(from_state, read_prepare),
+        )
+        await self.change_state(
+            read_transfer,
+            self._get_transition(read_prepare, read_transfer),
+        )
         self.progress = 100
         return []
 
     async def generate_file_for_write(self, parent: ua.NodeId) -> list[Any]:
-        await self.change_state(self._states_by_name["ApplyWrite"])
+        state = self._states_by_name["ApplyWrite"]
+        from_state = await self.read_current_state()
+        await self.change_state(state, self._get_transition(from_state, state))
         return []
 
     async def request_file_transfer(self, parent: ua.NodeId) -> list[Any]:
-        if self._current_state.name == "ReadTransfer":
-            await self.change_state(self._states_by_name["Idle"])
-        elif self._current_state.name == "ApplyWrite":
-            await self.change_state(self._states_by_name["Idle"])
+        from_state = await self.read_current_state()
+        if from_state.name in ("ReadTransfer", "ApplyWrite"):
+            idle = self._states_by_name["Idle"]
+            await self.change_state(idle, self._get_transition(from_state, idle))
         return []
 
     async def fail(self, error: str) -> None:
         self._last_error = error
-        await self.change_state(self._states_by_name["Error"])
+        error_state = self._states_by_name["Error"]
+        from_state = await self.read_current_state()
+        await self.change_state(error_state, self._get_transition(from_state, error_state))
 
     async def reset(self, parent: ua.NodeId | None = None) -> list[Any]:
         self.progress = 0
         self.file_handle = None
         self._last_error = None
-        await self.change_state(self._states_by_name["Idle"])
+        idle = self._states_by_name["Idle"]
+        from_state = await self.read_current_state()
+        await self.change_state(idle, self._get_transition(from_state, idle))
         return []
 
 
@@ -1026,9 +1056,7 @@ class ProgramStateMachine(FiniteStateMachine):
         for name, number in names:
             try:
                 node = await self._state_machine_node.get_child_from_string(f"0:{name}")
-                await (await node.get_child_from_string("0:StateNumber")).write_value(
-                    number, ua.VariantType.UInt32
-                )
+                await (await node.get_child_from_string("0:StateNumber")).write_value(number, ua.VariantType.UInt32)
                 state = State(node.nodeid, name, number, node=node)
                 self._states[node.nodeid] = state
             except ua.UaStatusCodeError:
@@ -1047,58 +1075,73 @@ class ProgramStateMachine(FiniteStateMachine):
         )
 
     async def start(self, parent: ua.NodeId) -> list[Any]:
-        if self._current_state.name != "Halted":
+        current_state = await self.read_current_state()
+        if current_state.name != "Halted":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        from_name = self._current_state.name or "Unknown"
+        from_name = current_state.name or "Unknown"
         setattr(self._evgen.event, "IntermediateResult", "Starting")
+        ready = self._states_by_name["Ready"]
         await self.change_state(
-            self._states_by_name["Ready"],
+            ready,
+            self._get_transition(current_state, ready),
             event_msg="Program starting",
         )
         setattr(self._evgen.event, "IntermediateResult", "Running")
+        running = self._states_by_name["Running"]
         await self.change_state(
-            self._states_by_name["Running"],
+            running,
+            self._get_transition(ready, running),
             event_msg="Program started",
         )
         self._record_transition(from_name, "Running")
         return []
 
     async def suspend(self, parent: ua.NodeId) -> list[Any]:
-        if self._current_state.name != "Running":
+        current_state = await self.read_current_state()
+        if current_state.name != "Running":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
         setattr(self._evgen.event, "IntermediateResult", "Suspended")
+        suspended = self._states_by_name["Suspended"]
         await self.change_state(
-            self._states_by_name["Suspended"],
+            suspended,
+            self._get_transition(current_state, suspended),
             event_msg="Program suspended",
         )
         self._record_transition("Running", "Suspended")
         return []
 
     async def resume(self, parent: ua.NodeId) -> list[Any]:
-        if self._current_state.name != "Suspended":
+        current_state = await self.read_current_state()
+        if current_state.name != "Suspended":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
         setattr(self._evgen.event, "IntermediateResult", "Running")
+        running = self._states_by_name["Running"]
         await self.change_state(
-            self._states_by_name["Running"],
+            running,
+            self._get_transition(current_state, running),
             event_msg="Program resumed",
         )
         self._record_transition("Suspended", "Running")
         return []
 
     async def halt(self, parent: ua.NodeId) -> list[Any]:
-        if self._current_state.name not in ("Running", "Ready", "Suspended"):
+        current_state = await self.read_current_state()
+        if current_state.name not in ("Running", "Ready", "Suspended"):
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        from_name = self._current_state.name or "Unknown"
+        from_name = current_state.name or "Unknown"
         setattr(self._evgen.event, "IntermediateResult", "Halted")
+        halted = self._states_by_name["Halted"]
         await self.change_state(
-            self._states_by_name["Halted"],
+            halted,
+            self._get_transition(current_state, halted),
             event_msg="Program halted",
         )
         self._record_transition(from_name, "Halted")
         return []
 
     async def reset(self, parent: ua.NodeId) -> list[Any]:
-        if self._current_state.name != "Halted":
+        current_state = await self.read_current_state()
+        if current_state.name != "Halted":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
         setattr(self._evgen.event, "IntermediateResult", "Halted")
         self.execution_history.clear()
@@ -1182,9 +1225,7 @@ class ShelvedStateMachine(FiniteStateMachine):
         for name, number in names:
             try:
                 node = await self._state_machine_node.get_child_from_string(f"0:{name}")
-                await (await node.get_child_from_string("0:StateNumber")).write_value(
-                    number, ua.VariantType.UInt32
-                )
+                await (await node.get_child_from_string("0:StateNumber")).write_value(number, ua.VariantType.UInt32)
                 state = State(node.nodeid, name, number, node=node)
                 self._states[node.nodeid] = state
             except ua.UaStatusCodeError:
@@ -1194,25 +1235,31 @@ class ShelvedStateMachine(FiniteStateMachine):
         await self.set_available_states([state.node.nodeid for state in self._states_by_name.values()])
 
     async def unshelve(self, parent: ua.NodeId) -> list[Any]:
-        if self._shelve_task:
-            self._shelve_task.cancel()
-            self._shelve_task = None
+        self._cancel_shelve_task()
         if self._unshelve_time_node:
             await self._unshelve_time_node.write_value(0.0, ua.VariantType.Double)
-        await self.change_state(self._states_by_name["Unshelved"])
+        unshelved = self._states_by_name["Unshelved"]
+        from_state = await self.read_current_state()
+        await self.change_state(unshelved, self._get_transition(from_state, unshelved))
         return []
 
     async def oneShotShelve(self, parent: ua.NodeId) -> list[Any]:
+        self._cancel_shelve_task()
         if self._unshelve_time_node:
             await self._unshelve_time_node.write_value(0.0, ua.VariantType.Double)
-        await self.change_state(self._states_by_name["OneShotShelved"])
+        one_shot = self._states_by_name["OneShotShelved"]
+        from_state = await self.read_current_state()
+        await self.change_state(one_shot, self._get_transition(from_state, one_shot))
         return []
 
     async def timedShelve(self, parent: ua.NodeId, *args: Any) -> list[Any]:
         duration_ms = None
         if args:
             duration_ms = args[0].Value if isinstance(args[0], ua.Variant) else args[0]
-        await self.change_state(self._states_by_name["TimedShelved"])
+        self._cancel_shelve_task()
+        timed_shelved = self._states_by_name["TimedShelved"]
+        from_state = await self.read_current_state()
+        await self.change_state(timed_shelved, self._get_transition(from_state, timed_shelved))
         if duration_ms is not None:
             duration_ms = max(0.0, float(duration_ms))
             if self._unshelve_time_node:
@@ -1222,6 +1269,15 @@ class ShelvedStateMachine(FiniteStateMachine):
 
     async def _unshelve_after(self, seconds: float) -> None:
         await asyncio.sleep(seconds)
+        if (await self.read_current_state()).name != "TimedShelved":
+            return
         if self._unshelve_time_node:
             await self._unshelve_time_node.write_value(0.0, ua.VariantType.Double)
-        await self.change_state(self._states_by_name["Unshelved"])
+        unshelved = self._states_by_name["Unshelved"]
+        from_state = await self.read_current_state()
+        await self.change_state(unshelved, self._get_transition(from_state, unshelved))
+
+    def _cancel_shelve_task(self) -> None:
+        if self._shelve_task is not None:
+            self._shelve_task.cancel()
+            self._shelve_task = None

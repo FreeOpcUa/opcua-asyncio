@@ -1358,6 +1358,9 @@ async def test_program_state_machine_phase_two(server: Server) -> None:
     assert machine._current_state.name == "Running"
     await machine.halt(server.nodes.objects.nodeid)
     assert machine._current_state.name == "Halted"
+    last_transition = await machine._state_machine_node.get_child_from_string("0:LastTransition")
+    last_transition_name = await last_transition.read_value()
+    assert last_transition_name.Text == "RunningToHalted"
     await machine.reset(server.nodes.objects.nodeid)
     assert machine._current_state.name == "Halted"
 
@@ -1414,8 +1417,15 @@ async def test_specialized_state_machines_phase_two(server: Server) -> None:
     await shelved._state_machine_node.get_child_from_string("0:UnshelveTime")
     await shelved.oneShotShelve(server.nodes.objects.nodeid)
     assert shelved._current_state.name == "OneShotShelved"
+    last_transition = await shelved._state_machine_node.get_child_from_string("0:LastTransition")
+    assert (await last_transition.read_value()).Text == "UnshelvedToOneShotShelved"
     await shelved.unshelve(server.nodes.objects.nodeid)
     assert shelved._current_state.name == "Unshelved"
+    await shelved.timedShelve(server.nodes.objects.nodeid, ua.Variant(50, ua.VariantType.UInt32))
+    assert shelved._current_state.name == "TimedShelved"
+    await shelved.oneShotShelve(server.nodes.objects.nodeid)
+    await asyncio.sleep(0.08)
+    assert shelved._current_state.name == "OneShotShelved"
 
 
 @pytest.mark.parametrize(
