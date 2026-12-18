@@ -1,5 +1,8 @@
 """
 OPC UA JSON data encoding (OPC 10000-6, 5.4 and Annex H)
+
+Note: ua.Decimal (5.4.3) is not implemented - the type does not exist in asyncua and the
+JSON mapping is defined as a string carrying arbitrary precision.
 """
 
 from __future__ import annotations
@@ -53,6 +56,10 @@ _STRING_INTEGER_TYPES = {VariantType.Int64, VariantType.UInt64}
 # not "structures with optional fields" - they have no EncodingMask and their unset fields
 # (JSON: omitted) mean the type default (-1 for the numeric members here).
 _PLAIN_STRUCTURE_TYPES: set[type] = {DiagnosticInfo}
+
+# VariantTypes that are not self-describing JSON (OPC 10000-6, 5.4.1): their UaType is
+# kept even in RawData mode
+_ABSTRACT_VARIANT_TYPES = {VariantType.ExtensionObject, VariantType.Variant, VariantType.DataValue}
 
 
 class JsonEncoding(Enum):
@@ -182,6 +189,8 @@ def _is_null_datetime(value: Any) -> bool:
 
 
 def format_datetime(value: datetime) -> str:
+    # 5.4.2.6: OPC UA DateTime has 100 ns resolution, Python datetime only microseconds;
+    # sub-microsecond digits are truncated on JSON round trips
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
     value = value.astimezone(UTC)
@@ -275,7 +284,9 @@ class JsonEncoder:
             return self._encode_variant_body(variant)
         result: dict[str, Any] = {}
         type_key, value_key = ("Type", "Body") if ctx.encoding is JsonEncoding.REVERSIBLE else ("UaType", "Value")
-        if not ctx.omit_type:
+        # 5.4.1: in RawData mode UaType is omitted, except for abstract DataTypes such as
+        # ExtensionObject (Structure) or Variant/BaseDataType, which are not self-describing
+        if not ctx.omit_type or vt in _ABSTRACT_VARIANT_TYPES:
             result[type_key] = int(vt)
         body = self._encode_variant_body(variant, flatten=True)
         if body is not None or not ctx.is_compact:
@@ -328,7 +339,9 @@ class JsonEncoder:
         if not (abstract_type or multi or any_rank):
             return None, body
         wrapper: dict[str, Any] = {}
-        if abstract_type and not self.ctx.raw_data:
+        if abstract_type:
+            # 5.4.1: UaType is not omitted in RawData mode for abstract DataTypes
+            # (Structure/ExtensionObject, BaseDataType/Variant); concrete types stay bare
             wrapper["UaType"] = int(vt)
         wrapper["Value"] = body
         if multi:
@@ -533,7 +546,10 @@ class JsonEncoder:
             return body
         if self.ctx.encoding is JsonEncoding.REVERSIBLE:
             return {"TypeId": self.encode_nodeid(data_type), "Body": body} if data_type else body
-        if data_type is not None and not self.ctx.omit_type and data_type != self._expected_type:
+        if data_type is not None and data_type != self._expected_type:
+            # 5.4.1: UaTypeId is not omitted in RawData mode for abstract DataTypes
+            # (a Structure serialized as ExtensionObject); it is only redundant when the
+            # field metadata declares exactly this DataType
             body = {"UaTypeId": self.encode_nodeid(data_type), **body}
         return body
 
@@ -809,6 +825,7 @@ class JsonDecoder:
             value = parse_datetime(obj)
             return None if _is_null_datetime(value) else value
         if vt is VariantType.Guid:
+            # 5.4.2.7: Guids are encoded lowercase
             return uatypes.Guid(obj)
         if vt is VariantType.ByteString:
             return uatypes.ByteString(base64.b64decode(obj))
@@ -921,12 +938,19 @@ class JsonDecoder:
 
     def decode_qualified_name(self, obj: Any) -> QualifiedName:
         if isinstance(obj, dict):
-            return QualifiedName(obj.get("Name", ""), int(obj.get("Uri", 0)))
+            try:
+                namespace = int(obj.get("Uri", 0))
+            except (ValueError, TypeError) as exc:
+                raise UaError(f"Invalid QualifiedName namespace index: {obj.get('Uri')!r}") from exc
+            return QualifiedName(obj.get("Name", ""), namespace)
         text = str(obj)
         if text.startswith("nsu="):
             uri, _, name = text[4:].partition(";")
             found = self._namespace_index(_decode_uri(uri))
-            return QualifiedName(name, found if found is not None else 0)
+            if found is None:
+                # 5.4.2.14 abnormal state: an unmappable namespace URI keeps the raw text
+                return QualifiedName(text, 0)
+            return QualifiedName(name, found)
         match = re.match(r"^(\d+):(.*)$", text, re.DOTALL)
         if match:
             return QualifiedName(match.group(2), int(match.group(1)))
@@ -969,9 +993,9 @@ class JsonDecoder:
         optional_mask = 0
         if optional_fields:
             if self.ctx.is_compact:
-                mask = obj.get("EncodingMask")
+                mask = obj.get("EncodingMask", 0)
                 if isinstance(mask, bool) or not isinstance(mask, int) or mask < 0 or mask > 0xFFFFFFFF:
-                    raise UaError("Compact UA structure with optional fields requires a UInt32 EncodingMask")
+                    raise UaError("Compact UA structure EncodingMask must be a UInt32")
                 if mask >> len(optional_fields):
                     raise UaError("EncodingMask sets bits for undefined optional fields")
                 optional_mask = mask
@@ -1103,10 +1127,16 @@ def _decode_float(obj: Any) -> float:
 
 
 def _decode_enum_value(obj: Any) -> int:
+    candidate: Any
     if isinstance(obj, str):
         match = _ENUM_STRING.match(obj)
-        return int(match.group(1)) if match else int(obj)
-    return int(obj)
+        candidate = match.group(1) if match else obj
+    else:
+        candidate = obj
+    try:
+        return int(candidate)
+    except (ValueError, TypeError) as exc:
+        raise UaError(f"Invalid enum value: {obj!r}") from exc
 
 
 def _validate_dimensions(dimensions: Any) -> list[int] | None:

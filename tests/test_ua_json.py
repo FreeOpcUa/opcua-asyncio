@@ -1,6 +1,7 @@
 """Tests for the OPC UA JSON data encoding of asyncua.ua.ua_json (OPC 10000-6, 5.4)."""
 
 from dataclasses import dataclass, field
+from enum import IntEnum
 
 import pytest
 
@@ -132,3 +133,52 @@ def test_multidimensional_array_dimension_mismatch_raises_ua_error() -> None:
 def test_builtin_scalar_rejects_arrays_with_ua_error() -> None:
     with pytest.raises(UaError):
         _decoder().decode_builtin(ua.VariantType.Int32, [1, 2])
+
+
+class _Level(IntEnum):
+    LOW = 0
+    HIGH = 1
+
+
+@dataclass
+class _LevelStructure:
+    Level: _Level = _Level.LOW
+
+
+@pytest.mark.parametrize("bad", ["not-a-number", [1], {"a": 1}])
+def test_bad_enum_values_raise_ua_error(bad: object) -> None:
+    # Findings 7/16: malformed input must raise UaError, never ValueError/TypeError
+    with pytest.raises(UaError):
+        _decoder().decode_structure(_LevelStructure, {"Level": bad})
+
+
+def test_qualified_name_unmappable_namespace_keeps_raw_text() -> None:
+    # 5.4.2.14 abnormal state: an nsu= that is not in the namespace table keeps the raw text
+    decoded = _decoder().decode_qualified_name("nsu=http://example.org/unknown;x")
+    assert decoded.Name == "nsu=http://example.org/unknown;x"
+    assert decoded.NamespaceIndex == 0
+
+
+def test_qualified_name_bad_namespace_index_raises_ua_error() -> None:
+    with pytest.raises(UaError):
+        _decoder().decode_qualified_name({"Name": "x", "Uri": "abc"})
+
+
+def test_raw_data_keeps_uatype_for_abstract_fields() -> None:
+    # 5.4.1: in RawData mode UaType is omitted for concrete types but kept for abstract ones
+    ctx = JsonContext(JsonEncoding.VERBOSE, raw_data=True)
+    encoder = JsonEncoder(ctx)
+    concrete_meta = ua.FieldMetaData(Name="A", BuiltInType=int(ua.VariantType.Int32), ValueRank=-1)
+    abstract_meta = ua.FieldMetaData(Name="B", BuiltInType=int(ua.VariantType.Variant), ValueRank=-1)
+
+    concrete = encoder.encode_field_variant(ua.Variant(1, ua.VariantType.Int32), concrete_meta)
+    abstract = encoder.encode_field_variant(ua.Variant(ua.Variant(2, ua.VariantType.Int32), ua.VariantType.Variant), abstract_meta)
+
+    assert concrete == 1
+    assert abstract["UaType"] == int(ua.VariantType.Variant)
+
+
+def test_compact_structure_without_encoding_mask_decodes_empty() -> None:
+    # C6: a missing EncodingMask in CompactEncoding means "all optional fields unset"
+    decoded = _decoder(JsonEncoding.COMPACT).decode_structure(ua.Argument, {})
+    assert decoded.Name is None
