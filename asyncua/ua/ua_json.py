@@ -151,7 +151,7 @@ def _default_for_type(value_type: Any) -> Any:
         return False
     if isinstance(cls, type) and issubclass(cls, datetime):
         return MIN_DATETIME
-    if cls is uuid.UUID:
+    if isinstance(cls, type) and issubclass(cls, uuid.UUID):
         return uuid.UUID(int=0)
     if isinstance(cls, type) and issubclass(cls, IntFlag):
         return cls(0)
@@ -212,6 +212,17 @@ def parse_datetime(text: str) -> datetime:
         offset = (int(zone[1:3]) * 60 + int(zone[4:6])) * sign
         result = result - timedelta(minutes=offset)
     return result
+
+
+_FIELD_DEFAULT_MISSING = object()
+
+
+def _ua_type_default(value_type: Any) -> Any:
+    """The default value of a UA type (Table 45), or _FIELD_DEFAULT_MISSING if undeterminable."""
+    try:
+        return _default_for_type(value_type)
+    except UaError:
+        return _FIELD_DEFAULT_MISSING
 
 
 def _is_default(value: Any, value_type: Any) -> bool:
@@ -528,7 +539,9 @@ class JsonEncoder:
     def encode_extension_object(self, value: Any) -> Any:
         if isinstance(value, ExtensionObject):
             if value.Body is None:
-                return None
+                # 5.4.2.16: a default ExtensionObject is {} in VerboseEncoding and
+                # omitted in CompactEncoding (omission happens at the field level)
+                return None if self.ctx.is_compact else {}
             if self.ctx.encoding is JsonEncoding.REVERSIBLE:
                 return {
                     "TypeId": self.encode_nodeid(value.TypeId),
@@ -584,11 +597,17 @@ class JsonEncoder:
                     result[fld.name] = None
                 continue
             if self.ctx.is_compact and not plain:
-                is_default = (
-                    value == _default_for_type(field_types[fld.name])
-                    if fld.name in optional_names
-                    else _is_default(value, field_types[fld.name])
-                )
+                # Table 45 / 5.4.1: CompactEncoding omits fields equal to the default value
+                # of their UA type; the decoder restores the same default for missing
+                # fields, so the round trip is exact. Nullable fields (dataclass default
+                # None) decode back to null, so a concrete value must never be omitted.
+                if fld.name in optional_names:
+                    is_default = value == _default_for_type(field_types[fld.name])
+                elif fld.default is None:
+                    is_default = False
+                else:
+                    default = _ua_type_default(field_types[fld.name])
+                    is_default = default is not _FIELD_DEFAULT_MISSING and value == default
                 if is_default:
                     continue
             result[fld.name] = self._encode_value_for_type(field_types[fld.name], value)
@@ -692,6 +711,9 @@ class JsonDecoder:
             if isinstance(expected_type, type) and issubclass(expected_type, IntEnum):
                 return expected_type(_decode_enum_value(item))
             if variant_type is VariantType.ExtensionObject and isinstance(item, dict):
+                if not item:
+                    # 5.4.2.16: {} is the default ExtensionObject
+                    return ExtensionObject()
                 if "UaTypeId" in item or "TypeId" in item:
                     decoded = self.decode_extension_object(item)
                     if decoded is not item:
@@ -731,6 +753,9 @@ class JsonDecoder:
                 return Variant(values, variant_type, is_array=True)
             if dimensions is not None:
                 raise UaError("Variant Dimensions require an array value")
+            if body is None and variant_type is VariantType.ExtensionObject:
+                # CompactEncoding omits the default ExtensionObject body (5.4.2.16)
+                return Variant(ExtensionObject(), variant_type)
             return Variant(decode_item(body), variant_type)
         if isinstance(obj, list):
             if _is_nested_array(obj):
@@ -760,6 +785,9 @@ class JsonDecoder:
             return Variant(values, vt, is_array=True)
         if dims is not None:
             raise UaError("Variant Dimensions require an array value")
+        if body is None and vt is VariantType.ExtensionObject:
+            # CompactEncoding omits the default ExtensionObject body (5.4.2.16)
+            return Variant(ExtensionObject(), vt)
         return Variant(self.decode_builtin(vt, body), vt)
 
     def decode_datavalue(self, obj: Any, default_type: VariantType | None = None) -> DataValue:
@@ -964,6 +992,9 @@ class JsonDecoder:
     def decode_extension_object(self, obj: Any) -> Any:
         if not isinstance(obj, dict):
             return obj
+        if not obj:
+            # 5.4.2.16: {} is the default ExtensionObject
+            return ExtensionObject()
         type_id = obj.get("UaTypeId", obj.get("TypeId"))
         if type_id is None:
             return obj
@@ -1029,8 +1060,15 @@ class JsonDecoder:
                     # plain structures (e.g. DiagnosticInfo): unset fields keep the
                     # dataclass default (None), which stands for the type default (-1)
                     continue
-                elif self.ctx.is_compact and _is_default(0, field_type):
-                    kwargs[fld.name] = _default_for_type(field_type)
+                elif self.ctx.is_compact:
+                    # Table 45: a missing field carries the default value of its UA type;
+                    # nullable fields (constructor default None) decode back to null
+                    if fld.default is None:
+                        kwargs[fld.name] = None
+                    else:
+                        default = _ua_type_default(field_type)
+                        if default is not _FIELD_DEFAULT_MISSING:
+                            kwargs[fld.name] = default
                 continue
             if obj[fld.name] is None:
                 if uatypes.type_is_optional(field_types[fld.name]):
@@ -1098,6 +1136,12 @@ class JsonDecoder:
             return self.decode_builtin(variant_type, obj)
         if isinstance(value_type, type) and issubclass(value_type, IntFlag):
             return value_type(int(obj))
+        if isinstance(value_type, type) and issubclass(value_type, ExtensionObject):
+            if obj == {}:
+                # 5.4.2.16: {} is the default ExtensionObject; only unambiguous for fields
+                # typed ExtensionObject (an empty structure has the same JSON)
+                return ExtensionObject()
+            return self.decode_extension_object(obj)
         if isinstance(value_type, type) and issubclass(value_type, IntEnum):
             return value_type(_decode_enum_value(obj))
         if isinstance(value_type, type) and dataclasses.is_dataclass(value_type):
