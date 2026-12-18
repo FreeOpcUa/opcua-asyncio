@@ -17,6 +17,7 @@ Events - https://reference.opcfoundation.org/v104/Core/docs/Part10/5.2.5/
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import logging
 from typing import TYPE_CHECKING, Any
@@ -68,7 +69,15 @@ class Transition:
     with each change of a substate.
     """
 
-    def __init__(self, id: Any, name: str | None = None, number: int | None = None, node: Node | None = None) -> None:
+    def __init__(
+        self,
+        id: Any,
+        name: str | None = None,
+        number: int | None = None,
+        node: Node | None = None,
+        source_state: State | None = None,
+        destination_state: State | None = None,
+    ) -> None:
         if id is not None:
             self.id: Any = ua.Variant.from_python(id)
         else:
@@ -76,7 +85,26 @@ class Transition:
         self.name = name
         self.number = number
         self._transitiontime = datetime.datetime.now(datetime.UTC)
+        self._effectivetransitiontime = datetime.datetime.now(datetime.UTC)
+        self.source_state = source_state
+        self.destination_state = destination_state
         self.node: Node = node  # type: ignore[assignment]
+
+    @property
+    def transitiontime(self) -> datetime.datetime:
+        return self._transitiontime
+
+    @transitiontime.setter
+    def transitiontime(self, value: datetime.datetime) -> None:
+        self._transitiontime = value
+
+    @property
+    def effectivetransitiontime(self) -> datetime.datetime:
+        return self._effectivetransitiontime
+
+    @effectivetransitiontime.setter
+    def effectivetransitiontime(self, value: datetime.datetime) -> None:
+        self._effectivetransitiontime = value
 
 
 class StateMachine:
@@ -120,9 +148,12 @@ class StateMachine:
         self._last_transition_name_node: Node | None = None
         self._last_transition_number_node: Node | None = None
         self._last_transition_transitiontime_node: Node | None = None
+        self._last_transition_effectivetransitiontime_node: Node | None = None
         self._evgen: EventGenerator = None  # type: ignore[assignment]
         self.evtype = TransitionEvent()
         self._current_state = State(None)
+        self._states: dict[ua.NodeId, State] = {}
+        self._change_lock = asyncio.Lock()
 
     async def install(self, optionals: bool = False) -> None:
         """
@@ -135,9 +166,7 @@ class StateMachine:
         if self._optionals:
             self._last_transition_node = await self._state_machine_node.get_child_from_string("0:LastTransition")
             children = await self._last_transition_node.get_children()
-            childnames = []
-            for each in children:
-                childnames.append((await each.read_browse_name()).Name)
+            childnames = [(await each.read_browse_name()).Name for each in children]
             if "TransitionTime" not in childnames:
                 self._last_transition_transitiontime_node = await self._last_transition_node.add_property(
                     0,
@@ -149,6 +178,17 @@ class StateMachine:
                 self._last_transition_transitiontime_node = await self._last_transition_node.get_child_from_string(
                     "0:TransitionTime"
                 )
+            if "EffectiveTransitionTime" not in childnames:
+                self._last_transition_effectivetransitiontime_node = await self._last_transition_node.add_property(
+                    0,
+                    "EffectiveTransitionTime",
+                    datetime.datetime.now(datetime.UTC),
+                    ua.VariantType.DateTime,
+                )
+            else:
+                self._last_transition_effectivetransitiontime_node = await self._last_transition_node.get_child_from_string(
+                    "0:EffectiveTransitionTime"
+                )
         await self.init(self._state_machine_node)
 
     async def init(self, statemachine: Node) -> None:
@@ -156,43 +196,58 @@ class StateMachine:
         initialize and get subnodes
         """
         self._current_state_node = await statemachine.get_child_from_string("0:CurrentState")
-        current_state_props = await self._current_state_node.get_properties()
-        for prop in current_state_props:
-            dn = await prop.read_display_name()
-            if dn.Text == "Id":
-                self._current_state_id_node = await self._current_state_node.get_child_from_string("0:Id")
-            elif dn.Text == "Name":
-                self._current_state_name_node = await self._current_state_node.get_child_from_string("0:Name")
-            elif dn.Text == "Number":
-                self._current_state_number_node = await self._current_state_node.get_child_from_string("0:Number")
-            elif dn.Text == "EffectiveDisplayName":
-                self._current_state_effective_display_name_node = await self._current_state_node.get_child_from_string(
-                    "0:EffectiveDisplayName"
-                )
-            else:
-                _logger.warning("%s CurrentState Unknown property: %s", await statemachine.read_browse_name(), dn.Text)
+        current_state_props = await self._discover_properties(
+            self._current_state_node,
+            ("Id", "Name", "Number", "EffectiveDisplayName"),
+        )
+        self._current_state_id_node = current_state_props.get("Id")
+        self._current_state_name_node = current_state_props.get("Name")
+        self._current_state_number_node = current_state_props.get("Number")
+        self._current_state_effective_display_name_node = current_state_props.get("EffectiveDisplayName")
         if self._optionals:
             self._last_transition_node = await statemachine.get_child_from_string("0:LastTransition")
-            last_transition_props = await self._last_transition_node.get_properties()
-            for prop in last_transition_props:
-                dn = await prop.read_display_name()
-                if dn.Text == "Id":
-                    self._last_transition_id_node = await self._last_transition_node.get_child_from_string("0:Id")
-                elif dn.Text == "Name":
-                    self._last_transition_name_node = await self._last_transition_node.get_child_from_string("0:Name")
-                elif dn.Text == "Number":
-                    self._last_transition_number_node = await self._last_transition_node.get_child_from_string(
-                        "0:Number"
-                    )
-                elif dn.Text == "TransitionTime":
-                    self._last_transition_transitiontime_node = await self._last_transition_node.get_child_from_string(
-                        "0:TransitionTime"
-                    )
-                else:
-                    _logger.warning(
-                        "%s LastTransition Unknown property: %s", await statemachine.read_browse_name(), dn.Text
-                    )
+            last_transition_props = await self._discover_properties(
+                self._last_transition_node,
+                ("Id", "Name", "Number", "TransitionTime", "EffectiveTransitionTime"),
+            )
+            self._last_transition_id_node = last_transition_props.get("Id")
+            self._last_transition_name_node = last_transition_props.get("Name")
+            self._last_transition_number_node = last_transition_props.get("Number")
+            self._last_transition_transitiontime_node = last_transition_props.get("TransitionTime")
+            self._last_transition_effectivetransitiontime_node = last_transition_props.get("EffectiveTransitionTime")
+        else:
+            try:
+                self._last_transition_node = await statemachine.get_child_from_string("0:LastTransition")
+            except ua.UaStatusCodeError:
+                self._last_transition_node = None
         self._evgen = await self._server.get_event_generator_from_event(self.evtype, self._state_machine_node.nodeid)
+
+    async def _discover_properties(self, parent: Node, names: tuple[str, ...]) -> dict[str, Node]:
+        """Discover canonical OPC UA properties by BrowseName, not localized display text."""
+        result: dict[str, Node] = {}
+        for prop in await parent.get_properties():
+            browse_name = await prop.read_browse_name()
+            if browse_name.Name in names:
+                result[browse_name.Name] = prop
+        return result
+
+    async def read_current_state(self) -> State:
+        """Read the authoritative state value from the address space."""
+        name = await self._current_state_node.read_value()
+        state_id = None
+        if self._current_state_id_node:
+            state_id = await self._current_state_id_node.read_value()
+        if isinstance(state_id, ua.NodeId) and state_id in self._states:
+            state = self._states[state_id]
+            self._current_state = state
+            return state
+        if isinstance(name, ua.LocalizedText):
+            name = name.Text
+        state = State(state_id, name)
+        if isinstance(state_id, ua.NodeId):
+            self._states[state_id] = state
+        self._current_state = state
+        return state
 
     async def change_state(
         self,
@@ -208,24 +263,47 @@ class StateMachine:
         event_msg: "LocalizedText" optional
         severity: "Int" optional
         """
-        await self._write_state(state)
-        if transition:
-            await self._write_transition(transition)
-        if event_msg:
-            if isinstance(event_msg, str):
-                event_msg = ua.LocalizedText(event_msg, self.locale)
-            if not isinstance(event_msg, ua.LocalizedText):
-                raise ValueError(
-                    f"Statemachine: {self._name} -> event_msg: {event_msg} is not a instance of LocalizedText"
-                )
-            self._evgen.event.Message = event_msg
-            self._evgen.event.Severity = severity
-            self._evgen.event.ToState = ua.LocalizedText(state.name, self.locale)
+        async with self._change_lock:
+            from_state = await self.read_current_state()
             if transition:
-                self._evgen.event.Transition = ua.LocalizedText(transition.name, self.locale)
-            self._evgen.event.FromState = ua.LocalizedText(self._current_state.name)
-            await self._evgen.trigger()
-        self._current_state = state
+                if transition.source_state is not None and transition.source_state is not from_state:
+                    from_nodeid = getattr(transition.source_state.node, "nodeid", None)
+                    from_nodeid_matches = from_nodeid is not None and from_nodeid == getattr(from_state.node, "nodeid", None)
+                    if not from_nodeid_matches:
+                        raise ValueError(
+                            f"Statemachine: {self._name} -> transition {transition.name} is not valid from state "
+                            f"{from_state.name}"
+                        )
+                if transition.destination_state is not None and transition.destination_state is not state:
+                    to_nodeid = getattr(transition.destination_state.node, "nodeid", None)
+                    to_nodeid_matches = to_nodeid is not None and to_nodeid == getattr(state.node, "nodeid", None)
+                    if not to_nodeid_matches:
+                        raise ValueError(
+                            f"Statemachine: {self._name} -> transition {transition.name} is not valid to state "
+                            f"{state.name}"
+                        )
+
+            await self._write_state(state)
+            if transition:
+                await self._write_transition(transition)
+            if event_msg:
+                if isinstance(event_msg, str):
+                    event_msg = ua.LocalizedText(event_msg, self.locale)
+                if not isinstance(event_msg, ua.LocalizedText):
+                    raise ValueError(
+                        f"Statemachine: {self._name} -> event_msg: {event_msg} is not a instance of LocalizedText"
+                    )
+                self._evgen.event.Message = event_msg
+                self._evgen.event.Severity = severity
+                self._evgen.event.ToState = ua.LocalizedText(state.name, self.locale)
+                self._evgen.event.FromState = ua.LocalizedText(from_state.name, self.locale)
+                if transition:
+                    self._evgen.event.Transition = ua.LocalizedText(transition.name, self.locale)
+                    setattr(self._evgen.event, "Transition/Id", transition.node.nodeid if transition.node else transition.id)
+                setattr(self._evgen.event, "FromState/Id", from_state.node.nodeid if from_state.node else from_state.id)
+                setattr(self._evgen.event, "ToState/Id", state.node.nodeid if state.node else state.id)
+                await self._evgen.trigger()
+            self._current_state = state
 
     async def _write_state(self, state: State) -> None:
         if not isinstance(state, State):
@@ -256,7 +334,11 @@ class StateMachine:
             raise ValueError(
                 f"Statemachine: {self._name} -> state: {transition} is not a instance of StateMachine.Transition class"
             )
-        transition._transitiontime = datetime.datetime.now(datetime.UTC)
+        now = datetime.datetime.now(datetime.UTC)
+        transition._transitiontime = now
+        transition._effectivetransitiontime = now
+        if self._last_transition_node is None:
+            return
         await self._last_transition_node.write_value(
             ua.LocalizedText(transition.name, self.locale), ua.VariantType.LocalizedText
         )
@@ -275,6 +357,36 @@ class StateMachine:
                 await self._last_transition_transitiontime_node.write_value(
                     transition._transitiontime, ua.VariantType.DateTime
                 )
+            if self._last_transition_effectivetransitiontime_node:
+                await self._last_transition_effectivetransitiontime_node.write_value(
+                    transition._effectivetransitiontime, ua.VariantType.DateTime
+                )
+        if transition.node:
+            try:
+                effective_node = await transition.node.get_child_from_string("0:EffectiveTransitionTime")
+                await effective_node.write_value(transition.effectivetransitiontime, ua.VariantType.DateTime)
+            except ua.UaStatusCodeError:
+                pass
+            if transition.source_state and transition.source_state.node:
+                source_refs = await transition.node.get_references(ua.NodeId(ua.ObjectIds.FromState), includesubtypes=False)
+                if not any(ref.NodeId == transition.source_state.node.nodeid for ref in source_refs):
+                    await transition.node.add_reference(
+                        transition.source_state.node.nodeid,
+                        ua.NodeId(ua.ObjectIds.FromState),
+                        True,
+                        False,
+                    )
+            if transition.destination_state and transition.destination_state.node:
+                destination_refs = await transition.node.get_references(
+                    ua.NodeId(ua.ObjectIds.ToState), includesubtypes=False
+                )
+                if not any(ref.NodeId == transition.destination_state.node.nodeid for ref in destination_refs):
+                    await transition.node.add_reference(
+                        transition.destination_state.node.nodeid,
+                        ua.NodeId(ua.ObjectIds.ToState),
+                        True,
+                        False,
+                    )
 
     async def add_state(
         self, state: State, state_type: ua.NodeId = ua.NodeId(2307, 0), optionals: bool = False
@@ -306,6 +418,12 @@ class StateMachine:
         await state_number.write_value(state.number, ua.VariantType.UInt32)
         if not state.id:
             state.id = state.node.nodeid
+        if isinstance(state.node.nodeid, ua.NodeId):
+            self._states[state.node.nodeid] = state
+        if isinstance(state.id, ua.Variant):
+            nodeid = state.id.Value
+            if isinstance(nodeid, ua.NodeId):
+                self._states[nodeid] = state
         return state.node
 
     async def add_transition(
@@ -329,6 +447,16 @@ class StateMachine:
         await transition_number.write_value(transition.number, ua.VariantType.UInt32)
         if not transition.id:
             transition.id = transition.node.nodeid
+        if optionals:
+            children = await transition.node.get_children()
+            childnames = [(await child.read_browse_name()).Name for child in children]
+            if "EffectiveTransitionTime" not in childnames:
+                await transition.node.add_property(
+                    0,
+                    "EffectiveTransitionTime",
+                    transition.effectivetransitiontime,
+                    ua.VariantType.DateTime,
+                )
         return transition.node
 
 

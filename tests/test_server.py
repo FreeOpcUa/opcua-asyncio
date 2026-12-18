@@ -8,7 +8,7 @@ import logging
 import shelve
 import subprocess
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta
 from enum import EnumMeta
 from pathlib import Path
 from unittest.mock import Mock
@@ -1355,16 +1355,38 @@ async def test_statemachine_change_state(server: Server) -> None:
     idx = await server.register_namespace("http://test.statemachine")
     statemachine = StateMachine(server, server.nodes.objects, idx, "TestStateMachine")
     await statemachine.install(optionals=True)
-    state = State("State-Id-1", "Idle", 1)
-    await statemachine.add_state(state, state_type=ua.NodeId(ua.ObjectIds.InitialStateType))
-    transition = Transition("Transition-Id-1", "to Idle", 1)
-    await statemachine.add_transition(transition)
-    await statemachine.change_state(state, transition)
+    idle = State("State-Id-1", "Idle", 1)
+    running = State("State-Id-2", "Running", 2)
+    await statemachine.add_state(idle, state_type=ua.NodeId(ua.ObjectIds.InitialStateType))
+    await statemachine.add_state(running)
+    await statemachine.change_state(idle)
+    transition = Transition("Transition-Id-1", "Start", 1, source_state=idle, destination_state=running)
+    await statemachine.add_transition(transition, optionals=True)
+    await statemachine.change_state(running, transition)
     statemachine_node = await server.nodes.objects.get_child_from_string(f"{idx}:TestStateMachine")
     current_state_id = await statemachine_node.get_child_from_string("0:CurrentState/0:Id")
     last_transition_id = await statemachine_node.get_child_from_string("0:LastTransition/0:Id")
-    assert await current_state_id.read_value() == state.node.nodeid
+    effective_transition_time = await statemachine_node.get_child_from_string(
+        "0:LastTransition/0:EffectiveTransitionTime"
+    )
+    assert await current_state_id.read_value() == running.node.nodeid
     assert await last_transition_id.read_value() == transition.node.nodeid
+    assert isinstance(await effective_transition_time.read_value(), datetime)
+    assert isinstance(await statemachine.read_current_state(), State)
+    assert (await statemachine.read_current_state()).node.nodeid == running.node.nodeid
+
+    source_refs = await transition.node.get_references(ua.NodeId(ua.ObjectIds.FromState), includesubtypes=False)
+    destination_refs = await transition.node.get_references(ua.NodeId(ua.ObjectIds.ToState), includesubtypes=False)
+    assert any(ref.NodeId == idle.node.nodeid for ref in source_refs)
+    assert any(ref.NodeId == running.node.nodeid for ref in destination_refs)
+
+    invalid_transition = Transition(
+        "Transition-Id-2", "Invalid", 2, source_state=idle, destination_state=running
+    )
+    await statemachine.add_transition(invalid_transition)
+    with pytest.raises(ValueError, match="not valid from state"):
+        await statemachine.change_state(running, invalid_transition)
+
     await server.delete_nodes([statemachine_node], recursive=True)
 
 
