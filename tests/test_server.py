@@ -1563,11 +1563,19 @@ async def test_statemachine_phase_three_transaction_rollback(server: Server) -> 
         self: asyncua.StateMachine,
         transition: asyncua.Transition,
     ) -> None:
+        transition._transitiontime = datetime(2000, 1, 1)
+        transition._effectivetransitiontime = datetime(2000, 1, 1)
         raise RuntimeError("simulated transition write failure")
 
     machine._write_transition = fail_transition_write.__get__(machine, type(machine))
     with pytest.raises(RuntimeError, match="simulated transition write failure"):
         await machine.change_state(running, transition)
+    assert transition.transitiontime != datetime(2000, 1, 1)
+    assert transition.effectivetransitiontime != datetime(2000, 1, 1)
+
+    unattached = asyncua.Transition("unattached", "Unattached", 1, source_state=idle, destination_state=running)
+    with pytest.raises(ValueError, match="not associated with an address-space node"):
+        await machine.change_state(running, unattached)
     assert (await machine.read_current_state()).name == "Idle"
 
 

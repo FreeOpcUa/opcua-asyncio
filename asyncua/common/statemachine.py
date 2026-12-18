@@ -294,6 +294,11 @@ class StateMachine:
         async with self._change_lock:
             from_state = await self.read_current_state()
             if transition:
+                if transition.node is None:
+                    raise ValueError(
+                        f"Statemachine: {self._name} -> transition {transition.name} is not associated "
+                        "with an address-space node"
+                    )
                 if transition.source_state is not None and transition.source_state is not from_state:
                     from_nodeid = getattr(transition.source_state.node, "nodeid", None)
                     from_nodeid_matches = from_nodeid is not None and from_nodeid == getattr(
@@ -324,7 +329,13 @@ class StateMachine:
                     )
 
             state_snapshot = await self._snapshot_state()
-            transition_snapshot = await self._snapshot_transition() if transition else None
+            transition_snapshot = await self._snapshot_transition(transition) if transition else None
+            transition_timestamps = (
+                (transition._transitiontime, transition._effectivetransitiontime) if transition else None
+            )
+            transition_reference_snapshot = (
+                await self._snapshot_transition_references(transition) if transition else None
+            )
             try:
                 await self._write_state(state)
                 if transition:
@@ -333,6 +344,10 @@ class StateMachine:
                 await self._restore_snapshot(state_snapshot)
                 if transition_snapshot:
                     await self._restore_snapshot(transition_snapshot)
+                if transition and transition_timestamps:
+                    transition._transitiontime, transition._effectivetransitiontime = transition_timestamps
+                if transition and transition_reference_snapshot:
+                    await self._restore_transition_references(transition, transition_reference_snapshot)
                 raise
             # The base StateMachineType requires a state change to be representable
             # by an event.  The Server decides significance, but once a change is
@@ -382,7 +397,7 @@ class StateMachine:
                 snapshot.append(item)
         return snapshot
 
-    async def _snapshot_transition(self) -> list[tuple[Node, Any, ua.VariantType]]:
+    async def _snapshot_transition(self, transition: Transition) -> list[tuple[Node, Any, ua.VariantType]]:
         snapshot: list[tuple[Node, Any, ua.VariantType]] = []
         nodes = (
             (self._last_transition_node, ua.VariantType.LocalizedText),
@@ -396,7 +411,41 @@ class StateMachine:
             item = await self._snapshot_node(node, variant_type)
             if item:
                 snapshot.append(item)
+        if transition.node:
+            try:
+                effective_node = await transition.node.get_child_from_string("0:EffectiveTransitionTime")
+            except ua.UaStatusCodeError:
+                pass
+            else:
+                item = await self._snapshot_node(effective_node, ua.VariantType.DateTime)
+                if item:
+                    snapshot.append(item)
         return snapshot
+
+    async def _snapshot_transition_references(self, transition: Transition) -> dict[ua.NodeId, set[ua.NodeId]] | None:
+        if transition.node is None:
+            return None
+        snapshot: dict[ua.NodeId, set[ua.NodeId]] = {}
+        for browse_name in ("FromState", "ToState"):
+            reftype = ua.NodeId(getattr(ua.ObjectIds, browse_name))
+            references = await transition.node.get_references(reftype, includesubtypes=False)
+            snapshot[reftype] = {reference.NodeId for reference in references}
+        return snapshot
+
+    async def _restore_transition_references(
+        self,
+        transition: Transition,
+        snapshot: dict[ua.NodeId, set[ua.NodeId]],
+    ) -> None:
+        if transition.node is None:
+            return
+        for reftype, expected_targets in snapshot.items():
+            references = await transition.node.get_references(reftype, includesubtypes=False)
+            current_targets = {reference.NodeId for reference in references}
+            for target in current_targets - expected_targets:
+                await transition.node.delete_reference(target, reftype, True, False)
+            for target in expected_targets - current_targets:
+                await transition.node.add_reference(target, reftype, True, False)
 
     async def _restore_snapshot(self, snapshot: list[tuple[Node, Any, ua.VariantType]]) -> None:
         for node, value, variant_type in reversed(snapshot):
@@ -425,13 +474,14 @@ class StateMachine:
                 )
 
     async def _write_transition(self, transition: Transition) -> None:
-        """
-        transition: Transition
-        issub: boolean (true if it is a transition between substates)
-        """
         if not isinstance(transition, Transition):
             raise ValueError(
                 f"Statemachine: {self._name} -> state: {transition} is not a instance of StateMachine.Transition class"
+            )
+        if transition.node is None:
+            raise ValueError(
+                f"Statemachine: {self._name} -> transition {transition.name} is not associated "
+                "with an address-space node"
             )
         now = datetime.datetime.now(datetime.UTC)
         transition._transitiontime = now
