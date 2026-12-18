@@ -1341,7 +1341,13 @@ async def test_program_state_machine_phase_two(server: Server) -> None:
     machine = asyncua.ProgramStateMachine(server, server.nodes.objects, idx, "TestProgramStateMachine")
     await machine.install(optionals=True)
 
-    assert set(machine._states_by_name) == {"Halted", "Ready", "Running", "Suspended", "Terminated"}
+    assert set(machine._states_by_name) == {"Halted", "Ready", "Running", "Suspended"}
+    assert {name: state.number for name, state in machine._states_by_name.items()} == {
+        "Halted": 11,
+        "Ready": 12,
+        "Running": 13,
+        "Suspended": 14,
+    }
     assert machine.transition_map is not None
     start_method = await machine._state_machine_node.get_child_from_string("0:Start")
     await machine._state_machine_node.call_method(start_method.nodeid)
@@ -1350,8 +1356,8 @@ async def test_program_state_machine_phase_two(server: Server) -> None:
     assert machine._current_state.name == "Suspended"
     await machine.resume(server.nodes.objects.nodeid)
     assert machine._current_state.name == "Running"
-    await machine.terminate("finished")
-    assert machine.intermediate_result == "finished"
+    await machine.halt(server.nodes.objects.nodeid)
+    assert machine._current_state.name == "Halted"
     await machine.reset(server.nodes.objects.nodeid)
     assert machine._current_state.name == "Halted"
 
@@ -1361,12 +1367,32 @@ async def test_specialized_state_machines_phase_two(server: Server) -> None:
 
     exclusive = asyncua.ExclusiveLimitStateMachine(server, server.nodes.objects, idx, "TestExclusiveLimit")
     await exclusive.install(optionals=True)
+    assert set(exclusive._states_by_name) == {
+        "LowLowLimitExceeded",
+        "LowLimitExceeded",
+        "HighLimitExceeded",
+        "HighHighLimitExceeded",
+    }
+    assert {name: state.number for name, state in exclusive._states_by_name.items()} == {
+        "LowLowLimitExceeded": 4,
+        "LowLimitExceeded": 3,
+        "HighLimitExceeded": 2,
+        "HighHighLimitExceeded": 1,
+    }
     await exclusive.set_limits(-20, -10, 10, 20)
     assert (await exclusive.set_value(15)).name == "HighLimitExceeded"
     assert (await exclusive.set_value(-30)).name == "LowLowLimitExceeded"
 
     file_transfer = asyncua.FileTransferStateMachine(server, server.nodes.objects, idx, "TestFileTransfer")
     await file_transfer.install(optionals=True)
+    assert {name: state.number for name, state in file_transfer._states_by_name.items()} == {
+        "Idle": 1,
+        "ReadPrepare": 2,
+        "ReadTransfer": 3,
+        "ApplyWrite": 4,
+        "Error": 5,
+    }
+    await file_transfer._state_machine_node.get_child_from_string("0:Reset")
     await file_transfer.generate_file_for_read(server.nodes.objects.nodeid)
     assert file_transfer._current_state.name == "ReadTransfer"
     await file_transfer.request_file_transfer(server.nodes.objects.nodeid)
@@ -1380,6 +1406,12 @@ async def test_specialized_state_machines_phase_two(server: Server) -> None:
 
     shelved = asyncua.ShelvedStateMachine(server, server.nodes.objects, idx, "TestShelved")
     await shelved.install(optionals=True)
+    assert {name: state.number for name, state in shelved._states_by_name.items()} == {
+        "Unshelved": 1,
+        "TimedShelved": 2,
+        "OneShotShelved": 3,
+    }
+    await shelved._state_machine_node.get_child_from_string("0:UnshelveTime")
     await shelved.oneShotShelve(server.nodes.objects.nodeid)
     assert shelved._current_state.name == "OneShotShelved"
     await shelved.unshelve(server.nodes.objects.nodeid)
@@ -1485,7 +1517,7 @@ async def test_statemachine_phase_three_guards_and_validation(server: Server) ->
     )
     await exclusive.install(optionals=True)
     available_states = await exclusive._state_machine_node.get_child_from_string("0:AvailableStates")
-    assert len(await available_states.read_value()) == 6
+    assert len(await available_states.read_value()) == 4
 
 
 async def test_statemachine_phase_three_transition_guard(server: Server) -> None:
