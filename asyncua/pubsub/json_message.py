@@ -28,6 +28,7 @@ from ..ua.uaprotocol_auto import (
     JsonNetworkMessageContentMask,
     PubSubConnectionDataType,
     PubSubState,
+    WriterGroupDataType,
 )
 from ..ua.uatypes import DataValue, StatusCode, Variant, VariantType
 
@@ -367,7 +368,21 @@ def encode_status_message(msg: JsonStatusMsg) -> dict[str, Any]:
     return result
 
 
+def _sanitize_writer_groups(groups: list[WriterGroupDataType]) -> list[WriterGroupDataType]:
+    """Strip configuration properties from WriterGroups and DataSetWriters (Table 192/194)."""
+    return [
+        replace(
+            group,
+            GroupProperties=[],
+            DataSetWriters=[replace(writer, DataSetWriterProperties=[]) for writer in group.DataSetWriters],
+        )
+        for group in groups
+    ]
+
+
 def encode_connection_message(msg: JsonConnectionMsg, namespaces: tuple[str, ...] = ()) -> dict[str, Any]:
+    # Table 192: ReaderGroups and Address shall be empty, configuration properties are stripped,
+    # WriterGroups and DataSetWriters are included.
     encoder = JsonEncoder(JsonContext(JsonEncoding.COMPACT, namespaces=namespaces))
     connection = PubSubConnectionDataType(
         Name=msg.Connection.Name,
@@ -375,6 +390,9 @@ def encode_connection_message(msg: JsonConnectionMsg, namespaces: tuple[str, ...
         PublisherId=msg.Connection.PublisherId,
         TransportProfileUri=msg.Connection.TransportProfileUri,
         TransportSettings=msg.Connection.TransportSettings,
+        WriterGroups=_sanitize_writer_groups(msg.Connection.WriterGroups),
+        ReaderGroups=[],
+        ConnectionProperties=[],
     )
     return {
         "MessageId": msg.MessageId,
@@ -441,14 +459,7 @@ def encode_action_responder_message(msg: JsonActionResponderMsg, namespaces: tup
         TransportProfileUri=msg.Connection.TransportProfileUri,
         Address=msg.Connection.Address,
         TransportSettings=msg.Connection.TransportSettings,
-        WriterGroups=[
-            replace(
-                group,
-                GroupProperties=[],
-                DataSetWriters=[replace(writer, DataSetWriterProperties=[]) for writer in group.DataSetWriters],
-            )
-            for group in msg.Connection.WriterGroups
-        ],
+        WriterGroups=_sanitize_writer_groups(msg.Connection.WriterGroups),
         ReaderGroups=[],
         ConnectionProperties=[],
     )
@@ -541,8 +552,8 @@ def encode_action_network_message(
     is_response = isinstance(message.Messages[0], JsonActionResponseMsg)
     if any(isinstance(item, JsonActionResponseMsg) != is_response for item in message.Messages):
         raise UaError("Action NetworkMessage cannot mix requests and responses")
-    if not is_response and (message.ResponseAddress is None or message.TimeoutHint is None):
-        raise UaError("Action request NetworkMessage requires ResponseAddress and TimeoutHint")
+    if not is_response and message.TimeoutHint is None:
+        raise UaError("Action request NetworkMessage requires TimeoutHint")
     if message.TimeoutHint is not None and not math.isfinite(message.TimeoutHint):
         raise UaError("Action TimeoutHint must be finite")
     result: dict[str, Any] = {
@@ -556,7 +567,10 @@ def encode_action_network_message(
         ],
     }
     if not is_response:
-        result["ResponseAddress"] = message.ResponseAddress
+        # §7.3.4.7.10: ResponseAddress may be omitted on MQTT, the default
+        # action-response topic is then used
+        if message.ResponseAddress is not None:
+            result["ResponseAddress"] = message.ResponseAddress
         result["TimeoutHint"] = message.TimeoutHint
     if message.CorrelationData is not None:
         result["CorrelationData"] = base64.b64encode(message.CorrelationData).decode("ascii")
@@ -669,7 +683,8 @@ def decode_action_network_message(obj: dict[str, Any], namespaces: tuple[str, ..
     is_response = message_type == MESSAGE_TYPE_ACTION_RESPONSE
     required = {"MessageId", "MessageType", "PublisherId", "Timestamp", "RequestorId", "Message"}
     if not is_response:
-        required.update({"ResponseAddress", "TimeoutHint"})
+        # §7.3.4.7.10: ResponseAddress may be omitted, the default response topic applies
+        required.update({"TimeoutHint"})
     _require_fields(obj, required, message_type)
     messages = obj["Message"]
     if not isinstance(messages, list) or not messages:

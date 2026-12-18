@@ -268,11 +268,21 @@ class MqttSettings:
                 raise UaError("MQTT connection property QualifiedName must use NamespaceIndex 0")
             if pair.Value.Value is not None:
                 settings[str(pair.Key.Name)] = str(pair.Value.Value)
+        # Table 201: accept the connection- prefixed keys this implementation writes as
+        # well as the literal ns=0 Name spellings for interoperability
+        def get(*names: str) -> str | None:
+            for name in names:
+                if name in settings:
+                    return settings[name]
+            return None
+
+        prefix_value = get("connection-MqttTopicPrefix", "MqttTopicPrefix")
+        version_value = get("connection-MqttVersion", "MqttVersion")
         return cls(
             url=url,
-            prefix=settings.get("connection-MqttTopicPrefix", DEFAULT_PREFIX),
-            mqtt_version=settings.get("connection-MqttVersion", "BestAvailable"),
-            client_id=settings.get("connection-ClientID"),
+            prefix=DEFAULT_PREFIX if prefix_value is None else prefix_value,
+            mqtt_version="BestAvailable" if version_value is None else version_value,
+            client_id=get("connection-ClientID", "ClientID"),
             connection_properties=properties,
             resource_uri=transport_settings.ResourceUri if transport_settings is not None else None,
             authentication_profile_uri=(
