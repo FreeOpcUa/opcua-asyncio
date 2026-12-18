@@ -1336,6 +1336,54 @@ async def test_state_machine_install_reuses_an_existing_transition_time(server):
     await server.delete_nodes([node], recursive=True)
 
 
+async def test_program_state_machine_phase_two(server: Server) -> None:
+    idx = await server.register_namespace("http://test.program.statemachine")
+    machine = asyncua.ProgramStateMachine(server, server.nodes.objects, idx, "TestProgramStateMachine")
+    await machine.install(optionals=True)
+
+    assert set(machine._states_by_name) == {"Halted", "Ready", "Running", "Suspended", "Terminated"}
+    await machine.start(server.nodes.objects.nodeid)
+    assert machine._current_state.name == "Running"
+    await machine.suspend(server.nodes.objects.nodeid)
+    assert machine._current_state.name == "Suspended"
+    await machine.resume(server.nodes.objects.nodeid)
+    assert machine._current_state.name == "Running"
+    await machine.terminate("finished")
+    assert machine.intermediate_result == "finished"
+    await machine.reset(server.nodes.objects.nodeid)
+    assert machine._current_state.name == "Halted"
+
+
+async def test_specialized_state_machines_phase_two(server: Server) -> None:
+    idx = await server.register_namespace("http://test.specialized.statemachines")
+
+    exclusive = asyncua.ExclusiveLimitStateMachine(server, server.nodes.objects, idx, "TestExclusiveLimit")
+    await exclusive.install(optionals=True)
+    await exclusive.set_limits(-20, -10, 10, 20)
+    assert (await exclusive.set_value(15)).name == "HighLimitExceeded"
+    assert (await exclusive.set_value(-30)).name == "LowLowLimitExceeded"
+
+    file_transfer = asyncua.FileTransferStateMachine(server, server.nodes.objects, idx, "TestFileTransfer")
+    await file_transfer.install(optionals=True)
+    await file_transfer.generate_file_for_read(server.nodes.objects.nodeid)
+    assert file_transfer._current_state.name == "ReadTransfer"
+    await file_transfer.request_file_transfer(server.nodes.objects.nodeid)
+    assert file_transfer._current_state.name == "Idle"
+    await file_transfer.generate_file_for_write(server.nodes.objects.nodeid)
+    assert file_transfer._current_state.name == "ApplyWrite"
+    await file_transfer.fail("test failure")
+    assert file_transfer._current_state.name == "Error"
+    await file_transfer.reset(server.nodes.objects.nodeid)
+    assert file_transfer._current_state.name == "Idle"
+
+    shelved = asyncua.ShelvedStateMachine(server, server.nodes.objects, idx, "TestShelved")
+    await shelved.install(optionals=True)
+    await shelved.oneShotShelve(server.nodes.objects.nodeid)
+    assert shelved._current_state.name == "OneShotShelved"
+    await shelved.unshelve(server.nodes.objects.nodeid)
+    assert shelved._current_state.name == "Unshelved"
+
+
 @pytest.mark.parametrize(
     "nodeid",
     [
@@ -1380,9 +1428,7 @@ async def test_statemachine_change_state(server: Server) -> None:
     assert any(ref.NodeId == idle.node.nodeid for ref in source_refs)
     assert any(ref.NodeId == running.node.nodeid for ref in destination_refs)
 
-    invalid_transition = Transition(
-        "Transition-Id-2", "Invalid", 2, source_state=idle, destination_state=running
-    )
+    invalid_transition = Transition("Transition-Id-2", "Invalid", 2, source_state=idle, destination_state=running)
     await statemachine.add_transition(invalid_transition)
     with pytest.raises(ValueError, match="not valid from state"):
         await statemachine.change_state(running, invalid_transition)
