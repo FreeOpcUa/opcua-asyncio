@@ -8,7 +8,7 @@ import logging
 import shelve
 import subprocess
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta
 from enum import EnumMeta
 from pathlib import Path
 from unittest.mock import Mock
@@ -1336,6 +1336,108 @@ async def test_state_machine_install_reuses_an_existing_transition_time(server):
     await server.delete_nodes([node], recursive=True)
 
 
+async def test_program_state_machine_phase_two(server: Server) -> None:
+    idx = await server.register_namespace("http://test.program.statemachine")
+    machine = asyncua.ProgramStateMachine(server, server.nodes.objects, idx, "TestProgramStateMachine")
+    await machine.install(optionals=True)
+
+    assert set(machine._states_by_name) == {"Halted", "Ready", "Running", "Suspended"}
+    assert {name: state.number for name, state in machine._states_by_name.items()} == {
+        "Halted": 11,
+        "Ready": 12,
+        "Running": 13,
+        "Suspended": 14,
+    }
+    assert machine.transition_map is not None
+    start_method = await machine._state_machine_node.get_child_from_string("0:Start")
+    await machine._state_machine_node.call_method(start_method.nodeid)
+    assert machine._current_state.name == "Running"
+    event_filter = await server.get_event_filter([ua.NodeId(ua.ObjectIds.ProgramTransitionEventType)])
+    event_fields = machine._evgen.event.to_event_fields(event_filter.SelectClauses)
+    for event_field in event_fields:
+        variant_to_binary(event_field)
+    intermediate_result_index = next(
+        index
+        for index, clause in enumerate(event_filter.SelectClauses)
+        if [name.Name for name in clause.BrowsePath] == ["IntermediateResult"]
+    )
+    assert event_fields[intermediate_result_index].Value == ua.Variant.from_python("Running")
+    await machine.suspend(server.nodes.objects.nodeid)
+    assert machine._current_state.name == "Suspended"
+    await machine.resume(server.nodes.objects.nodeid)
+    assert machine._current_state.name == "Running"
+    await machine.halt(server.nodes.objects.nodeid)
+    assert machine._current_state.name == "Halted"
+    last_transition = await machine._state_machine_node.get_child_from_string("0:LastTransition")
+    last_transition_name = await last_transition.read_value()
+    assert last_transition_name.Text == "RunningToHalted"
+    await machine.reset(server.nodes.objects.nodeid)
+    assert machine._current_state.name == "Halted"
+
+
+async def test_specialized_state_machines_phase_two(server: Server) -> None:
+    idx = await server.register_namespace("http://test.specialized.statemachines")
+
+    exclusive = asyncua.ExclusiveLimitStateMachine(server, server.nodes.objects, idx, "TestExclusiveLimit")
+    await exclusive.install(optionals=True)
+    assert set(exclusive._states_by_name) == {
+        "LowLowLimitExceeded",
+        "LowLimitExceeded",
+        "HighLimitExceeded",
+        "HighHighLimitExceeded",
+    }
+    assert {name: state.number for name, state in exclusive._states_by_name.items()} == {
+        "LowLowLimitExceeded": 4,
+        "LowLimitExceeded": 3,
+        "HighLimitExceeded": 2,
+        "HighHighLimitExceeded": 1,
+    }
+    await exclusive.set_limits(-20, -10, 10, 20)
+    assert (await exclusive.set_value(15)).name == "HighLimitExceeded"
+    assert (await exclusive.set_value(-30)).name == "LowLowLimitExceeded"
+
+    file_transfer = asyncua.FileTransferStateMachine(server, server.nodes.objects, idx, "TestFileTransfer")
+    await file_transfer.install(optionals=True)
+    assert {name: state.number for name, state in file_transfer._states_by_name.items()} == {
+        "Idle": 1,
+        "ReadPrepare": 2,
+        "ReadTransfer": 3,
+        "ApplyWrite": 4,
+        "Error": 5,
+    }
+    await file_transfer._state_machine_node.get_child_from_string("0:Reset")
+    await file_transfer.generate_file_for_read(server.nodes.objects.nodeid)
+    assert file_transfer._current_state.name == "ReadTransfer"
+    await file_transfer.request_file_transfer(server.nodes.objects.nodeid)
+    assert file_transfer._current_state.name == "Idle"
+    await file_transfer.generate_file_for_write(server.nodes.objects.nodeid)
+    assert file_transfer._current_state.name == "ApplyWrite"
+    await file_transfer.fail("test failure")
+    assert file_transfer._current_state.name == "Error"
+    await file_transfer.reset(server.nodes.objects.nodeid)
+    assert file_transfer._current_state.name == "Idle"
+
+    shelved = asyncua.ShelvedStateMachine(server, server.nodes.objects, idx, "TestShelved")
+    await shelved.install(optionals=True)
+    assert {name: state.number for name, state in shelved._states_by_name.items()} == {
+        "Unshelved": 1,
+        "TimedShelved": 2,
+        "OneShotShelved": 3,
+    }
+    await shelved._state_machine_node.get_child_from_string("0:UnshelveTime")
+    await shelved.oneShotShelve(server.nodes.objects.nodeid)
+    assert shelved._current_state.name == "OneShotShelved"
+    last_transition = await shelved._state_machine_node.get_child_from_string("0:LastTransition")
+    assert (await last_transition.read_value()).Text == "UnshelvedToOneShotShelved"
+    await shelved.unshelve(server.nodes.objects.nodeid)
+    assert shelved._current_state.name == "Unshelved"
+    await shelved.timedShelve(server.nodes.objects.nodeid, ua.Variant(50, ua.VariantType.UInt32))
+    assert shelved._current_state.name == "TimedShelved"
+    await shelved.oneShotShelve(server.nodes.objects.nodeid)
+    await asyncio.sleep(0.08)
+    assert shelved._current_state.name == "OneShotShelved"
+
+
 @pytest.mark.parametrize(
     "nodeid",
     [
@@ -1355,17 +1457,136 @@ async def test_statemachine_change_state(server: Server) -> None:
     idx = await server.register_namespace("http://test.statemachine")
     statemachine = StateMachine(server, server.nodes.objects, idx, "TestStateMachine")
     await statemachine.install(optionals=True)
-    state = State("State-Id-1", "Idle", 1)
-    await statemachine.add_state(state, state_type=ua.NodeId(ua.ObjectIds.InitialStateType))
-    transition = Transition("Transition-Id-1", "to Idle", 1)
-    await statemachine.add_transition(transition)
-    await statemachine.change_state(state, transition)
+    idle = State("State-Id-1", "Idle", 1)
+    running = State("State-Id-2", "Running", 2)
+    await statemachine.add_state(idle, state_type=ua.NodeId(ua.ObjectIds.InitialStateType))
+    await statemachine.add_state(running)
+    await statemachine.change_state(idle)
+    transition = Transition("Transition-Id-1", "Start", 1, source_state=idle, destination_state=running)
+    await statemachine.add_transition(transition, optionals=True)
+    await statemachine.change_state(running, transition)
     statemachine_node = await server.nodes.objects.get_child_from_string(f"{idx}:TestStateMachine")
     current_state_id = await statemachine_node.get_child_from_string("0:CurrentState/0:Id")
     last_transition_id = await statemachine_node.get_child_from_string("0:LastTransition/0:Id")
-    assert await current_state_id.read_value() == state.node.nodeid
+    effective_transition_time = await statemachine_node.get_child_from_string(
+        "0:LastTransition/0:EffectiveTransitionTime"
+    )
+    assert await current_state_id.read_value() == running.node.nodeid
     assert await last_transition_id.read_value() == transition.node.nodeid
+    assert isinstance(await effective_transition_time.read_value(), datetime)
+    assert isinstance(await statemachine.read_current_state(), State)
+    assert (await statemachine.read_current_state()).node.nodeid == running.node.nodeid
+
+    source_refs = await transition.node.get_references(ua.NodeId(ua.ObjectIds.FromState), includesubtypes=False)
+    destination_refs = await transition.node.get_references(ua.NodeId(ua.ObjectIds.ToState), includesubtypes=False)
+    assert any(ref.NodeId == idle.node.nodeid for ref in source_refs)
+    assert any(ref.NodeId == running.node.nodeid for ref in destination_refs)
+
+    invalid_transition = Transition("Transition-Id-2", "Invalid", 2, source_state=idle, destination_state=running)
+    await statemachine.add_transition(invalid_transition)
+    with pytest.raises(ValueError, match="not valid from state"):
+        await statemachine.change_state(running, invalid_transition)
+
     await server.delete_nodes([statemachine_node], recursive=True)
+
+
+async def test_statemachine_phase_three_guards_and_validation(server: Server) -> None:
+    idx = await server.register_namespace("http://test.statemachine.phase3")
+    machine = asyncua.StateMachine(server, server.nodes.objects, idx, "PhaseThreeMachine")
+    await machine.install(optionals=True)
+
+    idle = asyncua.State("phase3-idle", "Idle", 0)
+    running = asyncua.State("phase3-running", "Running", 1)
+    await machine.add_state(idle)
+    await machine.add_state(running)
+    await machine.change_state(idle)
+
+    transition_map = asyncua.StateTransitionMap()
+    transition_map.allow_transition(idle, running)
+    machine.transition_map = transition_map
+    start = asyncua.Transition("phase3-start", "Start", 0, source_state=idle, destination_state=running)
+    await machine.add_transition(start, optionals=True)
+    await machine.change_state(running, start)
+    assert machine._current_state.name == "Running"
+
+    idle_again = asyncua.Transition("phase3-idle-again", "IdleAgain", 1, source_state=running, destination_state=idle)
+    await machine.add_transition(idle_again, optionals=True)
+    with pytest.raises(ValueError, match="is not allowed"):
+        await machine.change_state(idle, idle_again)
+
+    with pytest.raises(ValueError, match=r"duplicate State\.name"):
+        await machine.add_state(asyncua.State("duplicate-id", "Idle", 2))
+    with pytest.raises(ValueError, match=r"duplicate State\.number"):
+        await machine.add_state(asyncua.State("duplicate-id", "Duplicate", 1))
+    with pytest.raises(ValueError, match=r"duplicate Transition\.name"):
+        await machine.add_transition(
+            asyncua.Transition("duplicate-transition", "Start", 2),
+            optionals=True,
+        )
+    with pytest.raises(ValueError, match=r"duplicate Transition\.number"):
+        await machine.add_transition(
+            asyncua.Transition("duplicate-transition", "DuplicateTransition", 0),
+            optionals=True,
+        )
+
+    exclusive = asyncua.ExclusiveLimitStateMachine(
+        server,
+        server.nodes.objects,
+        idx,
+        "PhaseThreeExclusive",
+    )
+    await exclusive.install(optionals=True)
+    available_states = await exclusive._state_machine_node.get_child_from_string("0:AvailableStates")
+    assert len(await available_states.read_value()) == 4
+
+
+async def test_statemachine_phase_three_transition_guard(server: Server) -> None:
+    machine = asyncua.StateMachine(server, server.nodes.objects, 0, "GuardMachine")
+    await machine.install()
+    idle = asyncua.State("guard-idle", "Idle", 0)
+    running = asyncua.State("guard-running", "Running", 1)
+    await machine.add_state(idle)
+    await machine.add_state(running)
+    await machine.change_state(idle)
+
+    class RejectGuard(asyncua.TransitionGuard):
+        async def can_transition(self, from_state: asyncua.State, to_state: asyncua.State) -> bool:
+            return False
+
+    machine.transition_guard = RejectGuard()
+    with pytest.raises(ValueError, match="transition guard rejected"):
+        await machine.change_state(running)
+
+
+async def test_statemachine_phase_three_transaction_rollback(server: Server) -> None:
+    machine = asyncua.StateMachine(server, server.nodes.objects, 0, "RollbackMachine")
+    await machine.install(optionals=True)
+    idle = asyncua.State("rollback-idle", "Idle", 0)
+    running = asyncua.State("rollback-running", "Running", 1)
+    await machine.add_state(idle)
+    await machine.add_state(running)
+    await machine.change_state(idle)
+    transition = asyncua.Transition("rollback-transition", "Start", 0, source_state=idle, destination_state=running)
+    await machine.add_transition(transition, optionals=True)
+
+    async def fail_transition_write(
+        self: asyncua.StateMachine,
+        transition: asyncua.Transition,
+    ) -> None:
+        transition._transitiontime = datetime(2000, 1, 1)
+        transition._effectivetransitiontime = datetime(2000, 1, 1)
+        raise RuntimeError("simulated transition write failure")
+
+    machine._write_transition = fail_transition_write.__get__(machine, type(machine))
+    with pytest.raises(RuntimeError, match="simulated transition write failure"):
+        await machine.change_state(running, transition)
+    assert transition.transitiontime != datetime(2000, 1, 1)
+    assert transition.effectivetransitiontime != datetime(2000, 1, 1)
+
+    unattached = asyncua.Transition("unattached", "Unattached", 1, source_state=idle, destination_state=running)
+    with pytest.raises(ValueError, match="not associated with an address-space node"):
+        await machine.change_state(running, unattached)
+    assert (await machine.read_current_state()).name == "Idle"
 
 
 async def test_late_configuration_setter_raises():
