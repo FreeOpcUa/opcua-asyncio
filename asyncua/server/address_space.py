@@ -256,10 +256,20 @@ class AttributeService:
                 except IndexRangeError as error:
                     res.append(ua.StatusCode(error.code))
                     continue
+            if self._is_value_rank_mismatch(writevalue, dv):
+                res.append(ua.StatusCode(ua.StatusCodes.BadTypeMismatch))
+                continue
             if writevalue.AttributeId == ua.AttributeIds.Value and self._aspace.force_server_timestamp:
                 dv = dataclasses.replace(dv, ServerTimestamp=datetime.now(UTC), ServerPicoseconds=None)
             res.append(await self._aspace.write_attribute_value(writevalue.NodeId, writevalue.AttributeId, dv))
         return res
+
+    def _is_value_rank_mismatch(self, writevalue: ua.WriteValue, dv: ua.DataValue) -> bool:
+        if writevalue.AttributeId != ua.AttributeIds.Value or not self._aspace.enforce_value_rank:
+            return False
+        if dv.StatusCode is not None and dv.StatusCode.is_bad():
+            return False
+        return not self._aspace.has_expected_value_rank(writevalue.NodeId, dv)
 
     def read_denial(self, readvalue: ua.ReadValueId, user: User) -> int | None:
         if user.role == UserRole.Admin:
@@ -915,7 +925,7 @@ class AddressSpace:
     def __init__(self) -> None:
         self.logger = logging.getLogger(__name__)
         self.force_server_timestamp: bool = True
-        self.enforce_value_rank: bool = False
+        self.enforce_value_rank: bool = True
         self._nodes: collections.abc.MutableMapping[ua.NodeId, NodeData] = {}
         self._datachange_callback_counter = 200
         self._handle_to_attribute_map: dict[int, tuple[ua.NodeId, int]] = {}
@@ -1121,14 +1131,6 @@ class AddressSpace:
         elif not self._is_expected_variant_type(attr, value, attval, node):
             # Only check datatype if no bad StatusCode is set
             return ua.StatusCode(ua.StatusCodes.BadTypeMismatch)
-        elif attr == ua.AttributeIds.Value and not self._is_expected_value_rank(value, node):
-            if self.enforce_value_rank:
-                return ua.StatusCode(ua.StatusCodes.BadTypeMismatch)
-            self.logger.warning(
-                "Accepted a value for %s whose array dimensions do not match its ValueRank; "
-                "call Server.set_enforce_value_rank(True) to reject such writes",
-                nodeid,
-            )
 
         if attval.value_setter is not None:
             attval.value_setter(node, ua.AttributeIds(attr), value)
@@ -1189,10 +1191,14 @@ class AddressSpace:
             vtype = builtin_vtype
         return self._accept_variant_type(value, {vtype})
 
+    def has_expected_value_rank(self, nodeid: ua.NodeId, value: ua.DataValue) -> bool:
+        node = self._nodes.get(nodeid)
+        return node is None or self._is_expected_value_rank(value, node)
+
     @staticmethod
     def _is_expected_value_rank(value: ua.DataValue, node: NodeData) -> bool:
         variant = value.Value
-        if variant is None or variant.VariantType == ua.VariantType.Null:
+        if variant is None or variant.Value is None or variant.VariantType == ua.VariantType.Null:
             return True
         rank_av = node.attributes.get(ua.AttributeIds.ValueRank)
         if rank_av is None or rank_av.value is None or rank_av.value.Value is None:

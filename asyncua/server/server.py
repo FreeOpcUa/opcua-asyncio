@@ -165,8 +165,8 @@ class Server:
         """
         Enables or disables rejecting writes whose value does not match the ValueRank of the variable
 
-        When False (default), such a write is accepted and a warning is logged. When True, it is rejected
-        with BadTypeMismatch, as OPC UA Part 4 requires for a value that does not match the variable.
+        When True (default), client writes and server-side Node writes of such a value fail with BadTypeMismatch.
+        Server.write_attribute_value skips this check.
         """
         self.iserver.aspace.enforce_value_rank = enforce_value_rank
 

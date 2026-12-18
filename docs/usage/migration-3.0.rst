@@ -183,6 +183,8 @@ Values
       - returns ``[]`` for a null attribute
     * - ``read_value_rank()`` returned a ``ua.ValueRank``
       - returns a plain ``int``; ranks above 4 no longer raise
+    * - a write whose array dimensions did not match the variable's ``ValueRank`` was accepted
+      - rejected with ``BadTypeMismatch``, including server-side ``node.write_value()``; ``server.set_enforce_value_rank(False)`` restores the old behaviour; ``server.write_attribute_value`` is not checked
 
 Passing a ``ua.DataValue`` to ``write_value`` raises ``UaError``: use ``write_data_value``.
 
