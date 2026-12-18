@@ -1342,7 +1342,9 @@ async def test_program_state_machine_phase_two(server: Server) -> None:
     await machine.install(optionals=True)
 
     assert set(machine._states_by_name) == {"Halted", "Ready", "Running", "Suspended", "Terminated"}
-    await machine.start(server.nodes.objects.nodeid)
+    assert machine.transition_map is not None
+    start_method = await machine._state_machine_node.get_child_from_string("0:Start")
+    await machine._state_machine_node.call_method(start_method.nodeid)
     assert machine._current_state.name == "Running"
     await machine.suspend(server.nodes.objects.nodeid)
     assert machine._current_state.name == "Suspended"
