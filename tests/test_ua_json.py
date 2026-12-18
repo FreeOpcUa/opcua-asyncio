@@ -182,3 +182,66 @@ def test_compact_structure_without_encoding_mask_decodes_empty() -> None:
     # C6: a missing EncodingMask in CompactEncoding means "all optional fields unset"
     decoded = _decoder(JsonEncoding.COMPACT).decode_structure(ua.Argument, {})
     assert decoded.Name is None
+
+
+@dataclass
+class _DefaultsStructure:
+    Text: "ua.String" = ""
+    Numbers: "list[ua.Int32]" = field(default_factory=list)
+    Id: "ua.NodeId" = field(default_factory=ua.NodeId)
+    Note: "ua.LocalizedText" = field(default_factory=ua.LocalizedText)
+    Key: "ua.Guid" = field(default_factory=lambda: ua.Guid(int=0))
+
+
+def test_compact_omits_type_defaults() -> None:
+    # Table 45: CompactEncoding omits fields equal to the default value of their UA type
+    value = _DefaultsStructure()
+
+    encoded = _encoder(JsonEncoding.COMPACT).encode_structure(value)
+
+    assert encoded == {}
+    assert _decoder().decode_structure(_DefaultsStructure, {}) == value
+
+
+def test_compact_keeps_non_default_values_and_verbose_keeps_all() -> None:
+    value = _DefaultsStructure(Text="x", Numbers=[0], Id=ua.NodeId(5), Note=ua.LocalizedText("n"), Key=ua.Guid(int=7))
+
+    encoded = _encoder(JsonEncoding.COMPACT).encode_structure(value)
+    assert encoded["Text"] == "x"
+    assert encoded["Numbers"] == [0]  # 0 is not the list default
+    assert set(encoded) == {"Text", "Numbers", "Id", "Note", "Key"}
+
+    verbose = _encoder(JsonEncoding.VERBOSE).encode_structure(_DefaultsStructure())
+    assert set(verbose) == {"Text", "Numbers", "Id", "Note", "Key"}
+    assert verbose["Text"] == ""
+
+    # a compact round trip keeps concrete values exact
+    assert _decoder().decode_structure(_DefaultsStructure, encoded) == value
+
+
+@dataclass
+class _ExtensionHolder:
+    Body: "ua.ExtensionObject" = field(default_factory=ua.ExtensionObject)
+
+
+def test_default_extension_object_encoding() -> None:
+    # 5.4.2.16: the default ExtensionObject is {} in VerboseEncoding and omitted in CompactEncoding
+    assert _encoder(JsonEncoding.VERBOSE).encode_extension_object(ua.ExtensionObject()) == {}
+    assert _encoder(JsonEncoding.COMPACT).encode_extension_object(ua.ExtensionObject()) is None
+
+    holder = _ExtensionHolder()
+    verbose = _encoder(JsonEncoding.VERBOSE).encode_structure(holder)
+    compact = _encoder(JsonEncoding.COMPACT).encode_structure(holder)
+    assert verbose == {"Body": {}}
+    assert compact == {}
+    assert _decoder(JsonEncoding.VERBOSE).decode_structure(_ExtensionHolder, verbose) == holder
+    assert _decoder().decode_structure(_ExtensionHolder, compact) == holder
+
+
+def test_default_extension_object_in_variant() -> None:
+    variant = ua.Variant(ua.ExtensionObject(), ua.VariantType.ExtensionObject)
+    for encoding in (JsonEncoding.COMPACT, JsonEncoding.VERBOSE):
+        encoded = _encoder(encoding).encode_variant(variant)
+        decoded = _decoder(encoding).decode_variant(encoded)
+        assert decoded.VariantType is ua.VariantType.ExtensionObject
+        assert decoded.Value == ua.ExtensionObject()
