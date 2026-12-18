@@ -7,10 +7,9 @@ import base64
 import logging
 import re
 import xml.etree.ElementTree as ET
+from datetime import UTC
 from pathlib import Path
 from typing import Any
-
-from pytz import utc
 
 from asyncua import ua
 
@@ -318,7 +317,7 @@ class XMLParser:
             obj.value = ua_type_to_python(self._text(val_el), ntag)
             # According to specs, DateTime should be either UTC or with a timezone.
             if obj.value.tzinfo is None or obj.value.tzinfo.utcoffset(obj.value) is None:
-                utc.localize(obj.value)  # FIXME Forcing to UTC if unaware, maybe should raise?
+                obj.value = obj.value.replace(tzinfo=UTC)
         elif ntag == "ByteString":
             if val_el.text is None:
                 mytext = b""
