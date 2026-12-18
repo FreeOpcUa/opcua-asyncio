@@ -114,7 +114,7 @@ class MatrixStructure:
 
 def test_multidimensional_array_field_uses_table_44_layout() -> None:
     # Table 44: multidimensional arrays outside Variants are {"Array": ..., "Dimensions": ...}
-    value = MatrixStructure(Items=[[1, 2], [3, 4]])  # type: ignore[arg-type]
+    value = MatrixStructure(Items=[[1, 2], [3, 4]])
 
     encoded = _encoder(JsonEncoding.COMPACT).encode_structure(value)
 
@@ -172,7 +172,9 @@ def test_raw_data_keeps_uatype_for_abstract_fields() -> None:
     abstract_meta = ua.FieldMetaData(Name="B", BuiltInType=int(ua.VariantType.Variant), ValueRank=-1)
 
     concrete = encoder.encode_field_variant(ua.Variant(1, ua.VariantType.Int32), concrete_meta)
-    abstract = encoder.encode_field_variant(ua.Variant(ua.Variant(2, ua.VariantType.Int32), ua.VariantType.Variant), abstract_meta)
+    abstract = encoder.encode_field_variant(
+        ua.Variant(ua.Variant(2, ua.VariantType.Int32), ua.VariantType.Variant), abstract_meta
+    )
 
     assert concrete == 1
     assert abstract["UaType"] == int(ua.VariantType.Variant)

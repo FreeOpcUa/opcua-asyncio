@@ -232,7 +232,7 @@ def _is_default(value: Any, value_type: Any) -> bool:
     vt = _BUILTIN_BY_CLASS.get(value_type)
     if vt in _INTEGER_TYPES | _STRING_INTEGER_TYPES | {VariantType.Boolean, VariantType.Float, VariantType.Double}:
         return value == 0
-    if isinstance(value_type, type) and issubclass(value_type, (IntEnum, IntFlag)):
+    if isinstance(value_type, type) and issubclass(value_type, IntEnum | IntFlag):
         return value == 0
     if vt is VariantType.Variant:
         return isinstance(value, Variant) and value.VariantType is VariantType.Null
@@ -324,7 +324,10 @@ class JsonEncoder:
         size = 1
         for dimension in dims[1:]:
             size *= dimension if dimension else 1
-        return [self._encode_nested_builtin(vt, value[index : index + size], dims[1:]) for index in range(0, len(value), size)]
+        return [
+            self._encode_nested_builtin(vt, value[index : index + size], dims[1:])
+            for index in range(0, len(value), size)
+        ]
 
     def encode_field_variant(self, variant: Variant, field: FieldMetaData | None) -> Any:
         wrapper, bare = self._collapse_variant(variant, field)
@@ -833,7 +836,7 @@ class JsonDecoder:
             or vt is VariantType.Guid
             or vt is VariantType.ByteString
         )
-        if _scalar and isinstance(obj, (list, dict)):
+        if _scalar and isinstance(obj, list | dict):
             raise UaError(f"Unexpected JSON array/object for builtin type {vt.name}")
         if vt is VariantType.Boolean:
             return bool(obj)
@@ -1003,7 +1006,7 @@ class JsonDecoder:
         encoding_value = obj.get("UaEncoding", obj.get("Encoding", 0))
         encoding = int(encoding_value) if encoding_value is not None else 0
         if encoding == 1:
-            if not isinstance(body, (str, bytes)):
+            if not isinstance(body, str | bytes):
                 raise UaError("Binary ExtensionObject requires a Base64 body")
             return ExtensionObject(nodeid, uatypes.ByteString(base64.b64decode(body)))
         cls = _extension_object_class(nodeid)
@@ -1236,7 +1239,7 @@ def _identifier_string(nodeid: NodeId) -> str:
 def _flatten(value: Any) -> list[Any]:
     result: list[Any] = []
     for item in value:
-        if isinstance(item, (list, tuple)):
+        if isinstance(item, list | tuple):
             result.extend(_flatten(item))
         else:
             result.append(item)

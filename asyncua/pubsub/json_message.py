@@ -723,7 +723,7 @@ def decode_message(
     | JsonActionMetaDataMsg
     | JsonActionResponderMsg
 ):
-    obj = json.loads(data) if isinstance(data, (bytes, str)) else data
+    obj = json.loads(data) if isinstance(data, bytes | str) else data
     decoder = JsonDecoder(JsonContext(JsonEncoding.COMPACT, namespaces=namespaces))
     has_network_header = (
         None if network_mask is None else JsonNetworkMessageContentMask.NetworkMessageHeader in network_mask
