@@ -266,26 +266,47 @@ async def test_write_value_checks_value_rank(server, client, value_rank, accepte
     await var.write_value_rank(value_rank)
     await var.set_writable()
     client_var = client.get_node(var.nodeid)
-    server.set_enforce_value_rank(True)
-    try:
-        for value in accepted:
+    for value in accepted:
+        await client_var.write_data_value(ua.DataValue(value))
+    for value in refused:
+        with pytest.raises(ua.uaerrors.BadTypeMismatch):
             await client_var.write_data_value(ua.DataValue(value))
-        for value in refused:
-            with pytest.raises(ua.uaerrors.BadTypeMismatch):
-                await client_var.write_data_value(ua.DataValue(value))
-    finally:
-        server.set_enforce_value_rank(False)
 
 
-async def test_write_value_with_wrong_value_rank_is_accepted_with_a_warning_by_default(server, client, caplog):
-    f = await server.nodes.objects.add_folder(3, "write_value_rank_default")
+async def _one_dimension_variable(server, name):
+    f = await server.nodes.objects.add_folder(3, name)
     var = await f.add_variable(3, "var", ["a", "b"])
     await var.write_value_rank(ua.ValueRank.OneDimension)
     await var.set_writable()
-    with caplog.at_level(logging.WARNING, logger="asyncua.server.address_space"):
-        await client.get_node(var.nodeid).write_data_value(ua.DataValue(SCALAR))
+    return var
+
+
+async def test_server_node_write_value_checks_value_rank(server):
+    var = await _one_dimension_variable(server, "write_value_rank_server_node")
+    with pytest.raises(ua.uaerrors.BadTypeMismatch):
+        await var.write_value("a")
+
+
+async def test_write_attribute_value_skips_value_rank_check(server):
+    var = await _one_dimension_variable(server, "write_value_rank_write_attribute_value")
+    await server.write_attribute_value(var.nodeid, ua.DataValue(SCALAR))
     assert await var.read_value() == "a"
-    assert "ValueRank" in caplog.text
+
+
+async def test_write_null_value_ignores_value_rank(server, client):
+    var = await _one_dimension_variable(server, "write_value_rank_null")
+    await client.get_node(var.nodeid).write_data_value(ua.DataValue(ua.Variant(None, ua.VariantType.String)))
+    assert await var.read_value() is None
+
+
+async def test_write_value_with_wrong_value_rank_is_accepted_when_disabled(server, client):
+    var = await _one_dimension_variable(server, "write_value_rank_disabled")
+    server.set_enforce_value_rank(False)
+    try:
+        await client.get_node(var.nodeid).write_data_value(ua.DataValue(SCALAR))
+    finally:
+        server.set_enforce_value_rank(True)
+    assert await var.read_value() == "a"
 
 
 async def test_read_and_write_status_check(server, client):
