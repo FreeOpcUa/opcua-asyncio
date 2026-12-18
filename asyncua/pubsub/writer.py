@@ -562,6 +562,7 @@ class WriterGroup(PubSubInformationModel):
         queue_name: String | None = None,
         qos: BrokerTransportQualityOfService = BrokerTransportQualityOfService.NotSpecified,
         header_layout_uri: String | None = None,
+        keep_alive_time: Duration | None = None,
     ) -> Self:
         """
         Create a WriterGroup for JSON with sane defaults
@@ -573,7 +574,10 @@ class WriterGroup(PubSubInformationModel):
         network_mask: JsonNetworkMessageContentMask, default is NetworkMessageHeader, DataSetMessageHeader,
             PublisherId and WriterGroupName. Add SingleDataSetMessage to publish one message per DataSetWriter.
         queue_name: MQTT topic of the data messages, overrides the default topic
+        keep_alive_time: keep-alive messages are sent at least every KeepAliveTime (5.4.3.4.2);
+            PublishingInterval must not exceed it. 0 disables the check.
         """
+        WriterGroup._validate_keepalive(publishing_interval or Duration(0), keep_alive_time or Duration(0))
         if network_mask is None:
             network_mask = (
                 JsonNetworkMessageContentMask.NetworkMessageHeader
@@ -586,6 +590,7 @@ class WriterGroup(PubSubInformationModel):
             Enabled=bool(enabled),
             WriterGroupId=writer_group_id,
             PublishingInterval=publishing_interval or Duration(0),
+            KeepAliveTime=keep_alive_time or Duration(0),
             MessageSettings=JsonWriterGroupMessageDataType(NetworkMessageContentMask=network_mask),
         )
         if header_layout_uri:
@@ -600,6 +605,16 @@ class WriterGroup(PubSubInformationModel):
                 o._writer.append(wr)
                 o._cfg.DataSetWriters.append(wr._cfg)
         return o
+
+    @staticmethod
+    def _validate_keepalive(publishing_interval: Duration, keep_alive_time: Duration) -> None:
+        # 5.4.3.4.2: keep-alive messages must be sent at least every KeepAliveTime;
+        # ua-keepalive is sent with the publishing interval, so the interval must not exceed it
+        if keep_alive_time > 0 and publishing_interval > keep_alive_time:
+            raise UaError(
+                f"PublishingInterval ({publishing_interval} ms) must not exceed "
+                f"KeepAliveTime ({keep_alive_time} ms)"
+            )
 
     async def add_writer(self, writer: DataSetWriter) -> None:
         self._writer.append(writer)
@@ -797,6 +812,9 @@ class WriterGroup(PubSubInformationModel):
             logging.info("WriterGroup %s running with %s ms", self._cfg.Name, self._cfg.PublishingInterval)
             await self._set_state(PubSubState.Operational)
             msg_cfg = self.get_msg_cfg()
+            if isinstance(msg_cfg, JsonWriterGroupMessageDataType):
+                # keep-alive is tied to the publishing interval, validate the pairing (5.4.3.4.2)
+                self._validate_keepalive(self._cfg.PublishingInterval, self._cfg.KeepAliveTime)
             versions: dict[int, tuple[int, int]] = {}
             failed = False
             while 1:

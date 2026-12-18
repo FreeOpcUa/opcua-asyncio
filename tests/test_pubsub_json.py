@@ -935,8 +935,32 @@ async def test_datavalue_status_is_not_promoted_to_dataset_header() -> None:
 
     assert message.Status is not None and message.Status.is_good()
     assert isinstance(encoded, list)
-    assert "Status" not in encoded[0]
+    # the message-level Status is present because the writer mask has the Status bit,
+    # but the field-level status stays in the payload and is not promoted
+    assert encoded[0]["Status"] == {}
     assert encoded[0]["Payload"]["String"]["Status"]["Code"] == uncertain.value
+
+
+async def test_dataset_message_status_is_mask_gated() -> None:
+    # Table 185: the presence of Status depends on the JsonDataSetMessageContentMask only
+    mask = DS.FieldEncoding1 | DS.FieldEncoding2 | DS.DataSetWriterId
+    msg_with = JsonDataSetMsg(
+        DataSetWriterId=1,
+        Status=ua.StatusCode(ua.StatusCodes.UncertainLastUsableValue),
+        content_mask=mask | DS.Status,
+    )
+    msg_without = JsonDataSetMsg(
+        DataSetWriterId=1,
+        Status=ua.StatusCode(ua.StatusCodes.UncertainLastUsableValue),
+        content_mask=mask,
+    )
+
+    encoded_with = encode_network_message(JsonNetworkMsg(Messages=[msg_with]), NW.DataSetMessageHeader)
+    encoded_without = encode_network_message(JsonNetworkMsg(Messages=[msg_without]), NW.DataSetMessageHeader)
+
+    assert isinstance(encoded_with, list) and isinstance(encoded_without, list)
+    assert encoded_with[0]["Status"]["Code"] == ua.StatusCodes.UncertainLastUsableValue
+    assert "Status" not in encoded_without[0]
 
 
 def test_a3_layouts() -> None:
@@ -1250,6 +1274,31 @@ async def test_mqtt311_connection_options_discard_non_clientid_properties() -> N
 
     assert options.client_id == "client"
     assert options.properties == {}
+
+
+def test_json_writer_group_validates_keepalive_time() -> None:
+    # 5.4.3.4.2: ua-keepalive is sent with the publishing interval, so
+    # PublishingInterval must not exceed KeepAliveTime
+    group = pubsub.WriterGroup.new_json(
+        "G", 1, publishing_interval=ua.Duration(1000), keep_alive_time=ua.Duration(5000)
+    )
+    assert group._cfg.KeepAliveTime == 5000
+    with pytest.raises(UaError, match="KeepAliveTime"):
+        pubsub.WriterGroup.new_json("G", 1, publishing_interval=ua.Duration(1000), keep_alive_time=ua.Duration(500))
+    # KeepAliveTime 0 (default) disables the check
+    pubsub.WriterGroup.new_json("G", 1, publishing_interval=ua.Duration(1000))
+
+
+async def test_json_writer_group_run_rejects_invalid_keepalive() -> None:
+    cfg = ua.WriterGroupDataType(
+        Name="G",
+        PublishingInterval=ua.Duration(1000),
+        KeepAliveTime=ua.Duration(500),
+        MessageSettings=ua.JsonWriterGroupMessageDataType(),
+    )
+    group = pubsub.WriterGroup(cfg)
+    with pytest.raises(UaError, match="KeepAliveTime"):
+        await group.run(Mock(), Mock())
 
 
 def test_metadata_message_roundtrip() -> None:
