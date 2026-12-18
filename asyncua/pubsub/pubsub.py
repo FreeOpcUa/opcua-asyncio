@@ -183,9 +183,28 @@ class PubSub(PubSubInformationModel):
         if self._running:
             self._enabled = False
             await self._set_state(PubSubState.Disabled)
-            await asyncio.gather(*(connection.stop() for connection in self._con))
-            await asyncio.gather(*(dataset.stop() for dataset in self._pds if isinstance(dataset, PublishedEvents)))
-            self._running = False
+            results: list[BaseException | None] = []
+            try:
+                results = list(
+                    await asyncio.gather(*(connection.stop() for connection in self._con), return_exceptions=True)
+                )
+                results.extend(
+                    await asyncio.gather(
+                        *(dataset.stop() for dataset in self._pds if isinstance(dataset, PublishedEvents)),
+                        return_exceptions=True,
+                    )
+                )
+            finally:
+                self._running = False
+            errors = [result for result in results if isinstance(result, BaseException)]
+            for error in errors:
+                logger.error(
+                    "Error while stopping a PubSub component: %s",
+                    error,
+                    exc_info=(type(error), error, error.__traceback__),
+                )
+            if errors:
+                raise errors[0]
 
     async def __aenter__(self) -> None:
         await self.start()

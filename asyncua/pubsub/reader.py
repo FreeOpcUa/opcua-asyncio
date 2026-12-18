@@ -31,6 +31,7 @@ from ..ua.uaerrors import UaError
 from ..ua.uaprotocol_auto import (
     BrokerDataSetReaderTransportDataType,
     BrokerTransportQualityOfService,
+    DataSetFieldContentMask,
     DataSetFieldFlags,
     DataSetReaderDataType,
     FieldMetaData,
@@ -139,6 +140,7 @@ class DataSetReader(PubSubInformationModel):
         writer_group_id: UInt16 = UInt16(0),
         network_mask: JsonNetworkMessageContentMask | None = None,
         message_mask: JsonDataSetMessageContentMask | None = None,
+        field_mask: DataSetFieldContentMask | None = None,
         queue_name: String | None = None,
         metadata_queue_name: String | None = None,
         qos: BrokerTransportQualityOfService = BrokerTransportQualityOfService.AtLeastOnce,
@@ -147,10 +149,13 @@ class DataSetReader(PubSubInformationModel):
         Create a DataSetReader for JSON
         publisher_id: PublisherId of the publisher as Variant, the publisher id of JSON messages is a string
         dataset_writer_id: DataSetWriterId to read, 0 is a wildcard
+        field_mask: DataSetFieldContentMask of the published fields, e.g. to decode DataValue wrappers
         queue_name: MQTT topic filter of the data messages, default is all data topics of the publisher
         metadata_queue_name: MQTT topic filter of the metadata messages
         """
         o = cls.new(publisher_id, writer_group_id, dataset_writer_id, meta, name, enabled, subscribed)
+        if field_mask is not None:
+            o._cfg.DataSetFieldContentMask = field_mask
         if network_mask is None:
             network_mask = (
                 JsonNetworkMessageContentMask.NetworkMessageHeader
@@ -336,6 +341,7 @@ class DataSetReader(PubSubInformationModel):
         # Check if timeouted
         if self._subscribed:
             await self._subscribed.on_state_change(self._meta, PubSubState.Operational)
+        timed_out = False
         while 1:
             if self._cfg.MessageReceiveTimeout == 0 or self.timeout_ev is None:
                 await asyncio.sleep(0.1)
@@ -344,10 +350,19 @@ class DataSetReader(PubSubInformationModel):
                     await asyncio.wait_for(self.timeout_ev.wait(), self._cfg.MessageReceiveTimeout / 1000)
                     self.timeout_ev.clear()
                 except TimeoutError:
-                    logger.warning("%s: Timed out", self._cfg.Name)
-                    await self._set_state(PubSubState.Error)
-                    if self._subscribed:
-                        await self._subscribed.on_state_change(self._meta, PubSubState.Error)
+                    if not timed_out:
+                        timed_out = True
+                        logger.warning("%s: Timed out", self._cfg.Name)
+                        await self._set_state(PubSubState.Error)
+                        if self._subscribed:
+                            await self._subscribed.on_state_change(self._meta, PubSubState.Error)
+                else:
+                    if timed_out:
+                        timed_out = False
+                        logger.info("%s: recovered from message timeout", self._cfg.Name)
+                        await self._set_state(PubSubState.Operational)
+                        if self._subscribed:
+                            await self._subscribed.on_state_change(self._meta, PubSubState.Operational)
 
     async def start(self) -> None:
         self.timeout_ev = asyncio.Event()

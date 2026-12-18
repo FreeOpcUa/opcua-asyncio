@@ -917,7 +917,11 @@ def decode_payload(
         if as_datavalue:
             if not isinstance(value, dict):
                 raise UaError(f"DataValue field {name} must be a JSON object")
-            field_value = value.get("Value")
+            if any(key in value for key in ("UaType", "Type", "Value", "Body", "Dimensions")):
+                # let decode_field_value unwrap the variant so Dimensions are preserved
+                field_value = value
+            else:
+                field_value = value.get("Value")
         variant = decoder.decode_field_value(
             field_value,
             VariantType(meta.BuiltInType),

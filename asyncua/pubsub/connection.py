@@ -57,6 +57,7 @@ from .mqtt import (
     qos_from_broker,
     reader_data_filter,
     reader_metadata_filter,
+    topic_matches,
 )
 from .mqtt_json import MqttJsonTransport
 from .protocols import IPubSub, PubSubReceiver
@@ -77,13 +78,14 @@ UDP_UADP_PROFILE = String("http://opcfoundation.org/UA-Profile/Transport/pubsub-
 
 
 class PubSubConnection(PubSubInformationModel):
-    _app: IPubSub
+    _app: IPubSub | None
 
     def __init__(self, cfg: PubSubConnectionDataType) -> None:
         """
         Inits a PubSubConnection from opcua PubSubConnectionDataType
         """
         super().__init__()
+        self._app = None
         self._cfg = cfg
         if self._cfg.PublisherId.VariantType not in [
             VariantType.Byte,
@@ -305,7 +307,13 @@ class PubSubConnection(PubSubInformationModel):
             raise UaError("UDP factory did not create an OpcUdp protocol")
         self._transport = transport
         self._protocol = protocol
-        self._writer_tasks = asyncio.gather(*[writer.run(protocol, self._app) for writer in self._writer_groups])
+        if self._writer_groups:
+            app = self._app
+            if app is None:
+                raise UaError("Writer groups require the connection to be added to a PubSub application")
+            self._writer_tasks = asyncio.gather(*[writer.run(protocol, app) for writer in self._writer_groups])
+        else:
+            self._writer_tasks = None
         reader_tasks = asyncio.gather(*[reader.start() for reader in self._reader_groups])
         await reader_tasks
         protocol.set_receiver(self._receiver)
@@ -349,7 +357,9 @@ class PubSubConnection(PubSubInformationModel):
         await event_generator.trigger(message=f"MQTT packet size {actual} exceeds maximum {maximum}")
 
     async def _start_mqtt(self) -> None:
-        mqtt_client = self._mqtt_client or self._app.create_mqtt_client()
+        mqtt_client = self._mqtt_client
+        if mqtt_client is None and self._app is not None:
+            mqtt_client = self._app.create_mqtt_client()
         if mqtt_client is None:
             raise UaError("No MqttClient injected or configured through PubSub.mqtt_client_factory")
         settings: MqttSettings = self._network_settings
@@ -381,7 +391,13 @@ class PubSubConnection(PubSubInformationModel):
             for group in self._reader_groups:
                 for reader in group._reader:
                     await self._subscribe_reader(transport, settings, str(publisher_id), reader)
-            self._writer_tasks = asyncio.gather(*[writer.run(transport, self._app) for writer in self._writer_groups])
+            if self._writer_groups:
+                app = self._app
+                if app is None:
+                    raise UaError("Writer groups require the connection to be added to a PubSub application")
+                self._writer_tasks = asyncio.gather(*[writer.run(transport, app) for writer in self._writer_groups])
+            else:
+                self._writer_tasks = None
             await self._set_state(PubSubState.Operational)
         except BaseException:
             if self._writer_tasks is not None:
@@ -404,6 +420,22 @@ class PubSubConnection(PubSubInformationModel):
         data_topic_writers: dict[str, set[int]] = {}
         network_mask = reader._json_network_mask
         dataset_mask = reader._json_mask
+        data_filter = reader_data_filter(settings, pubid, transport_settings)
+
+        def headerless_writer_ids(topic: str) -> set[int]:
+            """Writer ids known for a data topic when no DataSetMessageHeader is present.
+
+            Exact topics registered by metadata messages win; otherwise registered
+            topic filters (wildcard QueueNames) are matched against the delivered topic.
+            """
+            known = data_topic_writers.get(topic)
+            if known is not None:
+                return set(known)
+            matched: set[int] = set()
+            for topic_filter, writer_ids in data_topic_writers.items():
+                if ("+" in topic_filter or "#" in topic_filter) and topic_matches(topic_filter, topic):
+                    matched |= writer_ids
+            return matched
 
         async def on_data(message: MqttMessage) -> None:
             decoded = transport.decode(message, network_mask, dataset_mask, reader._cfg.DataSetFieldContentMask)
@@ -412,9 +444,17 @@ class PubSubConnection(PubSubInformationModel):
                     network_mask is None or JsonNetworkMessageContentMask.DataSetMessageHeader in network_mask
                 )
                 if not has_dataset_header:
-                    writer_ids = data_topic_writers.get(message.topic, set())
                     wanted_writer = reader._cfg.DataSetWriterId
-                    if len(writer_ids) != 1 or (wanted_writer not in (0, next(iter(writer_ids)))):
+                    writer_ids = headerless_writer_ids(message.topic)
+                    if len(writer_ids) > 1:
+                        # metadata shows the topic mixes several writers, only a wildcard reader may take it
+                        if wanted_writer != 0:
+                            return
+                    elif len(writer_ids) == 1 and wanted_writer not in (0, next(iter(writer_ids))):
+                        return
+                    elif not writer_ids and wanted_writer != 0 and data_filter != message.topic:
+                        # no metadata mapping: a writer-specific reader may only take the message
+                        # when its own subscription pins the exact topic
                         return
                 await reader.handle_json_message(decoded)
 
@@ -444,7 +484,6 @@ class PubSubConnection(PubSubInformationModel):
                 if reader._writer_matches(decoded.DataSetWriterId):
                     await reader.handle_json_metadata(decoded)
 
-        data_filter = reader_data_filter(settings, pubid, transport_settings)
         meta_filter = reader_metadata_filter(settings, pubid, transport_settings)
         requested_qos = getattr(transport_settings, "RequestedDeliveryGuarantee", None)
         if (

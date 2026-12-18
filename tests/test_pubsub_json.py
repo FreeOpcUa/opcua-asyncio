@@ -186,7 +186,7 @@ def test_gzip_json_transport_compresses_and_bounds_decompression() -> None:
 
 async def test_gzip_json_requires_mqtt5_content_type_support() -> None:
     client = FakeMqttClient(FakeBroker(), MqttProtocolVersion.V311)
-    transport = pubsub.MqttJsonTransport(client, MqttSettings(gzip_json=True), "Pub")
+    transport = pubsub.MqttJsonTransport(client, MqttSettings(gzip_json=True, mqtt_version="3.1.1"), "Pub")
 
     with pytest.raises(UaError, match=r"requires MQTT 5\.0"):
         await transport.start()
@@ -380,6 +380,23 @@ def test_metadata_structure_roundtrip() -> None:
 
 
 @pytest.mark.parametrize("encoding", [JsonEncoding.COMPACT, JsonEncoding.VERBOSE])
+def test_empty_notification_structures_round_trip(encoding) -> None:
+    # the encoder writes {} / null for empty DataValue, Variant and QualifiedName fields
+    # and these must decode back to the empty UA value
+    context = JsonContext(encoding)
+    for value in (ua.MonitoredItemNotification(), ua.KeyValuePair()):
+        encoded = JsonEncoder(context).encode_structure(value)
+        assert JsonDecoder(context).decode_structure(type(value), encoded) == value
+
+
+@pytest.mark.parametrize("encoding", [JsonEncoding.COMPACT, JsonEncoding.VERBOSE])
+def test_missing_datetime_field_decodes_to_none(encoding) -> None:
+    # a missing DateTime is the null value, not the datetime.now() of the constructor
+    decoded = JsonDecoder(JsonContext(encoding)).decode_structure(ua.JsonDataSetMessage, {})
+    assert decoded.Timestamp is None
+
+
+@pytest.mark.parametrize("encoding", [JsonEncoding.COMPACT, JsonEncoding.VERBOSE])
 @pytest.mark.parametrize("value", [ua.EUInformation(UnitId=3), ua.Argument(Name="test", ValueRank=-1)])
 def test_builtin_extension_object_roundtrip(encoding, value) -> None:
     context = JsonContext(encoding)
@@ -490,6 +507,37 @@ def test_dataset_payload_uses_metadata_type_and_field_mask(monkeypatch) -> None:
     )["Count"]
     assert datavalue.Value == ua.Variant(42, ua.VariantType.Int32)
     assert datavalue.StatusCode == ua.StatusCode(0x40000000)
+
+
+def test_decode_field_value_accepts_untyped_variant_wrapper() -> None:
+    # Verbose encoding of DataValue fields omits the UaType tag, so the decoder must
+    # recognize a {"Value": ...} wrapper without a type tag
+    decoder = JsonDecoder(JsonContext(JsonEncoding.VERBOSE))
+    scalar = decoder.decode_field_value({"Value": 42}, ua.VariantType.Int32, ua.NodeId(ua.ObjectIds.Int32), -1)
+    assert scalar == ua.Variant(42, ua.VariantType.Int32)
+
+    matrix = decoder.decode_field_value(
+        {"Value": [1, 2, 3, 4], "Dimensions": [2, 2]},
+        ua.VariantType.Int32,
+        ua.NodeId(ua.ObjectIds.Int32),
+        -1,
+    )
+    assert matrix == ua.Variant([[1, 2], [3, 4]], ua.VariantType.Int32, [2, 2], True)
+
+
+def test_decode_payload_keeps_dimensions_of_datavalue_wrapper() -> None:
+    field = ua.FieldMetaData(
+        Name="Matrix",
+        BuiltInType=int(ua.VariantType.Int32),
+        DataType=ua.NodeId(ua.ObjectIds.Int32),
+        ValueRank=-1,
+    )
+    decoded = decode_payload(
+        {"Matrix": {"Value": [1, 2, 3, 4], "Dimensions": [2, 2]}},
+        [field],
+        field_mask=ua.DataSetFieldContentMask.StatusCode,
+    )["Matrix"]
+    assert decoded.Value == ua.Variant([[1, 2], [3, 4]], ua.VariantType.Int32, [2, 2], True)
 
 
 def test_decode_headerless_json_uses_reader_masks() -> None:
@@ -1167,6 +1215,42 @@ async def test_headerless_reader_matches_data_topic_to_writer_metadata() -> None
     assert sink.values["Count"].Value == ua.Variant(42, ua.VariantType.Int32)
 
 
+async def test_headerless_reader_matches_wildcard_queue_filter_from_metadata() -> None:
+    broker = FakeBroker()
+    client = FakeMqttClient(broker)
+    sink = Sink()
+    field = ua.FieldMetaData(
+        Name="Count",
+        BuiltInType=int(ua.VariantType.Int32),
+        DataType=ua.NodeId(ua.ObjectIds.Int32),
+        ValueRank=-1,
+    )
+    meta = ua.DataSetMetaDataType(Name="D", Fields=[field])
+    reader = pubsub.DataSetReader.new_json(
+        ua.Variant("Pub", ua.VariantType.String),
+        ua.UInt16(1),
+        meta=pubsub.DataSetMeta(meta),
+        subscribed=sink,
+        network_mask=NW.SingleDataSetMessage,
+        queue_name="custom/data/#",
+    )
+    connection = pubsub.PubSubConnection.mqtt_json("sub", "Sub", client)
+    settings = MqttSettings()
+    transport = pubsub.MqttJsonTransport(client, settings, "Sub")
+    await connection._subscribe_reader(transport, settings, "Pub", reader)
+
+    # without metadata the reader cannot map the topic to a writer and must drop the message
+    await broker.deliver(MqttMessage("custom/data/x", to_bytes({"Count": 7})))
+    assert "Count" not in sink.values
+
+    message = JsonMetaDataMsg("Pub", 1, "G", "W1", meta)
+    await broker.deliver(MqttMessage("opcua/json/metadata/Pub/G/W1", to_bytes(encode_metadata_message(message))))
+
+    # the custom data topic is not registered exactly, but matches the wildcard queue filter of the reader
+    await broker.deliver(MqttMessage("custom/data/x", to_bytes({"Count": 42})))
+    assert sink.values["Count"].Value == ua.Variant(42, ua.VariantType.Int32)
+
+
 @pytest.mark.parametrize("encoding", [JsonEncoding.COMPACT, JsonEncoding.VERBOSE])
 @pytest.mark.parametrize("datavalue", [False, True])
 async def test_publisher_to_subscriber_over_fake_broker(encoding: JsonEncoding, datavalue: bool) -> None:
@@ -1475,7 +1559,7 @@ async def test_mqtt311_clears_stale_and_current_retained_topics() -> None:
     broker.retained[stale_topic] = MqttMessage(stale_topic, b"{}", retain=True)
     client = FakeMqttClient(broker, MqttProtocolVersion.V311)
     connection = pubsub.PubSubConnection.mqtt_json(
-        "pub", "PubA", client, settings=MqttSettings(announce_connection=True)
+        "pub", "PubA", client, settings=MqttSettings(announce_connection=True, mqtt_version="3.1.1")
     )
     publisher = pubsub.PubSub.new(connections=[connection])
 
