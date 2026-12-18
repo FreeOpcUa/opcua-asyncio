@@ -800,6 +800,7 @@ class WriterGroup(PubSubInformationModel):
             await self._set_state(PubSubState.Operational)
             msg_cfg = self.get_msg_cfg()
             versions: dict[int, tuple[int, int]] = {}
+            failed = False
             while 1:
                 try:
                     if isinstance(msg_cfg, JsonWriterGroupMessageDataType):
@@ -807,9 +808,14 @@ class WriterGroup(PubSubInformationModel):
                     else:
                         await self._generate_uadp(cast(UadpPubSubSender, sender), ps)
                 except Exception:
-                    logging.exception("WriterGroup %s failed to publish", self._cfg.Name)
+                    if not failed:
+                        logging.exception("WriterGroup %s failed to publish", self._cfg.Name)
+                    failed = True
                     await self._set_state(PubSubState.Error)
                 else:
+                    if failed:
+                        logging.info("WriterGroup %s recovered", self._cfg.Name)
+                    failed = False
                     if await self.get_state() == PubSubState.Error:
                         await self._set_state(PubSubState.Operational)
                 await asyncio.sleep(self._cfg.PublishingInterval / 1000)
@@ -825,7 +831,7 @@ class WriterGroup(PubSubInformationModel):
             return self._cfg.MessageSettings
         raise Exception("Configuration error")
 
-    async def _init_information_model(self, parent: Node, server: Server, pubsub: IPubSub) -> None:
+    async def _init_information_model(self, parent: Node, server: Server, pubsub: IPubSub | None) -> None:
         writer_grp_type = server.get_node(NodeIds.WriterGroupType)
         self._ps = pubsub
         nodes = await instantiate_util.instantiate(

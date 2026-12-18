@@ -92,10 +92,17 @@ def _builtin_classes() -> dict[type, VariantType]:
 _BUILTIN_BY_CLASS = _builtin_classes()
 
 
-def _field_types(cls: type[Any]) -> dict[str, Any]:
-    from .. import ua
+_FIELD_TYPES_CACHE: dict[type[Any], dict[str, Any]] = {}
 
-    return get_safe_type_hints(cls, {"ua": ua})
+
+def _field_types(cls: type[Any]) -> dict[str, Any]:
+    cached = _FIELD_TYPES_CACHE.get(cls)
+    if cached is None:
+        from .. import ua
+
+        cached = get_safe_type_hints(cls, {"ua": ua})
+        _FIELD_TYPES_CACHE[cls] = cached
+    return cached
 
 
 def _value_type(value_type: Any) -> Any:
@@ -127,7 +134,7 @@ def _default_for_type(value_type: Any) -> Any:
         return []
     if _BUILTIN_BY_CLASS.get(cls) is VariantType.Boolean:
         return False
-    if cls is datetime:
+    if isinstance(cls, type) and issubclass(cls, datetime):
         return MIN_DATETIME
     if cls is uuid.UUID:
         return uuid.UUID(int=0)
@@ -142,6 +149,20 @@ def _default_for_type(value_type: Any) -> Any:
         return cls()
     except (TypeError, ValueError) as exc:
         raise UaError(f"Cannot determine default value for optional UA field type {cls}") from exc
+
+
+def _empty_for_type(field_type: Any) -> Any:
+    """JSON null on a mandatory structure field decodes to the empty value of the UA type."""
+    vt = _BUILTIN_BY_CLASS.get(_value_type(field_type))
+    if vt is VariantType.Variant:
+        return Variant()
+    if vt is VariantType.QualifiedName:
+        return QualifiedName()
+    if vt is VariantType.DataValue:
+        return DataValue()
+    if vt is VariantType.ExtensionObject:
+        return ExtensionObject()
+    return None
 
 
 def _is_null_datetime(value: Any) -> bool:
@@ -178,12 +199,55 @@ def parse_datetime(text: str) -> datetime:
 
 def _is_default(value: Any, value_type: Any) -> bool:
     value_type = _value_type(value_type)
+    if isinstance(value_type, type) and issubclass(value_type, datetime):
+        return _is_null_datetime(value)
     vt = _BUILTIN_BY_CLASS.get(value_type)
     if vt in _INTEGER_TYPES | _STRING_INTEGER_TYPES | {VariantType.Boolean, VariantType.Float, VariantType.Double}:
         return value == 0
     if isinstance(value_type, type) and issubclass(value_type, (IntEnum, IntFlag)):
         return value == 0
+    if vt is VariantType.Variant:
+        return isinstance(value, Variant) and value.VariantType is VariantType.Null
+    if vt is VariantType.QualifiedName:
+        return isinstance(value, QualifiedName) and not value.Name and not value.NamespaceIndex
+    if vt is VariantType.DataValue:
+        return isinstance(value, DataValue) and _is_empty_datavalue(value)
     return False
+
+
+def _is_empty_datavalue(value: DataValue) -> bool:
+    if value.Value is not None and value.Value.VariantType is not VariantType.Null:
+        return False
+    if value.StatusCode is not None and value.StatusCode.value != 0:
+        return False
+    return (
+        value.SourceTimestamp is None
+        and value.ServerTimestamp is None
+        and value.SourcePicoseconds is None
+        and value.ServerPicoseconds is None
+    )
+
+
+def _extension_object_class(nodeid: NodeId) -> type | None:
+    """Resolve the structure class of a DataType NodeId, including namespace-0 built-in types."""
+    cls = uatypes.extension_objects_by_datatype.get(nodeid)
+    if cls is not None or nodeid.NamespaceIndex != 0:
+        return cls
+    from .. import ua
+
+    cls = next(
+        (
+            registered
+            for registered in uatypes.extension_objects_by_typeid.values()
+            if getattr(registered, "data_type", None) == nodeid
+        ),
+        None,
+    )
+    if cls is not None:
+        public_cls = getattr(ua, cls.__name__, cls)
+        if getattr(public_cls, "data_type", None) == nodeid:
+            cls = public_cls
+    return cls
 
 
 class JsonEncoder:
@@ -571,10 +635,12 @@ class JsonDecoder:
     ) -> Variant:
         if obj is None:
             return Variant()
+        expected_type: type[Any] | None
         try:
             expected_type = uatypes.get_type(data_type)
         except KeyError:
-            expected_type = None
+            expected_type = _extension_object_class(data_type)
+        is_structure = isinstance(expected_type, type) and dataclasses.is_dataclass(expected_type)
 
         def decode_item(item: Any) -> Any:
             if item is None:
@@ -586,11 +652,20 @@ class JsonDecoder:
                     decoded = self.decode_extension_object(item)
                     if decoded is not item:
                         return decoded
-                if isinstance(expected_type, type) and dataclasses.is_dataclass(expected_type):
+                if is_structure and isinstance(expected_type, type):
                     return self.decode_structure(expected_type, item)
+            if isinstance(item, str) and variant_type in _INTEGER_TYPES | _STRING_INTEGER_TYPES:
+                # Verbose enums of types without a registered class arrive as "Name_value" strings
+                return int(_decode_enum_value(item))
             return self.decode_builtin(variant_type, item)
 
-        if isinstance(obj, dict) and ("UaType" in obj or "Type" in obj):
+        # A field value can be a bare value, a plain array or a Variant wrapper. Verbose and
+        # raw encodings omit the UaType tag, so a dict with a Value/Body key is a wrapper too,
+        # unless the field is a structure that happens to own a Value or Body member.
+        is_wrapper = isinstance(obj, dict) and (
+            "UaType" in obj or "Type" in obj or (("Value" in obj or "Body" in obj) and not is_structure)
+        )
+        if is_wrapper:
             type_value = obj.get("UaType", obj.get("Type"))
             if type_value is not None and VariantType(int(type_value)) is not variant_type:
                 return self.decode_variant(obj, variant_type)
@@ -626,6 +701,8 @@ class JsonDecoder:
         return Variant(self.decode_builtin(vt, body), vt)
 
     def decode_datavalue(self, obj: Any, default_type: VariantType | None = None) -> DataValue:
+        if isinstance(obj, dict) and not obj:
+            return DataValue()
         if not isinstance(obj, dict) or not _looks_like_container(obj):
             return DataValue(self.decode_variant(obj, default_type))
         has_value = any(key in obj for key in ("UaType", "Type", "Value", "Body"))
@@ -805,22 +882,7 @@ class JsonDecoder:
             if not isinstance(body, (str, bytes)):
                 raise UaError("Binary ExtensionObject requires a Base64 body")
             return ExtensionObject(nodeid, uatypes.ByteString(base64.b64decode(body)))
-        cls = uatypes.extension_objects_by_datatype.get(nodeid)
-        if cls is None and nodeid.NamespaceIndex == 0:
-            from .. import ua
-
-            cls = next(
-                (
-                    registered
-                    for registered in uatypes.extension_objects_by_typeid.values()
-                    if getattr(registered, "data_type", None) == nodeid
-                ),
-                None,
-            )
-            if cls is not None:
-                public_cls = getattr(ua, cls.__name__, cls)
-                if getattr(public_cls, "data_type", None) == nodeid:
-                    cls = public_cls
+        cls = _extension_object_class(nodeid)
         if cls is None:
             raise UaError(f"Unknown DataType for ExtensionObject: {nodeid}")
         return self.decode_structure(cls, body if body is not None else obj)
@@ -867,11 +929,17 @@ class JsonDecoder:
                     continue
             if fld.name not in obj:
                 field_type = _value_type(field_types[fld.name])
-                if self.ctx.is_compact and _is_default(0, field_type):
+                if isinstance(field_type, type) and issubclass(field_type, datetime):
+                    # a missing DateTime is the null value, not the datetime.now() of the constructor
+                    kwargs[fld.name] = None
+                elif self.ctx.is_compact and _is_default(0, field_type):
                     kwargs[fld.name] = _default_for_type(field_type)
                 continue
             if obj[fld.name] is None:
-                kwargs[fld.name] = None
+                if uatypes.type_is_optional(field_types[fld.name]):
+                    kwargs[fld.name] = None
+                else:
+                    kwargs[fld.name] = _empty_for_type(field_types[fld.name])
             else:
                 kwargs[fld.name] = self._decode_value_for_type(field_types[fld.name], obj[fld.name])
         return cls(**kwargs)
