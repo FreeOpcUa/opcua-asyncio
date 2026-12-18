@@ -390,6 +390,17 @@ async def test_xml_import_reference_type_symmetric(opc: Any) -> None:
     await opc.opc.delete_nodes(nodes)
 
 
+async def test_xml_roundtrip_historizing(opc, tmpdir):
+    tmp_path = tmpdir.join("tmp_test_export-historizing.xml").strpath
+    v = await opc.opc.nodes.objects.add_variable(await opc.opc.register_namespace("xmlhist"), "xmlhistorizing", 1)
+    await v.write_attribute(ua.AttributeIds.Historizing, ua.DataValue(ua.Variant(True, ua.VariantType.Boolean)))
+    await opc.opc.export_xml([v], tmp_path, export_values=True)
+    await opc.opc.delete_nodes([v])
+    await opc.opc.import_xml(tmp_path)
+    assert (await v.read_attribute(ua.AttributeIds.Historizing)).Value.Value is True
+    await opc.opc.delete_nodes([v])
+
+
 async def test_xml_invalid_ns(opc, tmpdir):
     # Import a XML where a namespace index does not relate to a namespace URI
     xml = """
