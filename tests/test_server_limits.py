@@ -139,3 +139,44 @@ async def test_zero_queue_size_uses_server_default() -> None:
     finally:
         await client.disconnect()
         await srv.stop()
+
+
+@pytest.mark.parametrize("requested", [0, 100_000])
+async def test_modify_monitored_item_queue_size_clamped(requested: int) -> None:
+    """ModifyMonitoredItems goes through the same QueueSize revision as creation."""
+    port = find_free_port()
+    srv = await _start_server(port)
+    srv.iserver.max_monitored_item_queue_size = 10
+    objects = srv.get_objects_node()
+    variable = await objects.add_variable(2, "ModifyVar", 0)
+
+    client = Client(f"opc.tcp://127.0.0.1:{port}")
+    await client.connect()
+    try:
+        sub = await client.create_subscription(50)
+        await sub.subscribe_data_change(variable, queuesize=5)
+        assert sub.subscription_id is not None
+        srv_sub = srv.iserver.isession.subscription_service.subscriptions[sub.subscription_id]
+        item_id, mdata = next(iter(srv_sub.monitored_item_srv._monitored_items.items()))
+        assert mdata.queue_size == 5
+
+        request = ua.ModifyMonitoredItemsParameters()
+        request.SubscriptionId = sub.subscription_id
+        request.TimestampsToReturn = ua.TimestampsToReturn.Both
+        mparams = ua.MonitoringParameters()
+        mparams.ClientHandle = mdata.client_handle
+        mparams.SamplingInterval = 50
+        mparams.QueueSize = requested
+        mparams.DiscardOldest = True
+        mir = ua.MonitoredItemModifyRequest()
+        mir.MonitoredItemId = item_id
+        mir.RequestedParameters = mparams
+        request.ItemsToModify = [mir]
+        results = await client.uaclient.modify_monitored_items(request)
+        assert results[0].StatusCode.is_good()
+        assert results[0].RevisedQueueSize == 10
+        assert mdata.queue_size == 10
+        await sub.delete()
+    finally:
+        await client.disconnect()
+        await srv.stop()
