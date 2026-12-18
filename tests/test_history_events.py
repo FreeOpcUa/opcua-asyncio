@@ -91,6 +91,21 @@ async def test_history_ev_read_3_with_end(history_server):
     assert res[0].Severity == history_server.ev_values[-1]
 
 
+async def test_history_ev_read_with_end_inside_history(history_server):
+    """only end inside the stored range: nothing newer than end, reverse order"""
+    everything = await history_server.srv_node.read_event_history(None, None, 0)
+
+    def utc(ts: datetime) -> datetime:
+        return ts if ts.tzinfo else ts.replace(tzinfo=UTC)
+
+    end = utc(everything[10].Time)
+    res = await history_server.srv_node.read_event_history(None, end, 0)
+    assert 0 < len(res) < len(everything)
+    assert all(utc(ev.Time) <= end for ev in res)
+    assert res[0].Severity == everything[10].Severity
+    assert res[-1].Severity == history_server.ev_values[0]
+
+
 async def test_history_ev_read_all_filter_order_reversed(history_server):
     """reverse event filter select clauses and test that results match the filter order"""
     now = datetime.now(UTC)
