@@ -20,6 +20,7 @@ from .ua_binary import _reshape, get_safe_type_hints
 from .uaerrors import UaError
 from .uatypes import (
     DataValue,
+    DiagnosticInfo,
     ExpandedNodeId,
     ExtensionObject,
     LocalizedText,
@@ -47,6 +48,11 @@ _INTEGER_TYPES = {
     VariantType.UInt32,
 }
 _STRING_INTEGER_TYPES = {VariantType.Int64, VariantType.UInt64}
+
+# Plain structures (OPC 10000-6, Table 38): they carry an "Encoding" marker field but are
+# not "structures with optional fields" - they have no EncodingMask and their unset fields
+# (JSON: omitted) mean the type default (-1 for the numeric members here).
+_PLAIN_STRUCTURE_TYPES: set[type] = {DiagnosticInfo}
 
 
 class JsonEncoding(Enum):
@@ -114,6 +120,8 @@ def _value_type(value_type: Any) -> Any:
 
 
 def _optional_structure_fields(cls: type[Any]) -> list[dataclasses.Field[Any]]:
+    if cls in _PLAIN_STRUCTURE_TYPES:
+        return []
     fields = dataclasses.fields(cls)
     if not any(fld.name == "Encoding" for fld in fields):
         return []
@@ -525,6 +533,7 @@ class JsonEncoder:
             return self._encode_union(obj)
         fields = dataclasses.fields(obj)
         field_types = _field_types(type(obj))
+        plain = type(obj) in _PLAIN_STRUCTURE_TYPES
         optional_fields = _optional_structure_fields(type(obj))
         optional_names = {fld.name for fld in optional_fields}
         field_names = {fld.name for fld in fields}
@@ -543,10 +552,11 @@ class JsonEncoder:
             if _is_null_datetime(value):
                 value = None
             if value is None:
-                if fld.name not in optional_names and not self.ctx.is_compact:
+                # plain structures (e.g. DiagnosticInfo) omit unset fields in both encodings
+                if fld.name not in optional_names and not self.ctx.is_compact and not plain:
                     result[fld.name] = None
                 continue
-            if self.ctx.is_compact:
+            if self.ctx.is_compact and not plain:
                 is_default = (
                     value == _default_for_type(field_types[fld.name])
                     if fld.name in optional_names
@@ -932,6 +942,10 @@ class JsonDecoder:
                 if isinstance(field_type, type) and issubclass(field_type, datetime):
                     # a missing DateTime is the null value, not the datetime.now() of the constructor
                     kwargs[fld.name] = None
+                elif cls in _PLAIN_STRUCTURE_TYPES:
+                    # plain structures (e.g. DiagnosticInfo): unset fields keep the
+                    # dataclass default (None), which stands for the type default (-1)
+                    continue
                 elif self.ctx.is_compact and _is_default(0, field_type):
                     kwargs[fld.name] = _default_for_type(field_type)
                 continue
