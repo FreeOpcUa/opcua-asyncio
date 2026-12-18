@@ -31,6 +31,27 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 
+class TransitionGuard:
+    async def can_transition(self, from_state: "State", to_state: "State") -> bool:
+        raise NotImplementedError
+
+
+class StateTransitionMap:
+    def __init__(self) -> None:
+        self._transitions: dict[tuple[State, State], bool] = {}
+
+    def allow_transition(self, from_state: "State", to_state: "State") -> None:
+        self._transitions[(from_state, to_state)] = True
+
+    def deny_transition(self, from_state: "State", to_state: "State") -> None:
+        self._transitions[(from_state, to_state)] = False
+
+    def is_allowed(self, from_state: "State", to_state: "State") -> bool:
+        if not self._transitions:
+            return True
+        return self._transitions.get((from_state, to_state), False)
+
+
 class State:
     """
     Helperclass for States (StateVariableType)
@@ -153,6 +174,13 @@ class StateMachine:
         self.evtype = TransitionEvent()
         self._current_state = State(None)
         self._states: dict[ua.NodeId, State] = {}
+        self._transitions: dict[ua.NodeId, Transition] = {}
+        self._state_names: dict[str, State] = {}
+        self._state_numbers: dict[int, State] = {}
+        self._transition_names: dict[str, Transition] = {}
+        self._transition_numbers: dict[int, Transition] = {}
+        self.transition_map: StateTransitionMap | None = None
+        self.transition_guard: TransitionGuard | None = None
         self._change_lock = asyncio.Lock()
 
     async def install(self, optionals: bool = False) -> None:
@@ -284,10 +312,28 @@ class StateMachine:
                             f"Statemachine: {self._name} -> transition {transition.name} is not valid to state "
                             f"{state.name}"
                         )
+            if self.transition_map is not None and not self.transition_map.is_allowed(from_state, state):
+                raise ValueError(
+                    f"Statemachine: {self._name} -> transition from {from_state.name} to {state.name} is not allowed"
+                )
+            if self.transition_guard is not None:
+                allowed = await self.transition_guard.can_transition(from_state, state)
+                if not allowed:
+                    raise ValueError(
+                        f"Statemachine: {self._name} -> transition guard rejected {from_state.name} -> {state.name}"
+                    )
 
-            await self._write_state(state)
-            if transition:
-                await self._write_transition(transition)
+            state_snapshot = await self._snapshot_state()
+            transition_snapshot = await self._snapshot_transition() if transition else None
+            try:
+                await self._write_state(state)
+                if transition:
+                    await self._write_transition(transition)
+            except Exception:
+                await self._restore_snapshot(state_snapshot)
+                if transition_snapshot:
+                    await self._restore_snapshot(transition_snapshot)
+                raise
             if event_msg:
                 if isinstance(event_msg, str):
                     event_msg = ua.LocalizedText(event_msg, self.locale)
@@ -309,6 +355,52 @@ class StateMachine:
                 await self._evgen.trigger()
             self._current_state = state
 
+    async def _snapshot_node(
+        self,
+        node: Node | None,
+        variant_type: ua.VariantType,
+    ) -> tuple[Node, Any, ua.VariantType] | None:
+        if node is None:
+            return None
+        return node, await node.read_value(), variant_type
+
+    async def _snapshot_state(self) -> list[tuple[Node, Any, ua.VariantType]]:
+        snapshot: list[tuple[Node, Any, ua.VariantType]] = []
+        nodes = (
+            (self._current_state_node, ua.VariantType.LocalizedText),
+            (self._current_state_id_node, ua.VariantType.NodeId),
+            (self._current_state_name_node, ua.VariantType.QualifiedName),
+            (self._current_state_number_node, ua.VariantType.UInt32),
+            (self._current_state_effective_display_name_node, ua.VariantType.LocalizedText),
+        )
+        for node, variant_type in nodes:
+            item = await self._snapshot_node(node, variant_type)
+            if item:
+                snapshot.append(item)
+        return snapshot
+
+    async def _snapshot_transition(self) -> list[tuple[Node, Any, ua.VariantType]]:
+        snapshot: list[tuple[Node, Any, ua.VariantType]] = []
+        nodes = (
+            (self._last_transition_node, ua.VariantType.LocalizedText),
+            (self._last_transition_id_node, ua.VariantType.NodeId),
+            (self._last_transition_name_node, ua.VariantType.QualifiedName),
+            (self._last_transition_number_node, ua.VariantType.UInt32),
+            (self._last_transition_transitiontime_node, ua.VariantType.DateTime),
+            (self._last_transition_effectivetransitiontime_node, ua.VariantType.DateTime),
+        )
+        for node, variant_type in nodes:
+            item = await self._snapshot_node(node, variant_type)
+            if item:
+                snapshot.append(item)
+        return snapshot
+
+    async def _restore_snapshot(self, snapshot: list[tuple[Node, Any, ua.VariantType]]) -> None:
+        for node, value, variant_type in reversed(snapshot):
+            if value is None:
+                continue
+            await node.write_value(value, variant_type)
+
     async def _write_state(self, state: State) -> None:
         if not isinstance(state, State):
             raise ValueError(
@@ -322,7 +414,7 @@ class StateMachine:
                 await self._current_state_id_node.write_value(state.node.nodeid, varianttype=ua.VariantType.NodeId)
             if self._current_state_name_node and state.name:
                 await self._current_state_name_node.write_value(state.name, ua.VariantType.QualifiedName)
-            if self._current_state_number_node and state.number:
+            if self._current_state_number_node and state.number is not None:
                 await self._current_state_number_node.write_value(state.number, ua.VariantType.UInt32)
             if self._current_state_effective_display_name_node and state.effectivedisplayname:
                 await self._current_state_effective_display_name_node.write_value(
@@ -355,7 +447,7 @@ class StateMachine:
                 await self._last_transition_name_node.write_value(
                     ua.QualifiedName(transition.name, self._idx), ua.VariantType.QualifiedName
                 )
-            if self._last_transition_number_node and transition.number:
+            if self._last_transition_number_node and transition.number is not None:
                 await self._last_transition_number_node.write_value(transition.number, ua.VariantType.UInt32)
             if self._last_transition_transitiontime_node and transition._transitiontime:
                 await self._last_transition_transitiontime_node.write_value(
@@ -417,6 +509,10 @@ class StateMachine:
             raise ValueError(f"Statemachine: {self._name} -> State.name is None")
         if state.number is None:
             raise ValueError(f"Statemachine: {self._name} -> State.number is None")
+        if state.name in self._state_names:
+            raise ValueError(f"Statemachine: {self._name} -> duplicate State.name: {state.name}")
+        if state.number in self._state_numbers:
+            raise ValueError(f"Statemachine: {self._name} -> duplicate State.number: {state.number}")
         state.node = await self._state_machine_node.add_object(
             self._idx, state.name, objecttype=state_type, instantiate_optional=optionals
         )
@@ -430,6 +526,10 @@ class StateMachine:
             nodeid = state.id.Value
             if isinstance(nodeid, ua.NodeId):
                 self._states[nodeid] = state
+        self._state_names[state.name] = state
+        self._state_numbers[state.number] = state
+        if isinstance(self, FiniteStateMachine):
+            await self.set_available_states(list(self._states.keys()))
         return state.node
 
     async def add_transition(
@@ -448,6 +548,10 @@ class StateMachine:
             raise ValueError(f"Statemachine: {self._name} -> Transition.name is None")
         if transition.number is None:
             raise ValueError(f"Statemachine: {self._name} -> Transition.number is None")
+        if transition.name in self._transition_names:
+            raise ValueError(f"Statemachine: {self._name} -> duplicate Transition.name: {transition.name}")
+        if transition.number in self._transition_numbers:
+            raise ValueError(f"Statemachine: {self._name} -> duplicate Transition.number: {transition.number}")
         transition.node = await self._state_machine_node.add_object(
             self._idx, transition.name, objecttype=transition_type, instantiate_optional=optionals
         )
@@ -465,6 +569,12 @@ class StateMachine:
                     transition.effectivetransitiontime,
                     ua.VariantType.DateTime,
                 )
+        if isinstance(transition.node.nodeid, ua.NodeId):
+            self._transitions[transition.node.nodeid] = transition
+        self._transition_names[transition.name] = transition
+        self._transition_numbers[transition.number] = transition
+        if isinstance(self, FiniteStateMachine) and self._optionals:
+            await self.set_available_transitions(list(self._transitions.keys()))
         return transition.node
 
 

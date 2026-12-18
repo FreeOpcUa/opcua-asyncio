@@ -1436,6 +1436,97 @@ async def test_statemachine_change_state(server: Server) -> None:
     await server.delete_nodes([statemachine_node], recursive=True)
 
 
+async def test_statemachine_phase_three_guards_and_validation(server: Server) -> None:
+    idx = await server.register_namespace("http://test.statemachine.phase3")
+    machine = asyncua.StateMachine(server, server.nodes.objects, idx, "PhaseThreeMachine")
+    await machine.install(optionals=True)
+
+    idle = asyncua.State("phase3-idle", "Idle", 0)
+    running = asyncua.State("phase3-running", "Running", 1)
+    await machine.add_state(idle)
+    await machine.add_state(running)
+    await machine.change_state(idle)
+
+    transition_map = asyncua.StateTransitionMap()
+    transition_map.allow_transition(idle, running)
+    machine.transition_map = transition_map
+    start = asyncua.Transition("phase3-start", "Start", 0, source_state=idle, destination_state=running)
+    await machine.add_transition(start, optionals=True)
+    await machine.change_state(running, start)
+    assert machine._current_state.name == "Running"
+
+    idle_again = asyncua.Transition("phase3-idle-again", "IdleAgain", 1, source_state=running, destination_state=idle)
+    await machine.add_transition(idle_again, optionals=True)
+    with pytest.raises(ValueError, match="is not allowed"):
+        await machine.change_state(idle, idle_again)
+
+    with pytest.raises(ValueError, match=r"duplicate State\.name"):
+        await machine.add_state(asyncua.State("duplicate-id", "Idle", 2))
+    with pytest.raises(ValueError, match=r"duplicate State\.number"):
+        await machine.add_state(asyncua.State("duplicate-id", "Duplicate", 1))
+    with pytest.raises(ValueError, match=r"duplicate Transition\.name"):
+        await machine.add_transition(
+            asyncua.Transition("duplicate-transition", "Start", 2),
+            optionals=True,
+        )
+    with pytest.raises(ValueError, match=r"duplicate Transition\.number"):
+        await machine.add_transition(
+            asyncua.Transition("duplicate-transition", "DuplicateTransition", 0),
+            optionals=True,
+        )
+
+    exclusive = asyncua.ExclusiveLimitStateMachine(
+        server,
+        server.nodes.objects,
+        idx,
+        "PhaseThreeExclusive",
+    )
+    await exclusive.install(optionals=True)
+    available_states = await exclusive._state_machine_node.get_child_from_string("0:AvailableStates")
+    assert len(await available_states.read_value()) == 6
+
+
+async def test_statemachine_phase_three_transition_guard(server: Server) -> None:
+    machine = asyncua.StateMachine(server, server.nodes.objects, 0, "GuardMachine")
+    await machine.install()
+    idle = asyncua.State("guard-idle", "Idle", 0)
+    running = asyncua.State("guard-running", "Running", 1)
+    await machine.add_state(idle)
+    await machine.add_state(running)
+    await machine.change_state(idle)
+
+    class RejectGuard(asyncua.TransitionGuard):
+        async def can_transition(self, from_state: asyncua.State, to_state: asyncua.State) -> bool:
+            return False
+
+    machine.transition_guard = RejectGuard()
+    with pytest.raises(ValueError, match="transition guard rejected"):
+        await machine.change_state(running)
+
+
+async def test_statemachine_phase_three_transaction_rollback(server: Server) -> None:
+    machine = asyncua.StateMachine(server, server.nodes.objects, 0, "RollbackMachine")
+    await machine.install(optionals=True)
+    idle = asyncua.State("rollback-idle", "Idle", 0)
+    running = asyncua.State("rollback-running", "Running", 1)
+    await machine.add_state(idle)
+    await machine.add_state(running)
+    await machine.change_state(idle)
+    transition = asyncua.Transition("rollback-transition", "Start", 0, source_state=idle, destination_state=running)
+    await machine.add_transition(transition, optionals=True)
+
+    async def fail_transition_write(
+        self: asyncua.StateMachine,
+        transition: asyncua.Transition,
+    ) -> None:
+        raise RuntimeError("simulated transition write failure")
+
+    machine._write_transition = fail_transition_write.__get__(machine, type(machine))
+    with pytest.raises(RuntimeError, match="simulated transition write failure"):
+        await machine.change_state(running, transition)
+    assert (await machine.read_current_state()).name == "Idle"
+
+
 async def test_late_configuration_setter_raises():
     server = Server()
     server.set_endpoint(f"opc.tcp://127.0.0.1:{find_free_port()}")

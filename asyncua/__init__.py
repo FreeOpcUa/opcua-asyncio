@@ -16,7 +16,9 @@ from .common.statemachine import (
     ShelvedStateMachine,
     State,
     StateMachine,
+    StateTransitionMap,
     Transition,
+    TransitionGuard,
 )
 from .common.structures104 import new_enum, new_enum_with_id, new_struct, new_struct_field, new_struct_with_id
 from .common.subscription import DataChangeNotif, Subscription
