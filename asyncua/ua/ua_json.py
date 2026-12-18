@@ -269,6 +269,9 @@ class JsonEncoder:
         if not isinstance(vt, VariantType) or vt is VariantType.Null:
             return None
         if ctx.encoding is JsonEncoding.NON_REVERSIBLE:
+            if variant.is_array and variant.Dimensions and len(variant.Dimensions) > 1:
+                # Annex H.8: NonReversible multidimensional arrays are nested JSON arrays
+                return self._encode_nested_builtin(vt, list(variant.Value or []), [int(d) for d in variant.Dimensions])
             return self._encode_variant_body(variant)
         result: dict[str, Any] = {}
         type_key, value_key = ("Type", "Body") if ctx.encoding is JsonEncoding.REVERSIBLE else ("UaType", "Value")
@@ -292,6 +295,14 @@ class JsonEncoder:
                 return []
             return [self.encode_builtin(vt, item) for item in value]
         return self.encode_builtin(vt, value)
+
+    def _encode_nested_builtin(self, vt: VariantType, value: list[Any], dims: list[int]) -> list[Any]:
+        if len(dims) <= 1:
+            return [self.encode_builtin(vt, item) for item in value]
+        size = 1
+        for dimension in dims[1:]:
+            size *= dimension if dimension else 1
+        return [self._encode_nested_builtin(vt, value[index : index + size], dims[1:]) for index in range(0, len(value), size)]
 
     def encode_field_variant(self, variant: Variant, field: FieldMetaData | None) -> Any:
         wrapper, bare = self._collapse_variant(variant, field)
@@ -594,6 +605,13 @@ class JsonEncoder:
         origin = get_origin(value_type)
         if origin is list:
             item_type = get_args(value_type)[0]
+            if isinstance(value, list) and any(isinstance(item, list) for item in value):
+                # Table 44: multidimensional arrays are encoded as an Array and Dimensions
+                flat = _flatten_array(value)
+                return {
+                    "Array": [self._encode_value_for_type(item_type, item) for item in flat],
+                    "Dimensions": _array_shape(value),
+                }
             return [self._encode_value_for_type(item_type, item) for item in value]
         variant_type = _BUILTIN_BY_CLASS.get(value_type)
         if variant_type is not None:
@@ -681,6 +699,12 @@ class JsonDecoder:
                 return self.decode_variant(obj, variant_type)
             body = obj.get("Value", obj.get("Body"))
             dimensions = _validate_dimensions(obj.get("Dimensions"))
+            if isinstance(body, list) and _is_nested_array(body):
+                nested_dims = _array_shape(body)
+                if dimensions is not None and nested_dims != dimensions:
+                    raise UaError("Variant Dimensions do not match the nested array shape")
+                dimensions = dimensions if dimensions is not None else nested_dims
+                body = _flatten_array(body)
             if isinstance(body, list):
                 values = [decode_item(item) for item in body]
                 if dimensions is not None:
@@ -693,11 +717,23 @@ class JsonDecoder:
                 raise UaError("Variant Dimensions require an array value")
             return Variant(decode_item(body), variant_type)
         if isinstance(obj, list):
+            if _is_nested_array(obj):
+                # Annex H.9: nested JSON arrays are decoded into the flat value plus Dimensions
+                dims = _array_shape(obj)
+                flat = _flatten_array(obj)
+                return Variant(_reshape(flat, dims), variant_type, dims, True)
             return Variant([decode_item(item) for item in obj], variant_type, is_array=True)
         return Variant(decode_item(obj), variant_type)
 
     def _variant_from_body(self, vt: VariantType, body: Any, dims: list[int] | None) -> Variant:
         dims = _validate_dimensions(dims)
+        if isinstance(body, list) and _is_nested_array(body):
+            # Annex H.9: nested JSON arrays carry their own dimensions
+            nested_dims = _array_shape(body)
+            if dims is not None and nested_dims != dims:
+                raise UaError("Variant Dimensions do not match the nested array shape")
+            dims = dims if dims is not None else nested_dims
+            body = _flatten_array(body)
         if isinstance(body, list):
             values = [self.decode_builtin(vt, item) for item in body]
             if dims is not None:
@@ -742,6 +778,19 @@ class JsonDecoder:
     def decode_builtin(self, vt: VariantType, obj: Any) -> Any:
         if obj is None:
             return None
+        _scalar = (
+            vt is VariantType.Boolean
+            or vt in _INTEGER_TYPES
+            or vt in _STRING_INTEGER_TYPES
+            or vt in (VariantType.Float, VariantType.Double)
+            or vt is VariantType.String
+            or vt is VariantType.XmlElement
+            or vt is VariantType.DateTime
+            or vt is VariantType.Guid
+            or vt is VariantType.ByteString
+        )
+        if _scalar and isinstance(obj, (list, dict)):
+            raise UaError(f"Unexpected JSON array/object for builtin type {vt.name}")
         if vt is VariantType.Boolean:
             return bool(obj)
         if vt in _INTEGER_TYPES or vt in _STRING_INTEGER_TYPES:
@@ -839,15 +888,25 @@ class JsonDecoder:
         text = str(obj)
         server_index = 0
         uri = None
+        server_uri = None
         parts = text.split(";")
         rest: list[str] = []
         for part in parts:
             if part.startswith("svr="):
-                server_index = int(part[4:])
+                try:
+                    server_index = int(part[4:])
+                except ValueError as exc:
+                    raise UaError(f"Invalid ExpandedNodeId server index: {text}") from exc
+            elif part.startswith("svu=") and server_uri is None:
+                server_uri = part[4:]
             elif part.startswith("nsu=") and uri is None and not rest:
                 uri = _decode_uri(part[4:])
             else:
                 rest.append(part)
+        if server_uri is not None:
+            # §5.1.12 Table 6 abnormal state: the server URI is not resolvable to an
+            # index, the remainder is kept as a String identifier with index 0
+            return ExpandedNodeId(";".join(rest), 0)
         index = 0
         if uri is not None:
             found = self._namespace_index(uri)
@@ -992,8 +1051,23 @@ class JsonDecoder:
         origin = get_origin(value_type)
         if origin is list:
             item_type = get_args(value_type)[0]
+            if isinstance(obj, dict):
+                # Table 44: multidimensional arrays arrive as Array and Dimensions
+                array = obj.get("Array")
+                dimensions = _validate_dimensions(obj.get("Dimensions"))
+                if not isinstance(array, list) or dimensions is None:
+                    raise UaError("JSON multidimensional array requires Array and Dimensions")
+                if math.prod(dimensions) != len(array):
+                    raise UaError("Array Dimensions do not match the number of values")
+                return [self._decode_value_for_type(item_type, item) for item in array]
             if not isinstance(obj, list):
                 raise UaError("Expected a JSON array for UA union field")
+            if _is_nested_array(obj):
+                # accept nested arrays and store the flat value
+                dims = _array_shape(obj)
+                obj = _flatten_array(obj)
+                if math.prod(dims) != len(obj):
+                    raise UaError("Nested array shape is inconsistent")
             return [self._decode_value_for_type(item_type, item) for item in obj]
         variant_type = _BUILTIN_BY_CLASS.get(value_type)
         if variant_type is not None:
@@ -1045,6 +1119,32 @@ def _validate_dimensions(dimensions: Any) -> list[int] | None:
     ):
         raise UaError("Variant Dimensions must contain non-negative integers")
     return dimensions
+
+
+def _is_nested_array(value: Any) -> bool:
+    return isinstance(value, list) and bool(value) and all(isinstance(item, list) for item in value)
+
+
+def _array_shape(value: Any) -> list[int]:
+    """Dimension lengths of nested JSON arrays (Annex H.9 / Table 44 shape)."""
+    dims: list[int] = []
+    current = value
+    while isinstance(current, list):
+        dims.append(len(current))
+        if not current:
+            break
+        current = current[0]
+    return dims
+
+
+def _flatten_array(value: list[Any]) -> list[Any]:
+    flat: list[Any] = []
+    for item in value:
+        if isinstance(item, list):
+            flat.extend(_flatten_array(item))
+        else:
+            flat.append(item)
+    return flat
 
 
 def _encode_uri(uri: str) -> str:
