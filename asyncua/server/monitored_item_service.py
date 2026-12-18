@@ -139,10 +139,10 @@ class MonitoredItemService:
             result.StatusCode = ua.StatusCode(ua.StatusCodes.BadMonitoredItemIdInvalid)
             return result
         result.RevisedSamplingInterval = params.RequestedParameters.SamplingInterval
-        result.RevisedQueueSize = params.RequestedParameters.QueueSize
+        result.RevisedQueueSize = self._revise_queue_size(params.RequestedParameters.QueueSize)
         if params.RequestedParameters.Filter is not None:
             mdata.filter = params.RequestedParameters.Filter
-        mdata.queue_size = params.RequestedParameters.QueueSize
+        mdata.queue_size = result.RevisedQueueSize
         return result
 
     def _commit_monitored_item(self, result: ua.MonitoredItemCreateResult, mdata: MonitoredItemData) -> None:
