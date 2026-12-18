@@ -20,7 +20,6 @@ from ..ua.ua_json import JsonContext, JsonEncoder, JsonEncoding
 from ..ua.uaerrors import UaError
 from ..ua.uaprotocol_auto import (
     ApplicationDescription,
-    BrokerDataSetWriterTransportDataType,
     BrokerTransportQualityOfService,
     DataSetFieldContentMask,
     DataSetWriterDataType,
@@ -358,7 +357,9 @@ class MqttJsonTransport:
             ssl_context=settings.ssl_context or address.scheme == "mqtts",
             username=username,
             password=password,
-            properties=self._connection_properties(),
+            # §7.3.4.4: for MQTT 3.1.1 all connection properties other than ClientID
+            # (passed via client_id) shall be silently discarded
+            properties={} if settings.mqtt_version == "3.1.1" else self._connection_properties(),
         )
 
     def _connection_properties(self) -> dict[str, Any]:
@@ -567,9 +568,10 @@ class MqttJsonTransport:
         field_mask: DataSetFieldContentMask = DataSetFieldContentMask(0),
     ) -> None:
         topic = action_request_topic(self._settings, responder_id, writer_group_name)
-        if message.ResponseAddress is None:
-            raise UaError("MQTT Action request requires ResponseAddress")
-        validate_topic_name(message.ResponseAddress)
+        # §7.3.4.7.10: a missing ResponseAddress means the responder replies on the
+        # default action-response topic
+        if message.ResponseAddress is not None:
+            validate_topic_name(message.ResponseAddress)
         payload = encode_action_network_message(message, content_mask, field_mask)
         await self._publish(self._message(topic, to_bytes(payload), TYPE_ACTION_REQUEST))
 
@@ -616,8 +618,8 @@ class MqttJsonTransport:
         writer_transport = writer.TransportSettings if writer is not None else None
         requested = getattr(writer_transport, "RequestedDeliveryGuarantee", None)
         if requested not in (None, BrokerTransportQualityOfService.NotSpecified):
-            if not isinstance(writer_transport, BrokerDataSetWriterTransportDataType) or not writer_transport.QueueName:
-                raise UaError("A DataSetWriter QoS override requires a QueueName")
+            # §7.3.4.7.4: the QoS override applies to the writer's topic (default topic
+            # derived from the DataSetWriter name when no QueueName is set).
             return qos_from_broker(requested, self._settings.qos)
         group_transport = group.TransportSettings
         requested = getattr(group_transport, "RequestedDeliveryGuarantee", None)

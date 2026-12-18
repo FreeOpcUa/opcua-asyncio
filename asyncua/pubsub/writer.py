@@ -245,8 +245,6 @@ class DataSetWriter(PubSubInformationModel):
         if raw:
             field_mask |= DataSetFieldContentMask.RawData
         transport = None
-        if qos != BrokerTransportQualityOfService.NotSpecified and not queue_name:
-            raise UaError("A DataSetWriter QoS override requires a QueueName")
         if queue_name or metadata_queue_name or qos != BrokerTransportQualityOfService.NotSpecified:
             transport = BrokerDataSetWriterTransportDataType(
                 QueueName=queue_name,

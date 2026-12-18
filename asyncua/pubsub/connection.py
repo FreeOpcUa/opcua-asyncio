@@ -35,7 +35,6 @@ from ..ua.status_codes import StatusCodes
 from ..ua.uaerrors import UaError, UaStatusCodeError
 from ..ua.uaprotocol_auto import (
     BrokerConnectionTransportDataType,
-    BrokerTransportQualityOfService,
     JsonDataSetReaderMessageDataType,
     JsonNetworkMessageContentMask,
     JsonWriterGroupMessageDataType,
@@ -485,12 +484,8 @@ class PubSubConnection(PubSubInformationModel):
                     await reader.handle_json_metadata(decoded)
 
         meta_filter = reader_metadata_filter(settings, pubid, transport_settings)
+        # §7.3.4.5: NotSpecified falls back to the connection default QoS
         requested_qos = getattr(transport_settings, "RequestedDeliveryGuarantee", None)
-        if (
-            requested_qos is None
-            or BrokerTransportQualityOfService(requested_qos) is BrokerTransportQualityOfService.NotSpecified
-        ):
-            raise UaError(f"DataSetReader {reader._cfg.Name} requires a RequestedDeliveryGuarantee")
         qos = qos_from_broker(requested_qos, settings.qos)
         for topic_filter, handler in ((meta_filter, on_metadata), (data_filter, on_data)):
             granted_qos = await transport.subscribe(topic_filter, qos, handler)

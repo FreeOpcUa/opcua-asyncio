@@ -167,8 +167,7 @@ class DataSetReader(PubSubInformationModel):
             NetworkMessageContentMask=network_mask,
             DataSetMessageContentMask=message_mask if message_mask is not None else JsonDataSetMessageContentMask(0),
         )
-        if qos == BrokerTransportQualityOfService.NotSpecified:
-            raise UaError("A DataSetReader requires a RequestedDeliveryGuarantee")
+        # §7.3.4.5: NotSpecified inherits the connection default QoS
         o._cfg.TransportSettings = BrokerDataSetReaderTransportDataType(
             QueueName=queue_name,
             MetaDataQueueName=metadata_queue_name,

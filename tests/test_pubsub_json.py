@@ -28,6 +28,7 @@ from asyncua.pubsub.json_message import (
     encode_action_network_message,
     encode_action_responder_message,
     encode_application_message,
+    encode_connection_message,
     encode_endpoints_message,
     encode_metadata_message,
     encode_network_message,
@@ -47,6 +48,7 @@ from asyncua.pubsub.mqtt import (
     action_response_topic,
     build_topic,
     mqtt_publish_packet_size,
+    qos_from_broker,
     reader_data_filter,
     reader_metadata_filter,
     topic_matches,
@@ -284,19 +286,29 @@ def test_json_qos_configuration_is_validated() -> None:
         ua.UInt16(1),
     )
     assert reader._cfg.TransportSettings.RequestedDeliveryGuarantee == ua.BrokerTransportQualityOfService.AtLeastOnce
-    with pytest.raises(UaError):
-        pubsub.DataSetReader.new_json(
-            ua.Variant("pub", ua.VariantType.String),
-            ua.UInt16(1),
-            qos=ua.BrokerTransportQualityOfService.NotSpecified,
-        )
-    with pytest.raises(UaError):
-        pubsub.DataSetWriter.new_json(
-            "W",
-            "D",
-            ua.UInt16(1),
-            qos=ua.BrokerTransportQualityOfService.AtLeastOnce,
-        )
+
+
+def test_qos_override_without_queue_name_and_not_specified_are_accepted() -> None:
+    # §7.3.4.5: NotSpecified inherits the connection default QoS and a writer QoS
+    # override without QueueName falls back to the default data topic
+    reader = pubsub.DataSetReader.new_json(
+        ua.Variant("pub", ua.VariantType.String),
+        ua.UInt16(1),
+        qos=ua.BrokerTransportQualityOfService.NotSpecified,
+    )
+    assert reader._cfg.TransportSettings.RequestedDeliveryGuarantee == ua.BrokerTransportQualityOfService.NotSpecified
+    writer = pubsub.DataSetWriter.new_json(
+        "W",
+        "D",
+        ua.UInt16(1),
+        qos=ua.BrokerTransportQualityOfService.ExactlyOnce,
+    )
+    assert writer._cfg.TransportSettings is not None
+    assert writer._cfg.TransportSettings.QueueName is None
+    assert writer._cfg.TransportSettings.RequestedDeliveryGuarantee == ua.BrokerTransportQualityOfService.ExactlyOnce
+    settings = MqttSettings(qos=1)
+    assert qos_from_broker(ua.BrokerTransportQualityOfService.ExactlyOnce, settings.qos) == 2
+    assert qos_from_broker(ua.BrokerTransportQualityOfService.NotSpecified, settings.qos) == 1
 
 
 async def test_transport_limit_reporting_without_server_is_safe() -> None:
@@ -1119,6 +1131,125 @@ def test_action_discovery_messages_roundtrip_and_sanitize_configuration() -> Non
     assert decoded_responder.Connection.ConnectionProperties == []
     assert decoded_responder.Connection.WriterGroups[0].GroupProperties == []
     assert decoded_responder.Connection.WriterGroups[0].DataSetWriters[0].DataSetWriterProperties == []
+
+
+def test_connection_message_includes_writer_groups_and_strips_properties() -> None:
+    # Table 192: WriterGroups/DataSetWriters are included, configuration properties
+    # are stripped, ReaderGroups and Address stay empty
+    connection = ua.PubSubConnectionDataType(
+        Name="PublisherConnection",
+        PublisherId=ua.Variant("Publisher", ua.VariantType.String),
+        ConnectionProperties=[
+            ua.KeyValuePair(ua.QualifiedName("secret", 0), ua.Variant("ignored", ua.VariantType.String))
+        ],
+        ReaderGroups=[ua.ReaderGroupDataType(Name="IgnoredReaderGroup")],
+        WriterGroups=[
+            ua.WriterGroupDataType(
+                Name="Group",
+                GroupProperties=[
+                    ua.KeyValuePair(ua.QualifiedName("secret", 0), ua.Variant("ignored", ua.VariantType.String))
+                ],
+                DataSetWriters=[
+                    ua.DataSetWriterDataType(
+                        Name="Writer",
+                        DataSetWriterProperties=[
+                            ua.KeyValuePair(ua.QualifiedName("secret", 0), ua.Variant("ignored", ua.VariantType.String))
+                        ],
+                    )
+                ],
+            )
+        ],
+    )
+
+    encoded = encode_connection_message(JsonConnectionMsg("Publisher", connection))
+    decoded = decode_message(to_bytes(encoded))
+
+    assert isinstance(decoded, JsonConnectionMsg)
+    assert decoded.Connection.Name == "PublisherConnection"
+    assert [group.Name for group in decoded.Connection.WriterGroups] == ["Group"]
+    assert [writer.Name for writer in decoded.Connection.WriterGroups[0].DataSetWriters] == ["Writer"]
+    assert decoded.Connection.ReaderGroups == []
+    assert decoded.Connection.ConnectionProperties == []
+    assert decoded.Connection.WriterGroups[0].GroupProperties == []
+    assert decoded.Connection.WriterGroups[0].DataSetWriters[0].DataSetWriterProperties == []
+    # Address shall be empty in connection messages (Table 192)
+    assert decoded.Connection.Address.NetworkInterface is None
+
+
+def test_from_key_value_accepts_literal_table_201_names() -> None:
+    properties = [
+        ua.KeyValuePair(ua.QualifiedName("MqttVersion", 0), ua.Variant("5.0", ua.VariantType.String)),
+        ua.KeyValuePair(ua.QualifiedName("MqttTopicPrefix", 0), ua.Variant("plant", ua.VariantType.String)),
+        ua.KeyValuePair(ua.QualifiedName("ClientID", 0), ua.Variant("client", ua.VariantType.String)),
+    ]
+
+    restored = MqttSettings.from_key_value("mqtt://localhost:1883", properties)
+
+    assert restored.mqtt_version == "5.0"
+    assert restored.prefix == "plant"
+    assert restored.client_id == "client"
+
+
+async def test_action_request_without_response_address_uses_default_response_topic() -> None:
+    # §7.3.4.7.10: the action-response topic is the default when ResponseAddress is missing
+    broker = FakeBroker()
+    transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), MqttSettings(prefix="plant"), "Requestor")
+    request = JsonActionNetworkMsg(
+        PublisherId="Responder",
+        RequestorId="Requestor",
+        TimeoutHint=5000.0,
+        Messages=[
+            JsonActionRequestMsg(
+                DataSetWriterId=2,
+                ActionTargetId=1,
+                RequestId=4,
+                ActionState=ua.ActionState.Executing,
+                Payload={},
+            )
+        ],
+    )
+    response = JsonActionNetworkMsg(
+        PublisherId="Responder",
+        RequestorId="Requestor",
+        Messages=[
+            JsonActionResponseMsg(
+                DataSetWriterId=2,
+                ActionTargetId=1,
+                RequestId=4,
+                ActionState=ua.ActionState.Done,
+                Payload={},
+            )
+        ],
+    )
+
+    await transport.send_json_action_request(request, "Responder", "Actions", DS.MessageType)
+    # no ResponseAddress known: the responder falls back to the default response topic
+    await transport.send_json_action_response(response, "Responder", "Actions", None, DS.MessageType)
+
+    assert broker.published[0].topic == "plant/json/action-request/Responder/Actions"
+    assert "ResponseAddress" not in json.loads(broker.published[0].payload)
+    assert broker.published[1].topic == "plant/json/action-response/Responder/Actions"
+    decoded = decode_message(broker.published[1].payload)
+    assert isinstance(decoded, JsonActionNetworkMsg)
+    assert decoded.Messages[0].RequestId == 4
+
+
+async def test_mqtt311_connection_options_discard_non_clientid_properties() -> None:
+    # §7.3.4.4: for MQTT 3.1.1 properties other than ClientID are silently discarded
+    settings = MqttSettings(
+        mqtt_version="3.1.1",
+        client_id="client",
+        connection_properties=[
+            ua.KeyValuePair(ua.QualifiedName("connection-ReceiveMaximum", 0), ua.Variant(10, ua.VariantType.UInt16)),
+            ua.KeyValuePair(ua.QualifiedName("connection-Custom", 0), ua.Variant("value", ua.VariantType.String)),
+        ],
+    )
+    transport = pubsub.MqttJsonTransport(FakeMqttClient(FakeBroker()), settings, "Pub")
+
+    options = await transport._connection_options()
+
+    assert options.client_id == "client"
+    assert options.properties == {}
 
 
 def test_metadata_message_roundtrip() -> None:
