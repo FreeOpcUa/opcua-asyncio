@@ -174,7 +174,11 @@ class HistoryDict(HistoryStorageInterface):
         if end is None:
             end = ua.get_win_epoch()
         if start == ua.get_win_epoch():
-            results = [dv for dv in reversed(self._datachanges[node_id]) if start <= dv.SourceTimestamp]  # type: ignore[operator]
+            results = [
+                dv
+                for dv in reversed(self._datachanges[node_id])
+                if end == ua.get_win_epoch() or dv.SourceTimestamp <= end  # type: ignore[operator]
+            ]
         elif end == ua.get_win_epoch():
             results = [dv for dv in self._datachanges[node_id] if start <= dv.SourceTimestamp]  # type: ignore[operator]
         elif start > end:
@@ -231,7 +235,7 @@ class HistoryDict(HistoryStorageInterface):
         if end is None:
             end = ua.get_win_epoch()
         if start == ua.get_win_epoch():
-            results = [ev for ev in reversed(self._events[source_id]) if start <= ev.Time]
+            results = [ev for ev in reversed(self._events[source_id]) if end == ua.get_win_epoch() or ev.Time <= end]
         elif end == ua.get_win_epoch():
             results = [ev for ev in self._events[source_id] if start <= ev.Time]
         elif start > end:
