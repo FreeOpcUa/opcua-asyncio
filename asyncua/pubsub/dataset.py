@@ -5,7 +5,7 @@ A DataSet (ds) describes the data of pubsub
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC
 from typing import TYPE_CHECKING, Self
 
@@ -254,14 +254,20 @@ class PubSubDataSource:
         returns all values for a dataset as DataValues
         """
         vars = await self.on_get_value()
+        ret = []
         for v in vars:
+            # Work on a copy so masking fields never mutates the DataValues
+            # returned by on_get_value(). Those may be the caller's objects and,
+            # for PubSubDataSourceServer, live references into the address space.
+            v = replace(v)
             if not status:
                 v.StatusCode = None
             if not server_timestamp:
                 v.ServerTimestamp = None
             if not source_timestamp:
                 v.SourceTimestamp = None
-        return vars
+            ret.append(v)
+        return ret
 
     async def get_raw(self) -> tuple[list[bytes], StatusCode, DateTime]:
         """
