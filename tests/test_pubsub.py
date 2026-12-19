@@ -14,6 +14,7 @@ from asyncua.pubsub.dataset import DataSetMeta, PublishedDataSet
 from asyncua.pubsub.reader import DataSetReader, ReaderGroup
 from asyncua.pubsub.uadp import (
     InformationType,
+    MessageHeaderFlags,
     UadpChunk,
     UadpDataSetDataValue,
     UadpDataSetMessageHeader,
@@ -24,7 +25,7 @@ from asyncua.pubsub.uadp import (
     UadpHeader,
     UadpNetworkMessage,
 )
-from asyncua.pubsub.udp import UdpSettings
+from asyncua.pubsub.udp import OpcUdp, UdpSettings
 from asyncua.pubsub.writer import DataSetWriter
 from asyncua.server.server import Server
 from asyncua.ua.object_ids import ObjectIds
@@ -83,6 +84,34 @@ def test_uadp_basic():
     buffer = Buffer(b)
     new_msg = msg.from_binary(buffer)
     assert msg, new_msg
+
+
+def test_uadp_header_publisher_id_roundtrip() -> None:
+    # Every PublisherId type must survive a wire round-trip with its type intact.
+    # (C1: a String id used to decode to a plain str that could not be re-encoded.)
+    for publisher_id in [Byte(5), UInt16(13), UInt32(55), String("TestPub")]:
+        header = UadpHeader(PublisherId=publisher_id)
+        data = header.to_binary(MessageHeaderFlags.NONE)
+        _flags, decoded = UadpHeader.from_binary(Buffer(data))
+        assert decoded.PublisherId == publisher_id
+        assert type(decoded.PublisherId) is type(publisher_id)
+
+
+def test_opcudp_wraps_raw_publisher_id() -> None:
+    # A connection hands the PublisherId to OpcUdp as a Variant whose .Value may be
+    # a bare int/str. OpcUdp must wrap it by VariantType so the UADP header encoder
+    # can set the correct type flags. (C1: a bare value was packed as Byte, or raised
+    # struct.error when > 255, and a bare str raised struct.error.)
+    settings = UdpSettings(Url="opc.udp://127.0.0.1:4840")
+    udp = OpcUdp(settings, None, Variant(300, VariantType.UInt32))
+    pid = udp.get_publisher_id()
+    assert type(pid) is UInt32
+    assert pid == 300
+
+    udp = OpcUdp(settings, None, Variant("TestPub", VariantType.String))
+    pid = udp.get_publisher_id()
+    assert type(pid) is String
+    assert pid == "TestPub"
 
 
 class _Receiver:
