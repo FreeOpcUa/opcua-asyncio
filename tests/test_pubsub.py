@@ -939,6 +939,24 @@ async def test_failed_writer_does_not_prevent_connection_cleanup() -> None:
     assert not ps._running
 
 
+async def test_failed_reader_stop_still_closes_the_connection_transport() -> None:
+    con = _udp_connection("reader stop fails")
+    con._transport = Mock()
+    transport = con._transport
+
+    class FailingReaderGroup:
+        async def stop(self) -> None:
+            raise RuntimeError("reader stop failed")
+
+    con._reader_groups = [FailingReaderGroup()]
+
+    await con.stop()
+
+    transport.close.assert_called_once()
+    assert con._transport is None
+    assert await con.get_state() == ua.PubSubState.Disabled
+
+
 async def test_reader_timeout_event_is_cleared_after_keepalive() -> None:
     reader = DataSetReader.new_json(Variant.from_python("publisher"), UInt16(1))
     reader._cfg.MessageReceiveTimeout = 100

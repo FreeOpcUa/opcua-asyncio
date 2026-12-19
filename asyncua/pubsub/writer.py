@@ -244,6 +244,10 @@ class DataSetWriter(PubSubInformationModel):
             )
         if raw:
             field_mask |= DataSetFieldContentMask.RawData
+        # 6.4.2.5.4: overriding the WriterGroup QoS is only valid if the DataSetWriter
+        # also overrides the QueueName
+        if qos != BrokerTransportQualityOfService.NotSpecified and not queue_name:
+            raise UaError("A DataSetWriter QoS override requires a QueueName")
         transport = None
         if queue_name or metadata_queue_name or qos != BrokerTransportQualityOfService.NotSpecified:
             transport = BrokerDataSetWriterTransportDataType(
@@ -810,10 +814,8 @@ class WriterGroup(PubSubInformationModel):
         try:
             logging.info("WriterGroup %s running with %s ms", self._cfg.Name, self._cfg.PublishingInterval)
             await self._set_state(PubSubState.Operational)
+            # the keep-alive pairing (5.4.3.4.2) is validated at connection start-up
             msg_cfg = self.get_msg_cfg()
-            if isinstance(msg_cfg, JsonWriterGroupMessageDataType):
-                # keep-alive is tied to the publishing interval, validate the pairing (5.4.3.4.2)
-                self._validate_keepalive(self._cfg.PublishingInterval, self._cfg.KeepAliveTime)
             versions: dict[int, tuple[int, int]] = {}
             failed = False
             while 1:

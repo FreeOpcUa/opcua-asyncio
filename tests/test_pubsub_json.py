@@ -272,23 +272,31 @@ def test_json_qos_configuration_is_validated() -> None:
     assert reader._cfg.TransportSettings.RequestedDeliveryGuarantee == ua.BrokerTransportQualityOfService.AtLeastOnce
 
 
-def test_qos_override_without_queue_name_and_not_specified_are_accepted() -> None:
-    # §7.3.4.5: NotSpecified inherits the connection default QoS and a writer QoS
-    # override without QueueName falls back to the default data topic
+def test_qos_override_without_queue_name_is_rejected_and_not_specified_inherits() -> None:
+    # §7.3.4.5: NotSpecified inherits the connection default QoS
     reader = pubsub.DataSetReader.new_json(
         ua.Variant("pub", ua.VariantType.String),
         ua.UInt16(1),
         qos=ua.BrokerTransportQualityOfService.NotSpecified,
     )
     assert reader._cfg.TransportSettings.RequestedDeliveryGuarantee == ua.BrokerTransportQualityOfService.NotSpecified
+    # 6.4.2.5.4: overriding the WriterGroup QoS is only valid if the DataSetWriter
+    # also overrides the QueueName
+    with pytest.raises(UaError, match="QueueName"):
+        pubsub.DataSetWriter.new_json(
+            "W",
+            "D",
+            ua.UInt16(1),
+            qos=ua.BrokerTransportQualityOfService.ExactlyOnce,
+        )
     writer = pubsub.DataSetWriter.new_json(
         "W",
         "D",
         ua.UInt16(1),
+        queue_name="opcua/json/data/pub/g/w",
         qos=ua.BrokerTransportQualityOfService.ExactlyOnce,
     )
-    assert writer._cfg.TransportSettings is not None
-    assert writer._cfg.TransportSettings.QueueName is None
+    assert writer._cfg.TransportSettings.QueueName == "opcua/json/data/pub/g/w"
     assert writer._cfg.TransportSettings.RequestedDeliveryGuarantee == ua.BrokerTransportQualityOfService.ExactlyOnce
     settings = MqttSettings(qos=1)
     assert qos_from_broker(ua.BrokerTransportQualityOfService.ExactlyOnce, settings.qos) == 2
@@ -1186,7 +1194,9 @@ def test_json_writer_group_validates_keepalive_time() -> None:
     pubsub.WriterGroup.new_json("G", 1, publishing_interval=ua.Duration(1000))
 
 
-async def test_json_writer_group_run_rejects_invalid_keepalive() -> None:
+async def test_json_writer_group_start_rejects_invalid_keepalive() -> None:
+    # 5.4.3.4.2: the keep-alive pairing is validated at start-up, so a bad
+    # configuration fails start() instead of silently killing the writer task
     cfg = ua.WriterGroupDataType(
         Name="G",
         PublishingInterval=ua.Duration(1000),
@@ -1194,8 +1204,9 @@ async def test_json_writer_group_run_rejects_invalid_keepalive() -> None:
         MessageSettings=ua.JsonWriterGroupMessageDataType(),
     )
     group = pubsub.WriterGroup(cfg)
+    con = pubsub.PubSubConnection.mqtt_json("pub", "Pub", FakeMqttClient(FakeBroker()), writer_groups=[group])
     with pytest.raises(UaError, match="KeepAliveTime"):
-        await group.run(Mock(), Mock())
+        await con.start()
 
 
 def test_metadata_message_roundtrip() -> None:

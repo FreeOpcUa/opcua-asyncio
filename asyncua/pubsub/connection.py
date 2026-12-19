@@ -284,8 +284,13 @@ class PubSubConnection(PubSubInformationModel):
         logging.info("Starting Connection %s", await self.get_name())
         is_json = self._cfg.TransportProfileUri == MQTT_JSON_PROFILE
         for group in self._writer_groups:
-            if isinstance(group.get_msg_cfg(), JsonWriterGroupMessageDataType) != is_json:
+            msg_cfg = group.get_msg_cfg()
+            if isinstance(msg_cfg, JsonWriterGroupMessageDataType) != is_json:
                 raise UaError("WriterGroup message encoding does not match the connection transport")
+            if isinstance(msg_cfg, JsonWriterGroupMessageDataType):
+                # 5.4.3.4.2: validate the keep-alive pairing at start-up, so a bad
+                # configuration fails start() visibly instead of killing the writer task
+                WriterGroup._validate_keepalive(group._cfg.PublishingInterval, group._cfg.KeepAliveTime)
         for reader_group in self._reader_groups:
             for reader in reader_group._reader:
                 message_settings = reader._cfg.MessageSettings
@@ -512,26 +517,38 @@ class PubSubConnection(PubSubInformationModel):
     async def stop(self) -> None:
         """Stops alle activity of a connection"""
         logging.info("Stopping Connection %s", await self.get_name())
-        reader_tasks = asyncio.gather(*[reader.stop() for reader in self._reader_groups])
-        await reader_tasks
-        if self._writer_tasks is not None:
-            self._writer_tasks.cancel()
-            results = await asyncio.gather(self._writer_tasks, return_exceptions=True)
-            for result in results:
-                if isinstance(result, Exception):
+        try:
+            reader_results = await asyncio.gather(
+                *[reader.stop() for reader in self._reader_groups], return_exceptions=True
+            )
+            for reader_result in reader_results:
+                if isinstance(reader_result, Exception):
                     logger.error(
-                        "WriterGroup failed before connection shutdown: %s",
-                        result,
-                        exc_info=(type(result), result, result.__traceback__),
+                        "DataSetReader failed during connection shutdown: %s",
+                        reader_result,
+                        exc_info=(type(reader_result), reader_result, reader_result.__traceback__),
                     )
-            self._writer_tasks = None
-        await self._stop_mqtt()
-        if self._transport is not None:
-            self._transport.close()
-            self._transport = None
-        if self._protocol is not None:
-            self._protocol = None
-        await self._set_state(PubSubState.Disabled)
+            if self._writer_tasks is not None:
+                self._writer_tasks.cancel()
+                results = await asyncio.gather(self._writer_tasks, return_exceptions=True)
+                for result in results:
+                    if isinstance(result, Exception):
+                        logger.error(
+                            "WriterGroup failed before connection shutdown: %s",
+                            result,
+                            exc_info=(type(result), result, result.__traceback__),
+                        )
+                self._writer_tasks = None
+            await self._stop_mqtt()
+        finally:
+            # the socket and the state must be cleaned up even when a stop step raises,
+            # otherwise the connection leaks its transport and stays Operational
+            if self._transport is not None:
+                self._transport.close()
+                self._transport = None
+            if self._protocol is not None:
+                self._protocol = None
+            await self._set_state(PubSubState.Disabled)
 
     async def send_uadp_msg(self, msg: UadpNetworkMessage) -> None:
         """Send a pubsub message in uadp format"""
