@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from asyncua import Client, Server, ua
+from asyncua.common.utils import ServiceError
 from asyncua.crypto.permission_rules import User, UserRole
 from asyncua.server.user_managers import UserManager
 
@@ -197,3 +198,39 @@ async def test_request_with_another_token_is_rejected(open_server: tuple[Server,
                 await _read_server_state(first)
         finally:
             first.uaclient.session.restore_authentication_token(token)
+
+
+@pytest.mark.parametrize("client_certificate", [None, PEER_2[0].read_bytes()], ids=["missing", "other"])
+async def test_create_session_certificate_must_match_channel(
+    secure_server: tuple[Server, str], client_certificate: bytes | None
+) -> None:
+    srv, url = secure_server
+    validated = []
+
+    async def accept_all(certificate: Any, app_description: Any) -> None:
+        validated.append(certificate)
+
+    srv.set_certificate_validator(accept_all)
+    client = await _secure_client(url, PEER_1)
+    create_session = client.uaclient.create_session
+
+    async def create_session_with_certificate(params: ua.CreateSessionParameters) -> ua.CreateSessionResult:
+        params.ClientCertificate = client_certificate
+        return await create_session(params)
+
+    client.uaclient.create_session = create_session_with_certificate
+    with pytest.raises(ua.uaerrors.BadSecurityChecksFailed):
+        await client.connect()
+    assert validated == []
+
+
+async def test_create_session_validates_channel_certificate(secure_server: tuple[Server, str]) -> None:
+    srv, url = secure_server
+
+    async def reject_all(certificate: Any, app_description: Any) -> None:
+        raise ServiceError(ua.StatusCodes.BadCertificateUntrusted)
+
+    srv.set_certificate_validator(reject_all)
+    client = await _secure_client(url, PEER_1)
+    with pytest.raises(ua.uaerrors.BadCertificateUntrusted):
+        await client.connect()
