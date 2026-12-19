@@ -669,9 +669,8 @@ async def test_dataset_writer_sends_only_the_fields_of_its_content_mask() -> Non
     dataset.add_scalar(String("Val"), VariantType.Int32)
     pds = pubsub.PublishedDataSet.Create(String("Masked"), dataset)
     now = DateTime.now(UTC)
-    pds.get_source().datasources["Masked"] = {
-        "Val": DataValue(Variant.from_python(Int32(1)), SourceTimestamp=now, ServerTimestamp=now)
-    }
+    source_dv = DataValue(Variant.from_python(Int32(1)), SourceTimestamp=now, ServerTimestamp=now)
+    pds.get_source().datasources["Masked"] = {"Val": source_dv}
 
     msg = await writer.generate_uadp_dataset(pds)
 
@@ -679,6 +678,40 @@ async def test_dataset_writer_sends_only_the_fields_of_its_content_mask() -> Non
     assert msg.Data[0].StatusCode is not None
     assert msg.Data[0].SourceTimestamp is None
     assert msg.Data[0].ServerTimestamp is None
+    # Masking fields must not mutate the caller's DataValue; for a server-backed
+    # data source these are live references into the address space.
+    assert source_dv.SourceTimestamp == now
+    assert source_dv.ServerTimestamp == now
+
+
+async def test_get_value_copies_and_does_not_mutate_source_datavalues() -> None:
+    # Regression: masking fields must copy the source DataValues, never mutate
+    # them. A server-backed data source hands out live address-space objects, so
+    # mutating them would corrupt the value for every other client.
+    dataset = DataSetMeta.Create(String("Source integrity"))
+    dataset.add_scalar(String("Val"), VariantType.Int32)
+    pds = pubsub.PublishedDataSet.Create(String("Source integrity"), dataset)
+    source = pds.get_source()
+    now = DateTime.now(UTC)
+    source_dv = DataValue(
+        Variant.from_python(Int32(7)),
+        StatusCode=StatusCode(UInt32(StatusCodes.Good)),
+        SourceTimestamp=now,
+        ServerTimestamp=now,
+    )
+    source.datasources["Source integrity"] = {"Val": source_dv}
+
+    masked = await source.get_value(status=True, server_timestamp=False, source_timestamp=False)
+
+    # The returned DataValue is a masked copy, not the source object.
+    assert masked[0] is not source_dv
+    assert masked[0].SourceTimestamp is None
+    assert masked[0].ServerTimestamp is None
+    assert masked[0].StatusCode is not None
+    # The source object is left untouched.
+    assert source_dv.SourceTimestamp == now
+    assert source_dv.ServerTimestamp == now
+    assert source_dv.StatusCode is not None
 
 
 class _StateRecorder:
