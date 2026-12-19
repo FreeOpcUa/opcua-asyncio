@@ -1348,31 +1348,79 @@ async def test_program_state_machine_phase_two(server: Server) -> None:
         "Running": 13,
         "Suspended": 14,
     }
+    assert {name: state.id.Value for name, state in machine._states_by_name.items()} == {
+        "Halted": ua.NodeId(2406, 0),
+        "Ready": ua.NodeId(2400, 0),
+        "Running": ua.NodeId(2402, 0),
+        "Suspended": ua.NodeId(2404, 0),
+    }
     assert machine.transition_map is not None
-    start_method = await machine._state_machine_node.get_child_from_string("0:Start")
-    await machine._state_machine_node.call_method(start_method.nodeid)
-    assert machine._current_state.name == "Running"
+
+    captured: list[dict] = []
+    evgen = machine._evgen
+    original_trigger = evgen.trigger
+
+    async def spy_trigger(*args, **kwargs) -> None:
+        event = evgen.event
+        captured.append(
+            {
+                "Message": event.Message,
+                "FromState/Id": getattr(event, "FromState/Id"),
+                "ToState/Id": getattr(event, "ToState/Id"),
+                "Transition": event.Transition,
+                "IntermediateResult": getattr(event, "IntermediateResult", None),
+            }
+        )
+        await original_trigger(*args, **kwargs)
+
+    evgen.trigger = spy_trigger
+    try:
+        start_method = await machine._state_machine_node.get_child_from_string("0:Start")
+        with pytest.raises(ua.UaStatusCodeError):
+            await machine._state_machine_node.call_method(start_method.nodeid)
+        assert captured == []
+
+        reset_method = await machine._state_machine_node.get_child_from_string("0:Reset")
+        await machine._state_machine_node.call_method(reset_method.nodeid)
+        assert machine._current_state.name == "Ready"
+
+        await machine._state_machine_node.call_method(start_method.nodeid)
+        assert machine._current_state.name == "Running"
+        current_state = await machine._state_machine_node.get_child_from_string("0:CurrentState")
+        current_state_id = await current_state.get_child_from_string("0:Id")
+        assert await current_state_id.read_value() == ua.NodeId(2402, 0)
+
+        assert [event["IntermediateResult"].Value for event in captured] == ["Ready", "Running"]
+        assert [event["FromState/Id"].Value for event in captured] == [
+            ua.NodeId(2406, 0),
+            ua.NodeId(2400, 0),
+        ]
+        assert [event["ToState/Id"].Value for event in captured] == [
+            ua.NodeId(2400, 0),
+            ua.NodeId(2402, 0),
+        ]
+
+        await machine.suspend(server.nodes.objects.nodeid)
+        assert machine._current_state.name == "Suspended"
+        await machine.resume(server.nodes.objects.nodeid)
+        assert machine._current_state.name == "Running"
+        await machine.halt(server.nodes.objects.nodeid)
+        assert machine._current_state.name == "Halted"
+        assert captured[-1]["IntermediateResult"].Value == "Halted"
+        assert getattr(evgen.event, "IntermediateResult") is None
+
+        last_transition = await machine._state_machine_node.get_child_from_string("0:LastTransition")
+        last_transition_name = await last_transition.read_value()
+        assert last_transition_name.Text == "RunningToHalted"
+        await machine.reset(server.nodes.objects.nodeid)
+        assert machine._current_state.name == "Ready"
+    finally:
+        evgen.trigger = original_trigger
+
     event_filter = await server.get_event_filter([ua.NodeId(ua.ObjectIds.ProgramTransitionEventType)])
     event_fields = machine._evgen.event.to_event_fields(event_filter.SelectClauses)
     for event_field in event_fields:
         variant_to_binary(event_field)
-    intermediate_result_index = next(
-        index
-        for index, clause in enumerate(event_filter.SelectClauses)
-        if [name.Name for name in clause.BrowsePath] == ["IntermediateResult"]
-    )
-    assert event_fields[intermediate_result_index].Value == ua.Variant.from_python("Running")
-    await machine.suspend(server.nodes.objects.nodeid)
-    assert machine._current_state.name == "Suspended"
-    await machine.resume(server.nodes.objects.nodeid)
-    assert machine._current_state.name == "Running"
-    await machine.halt(server.nodes.objects.nodeid)
-    assert machine._current_state.name == "Halted"
-    last_transition = await machine._state_machine_node.get_child_from_string("0:LastTransition")
-    last_transition_name = await last_transition.read_value()
-    assert last_transition_name.Text == "RunningToHalted"
-    await machine.reset(server.nodes.objects.nodeid)
-    assert machine._current_state.name == "Halted"
 
 
 async def test_specialized_state_machines_phase_two(server: Server) -> None:

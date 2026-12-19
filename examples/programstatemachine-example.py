@@ -19,6 +19,7 @@ async def main() -> None:
 
     async with server:
         while True:
+            await call_control_method(machine, "Reset")
             await call_control_method(machine, "Start")
             await asyncio.sleep(2)
             await call_control_method(machine, "Suspend")
@@ -26,7 +27,6 @@ async def main() -> None:
             await call_control_method(machine, "Resume")
             await asyncio.sleep(2)
             await call_control_method(machine, "Halt")
-            await call_control_method(machine, "Reset")
 
 
 if __name__ == "__main__":

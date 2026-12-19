@@ -54,11 +54,35 @@ def _id_variant(value: Any) -> ua.Variant:
 def _event_variant(value: Any) -> ua.Variant:
     if isinstance(value, ua.Variant):
         return value
+    if value is None:
+        return ua.Variant(None, ua.VariantType.Null)
     if isinstance(value, ua.NodeId):
         return ua.Variant(value, ua.VariantType.NodeId)
     if isinstance(value, str):
         return ua.Variant(value, ua.VariantType.String)
     raise ValueError(f"event value must be a Variant, NodeId or string, got {type(value).__name__}")
+
+
+def _semantic_nodeid(identifier: Any) -> ua.NodeId | None:
+    if isinstance(identifier, ua.Variant):
+        identifier = identifier.Value
+    if isinstance(identifier, ua.NodeId):
+        return identifier
+    return None
+
+
+def _state_nodeid(state: State) -> ua.NodeId | None:
+    nodeid = _semantic_nodeid(state.id)
+    if nodeid is not None:
+        return nodeid
+    return getattr(state.node, "nodeid", None)
+
+
+def _transition_nodeid(transition: Transition) -> ua.NodeId | None:
+    nodeid = _semantic_nodeid(transition.id)
+    if nodeid is not None:
+        return nodeid
+    return getattr(transition.node, "nodeid", None)
 
 
 class TransitionGuard:
@@ -394,11 +418,9 @@ class StateMachine:
                 event.FromState = ua.LocalizedText(from_state.name, self.locale)
                 if transition:
                     event.Transition = ua.LocalizedText(transition.name, self.locale)
-                    setattr(event, "Transition/Id", _event_variant(transition.node.nodeid))
-                from_state_id = from_state.node.nodeid if from_state.node else from_state.id
-                to_state_id = state.node.nodeid if state.node else state.id
-                setattr(event, "FromState/Id", _event_variant(from_state_id))
-                setattr(event, "ToState/Id", _event_variant(to_state_id))
+                    setattr(event, "Transition/Id", _event_variant(_transition_nodeid(transition)))
+                setattr(event, "FromState/Id", _event_variant(_state_nodeid(from_state)))
+                setattr(event, "ToState/Id", _event_variant(_state_nodeid(state)))
                 await self._evgen.trigger()
             self._current_state = state
 
@@ -490,9 +512,10 @@ class StateMachine:
         await self._current_state_node.write_value(
             ua.LocalizedText(state.name, self.locale), ua.VariantType.LocalizedText
         )
+        state_id = _state_nodeid(state)
         if state.node:
-            if self._current_state_id_node:
-                await self._current_state_id_node.write_value(state.node.nodeid, varianttype=ua.VariantType.NodeId)
+            if self._current_state_id_node and state_id is not None:
+                await self._current_state_id_node.write_value(state_id, varianttype=ua.VariantType.NodeId)
             if self._current_state_name_node and state.name:
                 await self._current_state_name_node.write_value(state.name, ua.VariantType.QualifiedName)
             if self._current_state_number_node and state.number is not None:
@@ -522,9 +545,9 @@ class StateMachine:
         )
         if self._optionals:
             if self._last_transition_id_node:
-                await self._last_transition_id_node.write_value(
-                    transition.node.nodeid, varianttype=ua.VariantType.NodeId
-                )
+                transition_id = _transition_nodeid(transition)
+                if transition_id is not None:
+                    await self._last_transition_id_node.write_value(transition_id, varianttype=ua.VariantType.NodeId)
             if self._last_transition_name_node and transition.name:
                 await self._last_transition_name_node.write_value(
                     ua.QualifiedName(transition.name, self._idx), ua.VariantType.QualifiedName
@@ -1126,23 +1149,26 @@ class ProgramStateMachine(FiniteStateMachine):
             self._server.link_method(method, getattr(self, name.lower()))
 
     async def _initialize_states(self) -> None:
-        names = (
-            ("Halted", 11),
-            ("Ready", 12),
-            ("Running", 13),
-            ("Suspended", 14),
+        states = (
+            ("Halted", 11, 2406),
+            ("Ready", 12, 2400),
+            ("Running", 13, 2402),
+            ("Suspended", 14, 2404),
         )
-        for name, number in names:
+        for name, number, standard_nodeid in states:
+            state_id = ua.NodeId(standard_nodeid, 0)
             try:
                 node = await self._state_machine_node.get_child_from_string(f"0:{name}")
                 await (await node.get_child_from_string("0:StateNumber")).write_value(number, ua.VariantType.UInt32)
-                state = State(node.nodeid, name, number, node=node)
-                self._states[node.nodeid] = state
+                state = State(state_id, name, number, node=node)
+                self._states[state_id] = state
             except ua.UaStatusCodeError:
-                state = State(f"{name}-Id", name, number)
-                node = await self.add_state(state)
+                state = State(state_id, name, number)
+                await self.add_state(state)
             self._states_by_name[name] = state
-        await self.set_available_states([state.node.nodeid for state in self._states_by_name.values()])
+        await self.set_available_states(
+            [nodeid for state in self._states_by_name.values() if (nodeid := _state_nodeid(state)) is not None]
+        )
 
     def _record_transition(self, from_name: str, to_name: str) -> None:
         self.execution_history.append(
@@ -1153,38 +1179,43 @@ class ProgramStateMachine(FiniteStateMachine):
             }
         )
 
+    async def _change_program_state(
+        self,
+        destination: State,
+        transition: Transition | None,
+        event_msg: str,
+        intermediate_result: str,
+    ) -> None:
+        setattr(self._evgen.event, "IntermediateResult", ua.Variant(intermediate_result, ua.VariantType.String))
+        try:
+            await self.change_state(destination, transition, event_msg=event_msg)
+        finally:
+            setattr(self._evgen.event, "IntermediateResult", None)
+
     async def start(self, parent: ua.NodeId) -> list[Any]:
         current_state = await self.read_current_state()
-        if current_state.name != "Halted":
+        if current_state.name != "Ready":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        from_name = current_state.name or "Unknown"
-        setattr(self._evgen.event, "IntermediateResult", ua.Variant("Starting", ua.VariantType.String))
-        ready = self._states_by_name["Ready"]
-        await self.change_state(
-            ready,
-            self._get_transition(current_state, ready),
-            event_msg="Program starting",
-        )
-        setattr(self._evgen.event, "IntermediateResult", ua.Variant("Running", ua.VariantType.String))
         running = self._states_by_name["Running"]
-        await self.change_state(
+        await self._change_program_state(
             running,
-            self._get_transition(ready, running),
-            event_msg="Program started",
+            self._get_transition(current_state, running),
+            "Program started",
+            "Running",
         )
-        self._record_transition(from_name, "Running")
+        self._record_transition("Ready", "Running")
         return []
 
     async def suspend(self, parent: ua.NodeId) -> list[Any]:
         current_state = await self.read_current_state()
         if current_state.name != "Running":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        setattr(self._evgen.event, "IntermediateResult", ua.Variant("Suspended", ua.VariantType.String))
         suspended = self._states_by_name["Suspended"]
-        await self.change_state(
+        await self._change_program_state(
             suspended,
             self._get_transition(current_state, suspended),
-            event_msg="Program suspended",
+            "Program suspended",
+            "Suspended",
         )
         self._record_transition("Running", "Suspended")
         return []
@@ -1193,12 +1224,12 @@ class ProgramStateMachine(FiniteStateMachine):
         current_state = await self.read_current_state()
         if current_state.name != "Suspended":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        setattr(self._evgen.event, "IntermediateResult", ua.Variant("Running", ua.VariantType.String))
         running = self._states_by_name["Running"]
-        await self.change_state(
+        await self._change_program_state(
             running,
             self._get_transition(current_state, running),
-            event_msg="Program resumed",
+            "Program resumed",
+            "Running",
         )
         self._record_transition("Suspended", "Running")
         return []
@@ -1208,12 +1239,12 @@ class ProgramStateMachine(FiniteStateMachine):
         if current_state.name not in ("Running", "Ready", "Suspended"):
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
         from_name = current_state.name or "Unknown"
-        setattr(self._evgen.event, "IntermediateResult", ua.Variant("Halted", ua.VariantType.String))
         halted = self._states_by_name["Halted"]
-        await self.change_state(
+        await self._change_program_state(
             halted,
             self._get_transition(current_state, halted),
-            event_msg="Program halted",
+            "Program halted",
+            "Halted",
         )
         self._record_transition(from_name, "Halted")
         return []
@@ -1222,7 +1253,13 @@ class ProgramStateMachine(FiniteStateMachine):
         current_state = await self.read_current_state()
         if current_state.name != "Halted":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        setattr(self._evgen.event, "IntermediateResult", ua.Variant("Halted", ua.VariantType.String))
+        ready = self._states_by_name["Ready"]
+        await self._change_program_state(
+            ready,
+            self._get_transition(current_state, ready),
+            "Program reset",
+            "Ready",
+        )
         self.execution_history.clear()
         self.intermediate_result = None
         return []
