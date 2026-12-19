@@ -5,6 +5,7 @@ import inspect
 import logging
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
@@ -29,13 +30,19 @@ class SessionState(Enum):
     Closed = 2
 
 
+@dataclass(frozen=True)
+class ChannelSecurity:
+    certificate: bytes | None
+    policy_uri: str
+    mode: ua.MessageSecurityMode
+
+
 class InternalSession(AbstractSession):
     """ """
 
     max_connections = 1000
     _current_connections = 0
     _counter = 10
-    _auth_counter = 1000
 
     def __init__(
         self,
@@ -59,8 +66,9 @@ class InternalSession(AbstractSession):
         self.state = SessionState.Created
         self.session_id = ua.NodeId(self._counter)
         InternalSession._counter += 1
-        self.auth_token = ua.NodeId(self._auth_counter)
-        InternalSession._auth_counter += 1
+        self.auth_token = ua.NodeId(create_nonce(32), 0, ua.NodeIdType.ByteString)
+        self.channel_security: ChannelSecurity | None = None
+        self.channel_owner: object | None = None
         self.logger.info("Created internal session %s", self.name)
         self.session_timeout: float = 0.0
         self._last_activity: float = time.monotonic()
@@ -157,7 +165,10 @@ class InternalSession(AbstractSession):
             self.logger.exception("Session timeout watchdog crashed")
 
     async def activate_session(
-        self, params: ua.ActivateSessionParameters, peer_certificate: bytes | None
+        self,
+        params: ua.ActivateSessionParameters,
+        peer_certificate: bytes | None,
+        require_same_user: bool = False,
     ) -> ua.ActivateSessionResult:
         self.logger.info("activate session")
         result = ua.ActivateSessionResult()
@@ -198,6 +209,9 @@ class InternalSession(AbstractSession):
                 user = await user
             if user is None:
                 raise ServiceError(ua.StatusCodes.BadUserAccessDenied)
+            if require_same_user and user != self.user:
+                self.logger.warning("Rejected moving session %s to a new channel with a different user", self.name)
+                raise ServiceError(ua.StatusCodes.BadIdentityTokenRejected)
             self.user = user
         self.nonce = create_nonce(32)
         result.ServerNonce = self.nonce

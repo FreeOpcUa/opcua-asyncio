@@ -5,14 +5,18 @@ import time
 from collections import deque
 from typing import Any, Literal
 
+from cryptography.exceptions import InvalidSignature
+
 from asyncua import ua
 
 from ..common.connection import SecureConnection, TransportLimits
 from ..common.utils import Buffer, ServiceError
+from ..crypto import uacrypto
 from ..crypto.permission_rules import User
 from ..crypto.security_policies import SecurityPolicyFactory, SecurityPolicyNone
 from ..ua.ua_binary import nodeid_from_binary, struct_from_binary, struct_to_binary, uatcp_to_binary
 from .internal_server import InternalServer, InternalSession
+from .internal_session import ChannelSecurity
 
 _logger = logging.getLogger(__name__)
 
@@ -263,6 +267,7 @@ class UaProcessor:
             _logger.warning("Received a request of type %d without an existing session", typeid.Identifier)
             raise ua.uaerrors.BadUserAccessDenied
         else:
+            self._check_session_binding(requesthdr)
             user = self.session.user
             if self._connection.security_policy.permissions is not None:
                 if not self._connection.security_policy.permissions.check_validity(user, typeid, body):
@@ -277,6 +282,8 @@ class UaProcessor:
             params = struct_from_binary(ua.CreateSessionParameters, body)
             # create the session on server
             self.session = self.iserver.create_session(self.name, external=True)
+            self.session.channel_security = self._channel_security()
+            self.session.channel_owner = self
             # get a session creation result to send back
             sessiondata = await self.session.create_session(params, sockname=self.sockname)
             self._closing = False
@@ -300,6 +307,7 @@ class UaProcessor:
         elif request_id == ua.ObjectIds.CloseSessionRequest_Encoding_DefaultBinary:
             _logger.info("Close session request (%s)", user)
             if self.session:
+                self._check_session_binding(requesthdr)
                 deletesubs = ua.ua_binary.Primitives.Boolean.unpack(body)
                 self._closing = True
                 await self.session.close_session(deletesubs)
@@ -313,34 +321,16 @@ class UaProcessor:
         elif request_id == ua.ObjectIds.ActivateSessionRequest_Encoding_DefaultBinary:
             _logger.info("Activate session request (%s)", user)
             activate_session_params = struct_from_binary(ua.ActivateSessionParameters, body)
-            if not self.session:
-                # Spec Part 4 §6.7 reconnect: a fresh SecureChannel may carry an
-                # ActivateSession for a still-live session. Look it up by auth_token
-                # and rebind any existing subscriptions' publish callbacks here.
-                existing = self.iserver.lookup_external_session(requesthdr.AuthenticationToken)
-                if existing is None:
-                    _logger.info("request to activate non-existing session (%s)", user)
-                    raise ServiceError(ua.StatusCodes.BadSessionIdInvalid)
-                self.session = existing
-                self._closing = False
-                if self._session_watchdog_task is None or self._session_watchdog_task.done():
-                    self._session_watchdog_task = asyncio.create_task(
-                        self._session_watchdog_loop(self.session.session_timeout)
-                    )
-                for sub in self.iserver.subscription_service.subscriptions.values():
-                    if sub.session_id == existing.session_id:
-                        sub.pub_result_callback = self.forward_publish_response
-                        sub.pub_request_callback = self.get_publish_request
-            if self._connection.security_policy.host_certificate is None:
-                activate_session_data = self.session.nonce
-            else:
-                activate_session_data = self._connection.security_policy.host_certificate + self.session.nonce
-            self._connection.security_policy.asymmetric_cryptography.verify(
-                activate_session_data, activate_session_params.ClientSignature.Signature or b""
+            session = self._session_to_activate(requesthdr)
+            moving = session.channel_owner is not self
+            if moving:
+                self._check_session_move(session)
+            self._verify_client_signature(session, activate_session_params)
+            activate_session_result = await session.activate_session(
+                activate_session_params, self._connection.security_policy.peer_certificate, require_same_user=moving
             )
-            activate_session_result = await self.session.activate_session(
-                activate_session_params, self._connection.security_policy.peer_certificate
-            )
+            if self.session is not session:
+                self._attach_session(session)
             activate_session_response = ua.ActivateSessionResponse()
             activate_session_response.Parameters = activate_session_result
             # _logger.info("sending read response")
@@ -642,6 +632,47 @@ class UaProcessor:
 
         return True
 
+    def _channel_security(self) -> ChannelSecurity:
+        policy = self._connection.security_policy
+        return ChannelSecurity(policy.peer_certificate, policy.URI, policy.Mode)
+
+    def _check_session_binding(self, requesthdr: ua.RequestHeader) -> None:
+        if self.session is None or requesthdr.AuthenticationToken != self.session.auth_token:
+            raise ServiceError(ua.StatusCodes.BadSessionIdInvalid)
+        if self.session.channel_owner is not self:
+            raise ServiceError(ua.StatusCodes.BadSecureChannelIdInvalid)
+
+    def _session_to_activate(self, requesthdr: ua.RequestHeader) -> InternalSession:
+        session = self.iserver.lookup_external_session(requesthdr.AuthenticationToken)
+        if session is None:
+            _logger.info("request to activate non-existing session")
+            raise ServiceError(ua.StatusCodes.BadSessionIdInvalid)
+        return session
+
+    def _check_session_move(self, session: InternalSession) -> None:
+        if not session.is_activated() or session.channel_security != self._channel_security():
+            _logger.warning("Rejected moving session %s to a SecureChannel with different security", session.name)
+            raise ServiceError(ua.StatusCodes.BadSecurityChecksFailed)
+
+    def _verify_client_signature(self, session: InternalSession, params: ua.ActivateSessionParameters) -> None:
+        policy = self._connection.security_policy
+        data = session.nonce if policy.host_certificate is None else policy.host_certificate + session.nonce
+        try:
+            policy.asymmetric_cryptography.verify(data, params.ClientSignature.Signature or b"")
+        except (InvalidSignature, uacrypto.InvalidSignature):
+            raise ServiceError(ua.StatusCodes.BadApplicationSignatureInvalid)
+
+    def _attach_session(self, session: InternalSession) -> None:
+        self.session = session
+        session.channel_owner = self
+        self._closing = False
+        if self._session_watchdog_task is None or self._session_watchdog_task.done():
+            self._session_watchdog_task = asyncio.create_task(self._session_watchdog_loop(session.session_timeout))
+        for sub in self.iserver.subscription_service.subscriptions.values():
+            if sub.session_id == session.session_id:
+                sub.pub_result_callback = self.forward_publish_response
+                sub.pub_request_callback = self.get_publish_request
+
     def publish_request_limit(self, subscription_count: int) -> int:
         # "A Server should limit the number of active Publish
         # requests to avoid an infinite number since it is
@@ -678,7 +709,7 @@ class UaProcessor:
                 await self.session.close_session(True)
 
     def _should_close_session_on_transport_loss(self) -> bool:
-        if self.session is None:
+        if self.session is None or self.session.channel_owner is not self:
             return False
         if not self.session.external or not self.session.is_activated():
             return True
