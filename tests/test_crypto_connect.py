@@ -117,6 +117,28 @@ async def srv_crypto_all_cert_basic128rsa15(request):
 
 
 @pytest.fixture()
+async def srv_encrypt_only():
+    srv = Server()
+    key, cert = srv_crypto_params[0]
+    await srv.init()
+    srv.set_endpoint(f"opc.tcp://127.0.0.1:{find_free_port()}")
+    srv.set_security_policy([ua.SecurityPolicyType.Basic256Sha256_SignAndEncrypt])
+    await srv.load_certificate(cert)
+    await srv.load_private_key(key)
+    await srv.start()
+    yield srv
+    await srv.stop()
+
+
+@pytest.fixture()
+async def none_channel_to_encrypt_only_server(srv_encrypt_only):
+    clt = Client(srv_encrypt_only.endpoint.geturl())
+    await clt.connect_sessionless()
+    yield clt
+    await clt.disconnect_sessionless()
+
+
+@pytest.fixture()
 async def srv_no_crypto():
     # start our own server
     srv = Server()
@@ -546,3 +568,40 @@ async def test_certificate_validator(srv_crypto_one_cert):
     with pytest.raises(ua.uaerrors.BadCertificateInvalid):
         async with clt:
             assert await clt.get_objects_node().get_children()
+
+
+async def test_encrypt_only_server_rejects_session_on_none_channel(none_channel_to_encrypt_only_server):
+    with pytest.raises(ua.uaerrors.BadSecurityPolicyRejected):
+        await none_channel_to_encrypt_only_server.create_session()
+
+
+async def test_encrypt_only_server_rejects_read_and_write_on_none_channel(none_channel_to_encrypt_only_server):
+    clt = none_channel_to_encrypt_only_server
+    with pytest.raises(ua.uaerrors.BadSecurityPolicyRejected):
+        await clt.nodes.server_state.read_value()
+    with pytest.raises(ua.uaerrors.BadSecurityPolicyRejected):
+        await clt.nodes.server_state.write_value(0)
+
+
+async def test_encrypt_only_server_rejects_register_server_on_none_channel(none_channel_to_encrypt_only_server):
+    with pytest.raises(ua.uaerrors.BadSecurityPolicyRejected):
+        await none_channel_to_encrypt_only_server.uaclient.register_server(ua.RegisteredServer())
+
+
+async def test_encrypt_only_server_answers_discovery_on_none_channel(srv_encrypt_only):
+    clt = Client(srv_encrypt_only.endpoint.geturl())
+
+    endpoints = await clt.connect_and_get_server_endpoints()
+    servers = await clt.connect_and_find_servers()
+
+    assert {endpoint.SecurityMode for endpoint in endpoints} == {ua.MessageSecurityMode.SignAndEncrypt}
+    assert servers
+
+
+async def test_none_channel_to_encrypt_only_server_survives_renewal(none_channel_to_encrypt_only_server):
+    clt = none_channel_to_encrypt_only_server
+    await clt.open_secure_channel(renew=True)
+
+    assert await clt.get_endpoints()
+    with pytest.raises(ua.uaerrors.BadSecurityPolicyRejected):
+        await clt.create_session()

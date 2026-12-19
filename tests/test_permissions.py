@@ -183,6 +183,28 @@ async def test_ruleset_returning_none_denies_the_request():
         await srv.stop()
 
 
+async def test_ruleset_applies_to_none_channel_on_server_offering_encryption_too():
+    uri = f"opc.tcp://127.0.0.1:{find_free_port()}"
+    key, cert = srv_crypto_params
+    srv = Server()
+    srv.set_endpoint(uri)
+    srv.set_security_policy(
+        [ua.SecurityPolicyType.Basic256Sha256_SignAndEncrypt, ua.SecurityPolicyType.NoSecurity],
+        permission_ruleset=NoAnswerRuleset(),
+    )
+    await srv.init()
+    await srv.load_certificate(cert)
+    await srv.load_private_key(key)
+    await srv.start()
+    try:
+        clt = Client(uri)
+        with pytest.raises(ua.uaerrors.BadUserAccessDenied):
+            async with clt:
+                await clt.nodes.objects.get_children()
+    finally:
+        await srv.stop()
+
+
 async def test_set_security_policy_rejects_a_ruleset_without_check_validity():
     with pytest.raises(TypeError):
         Server().set_security_policy([ua.SecurityPolicyType.NoSecurity], permission_ruleset=object())
