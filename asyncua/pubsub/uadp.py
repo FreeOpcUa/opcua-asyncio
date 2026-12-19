@@ -174,7 +174,9 @@ class UadpHeader:
                 flags |= MessageHeaderFlags(Primitives.Byte.unpack(data) << 16)
         if MessageHeaderFlags.PUBLISHER_ID in flags:
             if MessageHeaderFlags.PUBLISHER_ID_STRING in flags:
-                header.PublisherId = Primitives.String.unpack(data)
+                # Wrap in String so the decoded id keeps its type and can be
+                # re-encoded; a plain str would not match the type-flag checks.
+                header.PublisherId = String(Primitives.String.unpack(data))
             elif MessageHeaderFlags.PUBLISHER_ID_UINT16 in flags:
                 header.PublisherId = UInt16(Primitives.UInt16.unpack(data))
             elif MessageHeaderFlags.PUBLISHER_ID_UINT32 in flags:

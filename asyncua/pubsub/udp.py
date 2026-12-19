@@ -154,12 +154,37 @@ class UdpSettings:
         return (sock, addr, local)
 
 
+_PUBLISHER_ID_WRAPPER_TYPES: dict[VariantType, type] = {
+    VariantType.Byte: Byte,
+    VariantType.UInt16: UInt16,
+    VariantType.UInt32: UInt32,
+    VariantType.UInt64: UInt64,
+    VariantType.String: String,
+}
+
+
+def _publisher_id_value(publisher_id: Variant) -> Byte | UInt16 | UInt32 | UInt64 | String:
+    """
+    Return a PublisherId as the wrapper type that matches its VariantType.
+
+    The UADP header encoder selects the wire type flags via isinstance checks,
+    so storing a bare ``Variant.Value`` (losing the type) would either emit the
+    id with the wrong type or raise when packing it. Wrapping here keeps the
+    natural int/str inputs that flow through the connection working.
+    """
+    try:
+        wrapper = _PUBLISHER_ID_WRAPPER_TYPES[publisher_id.VariantType]
+    except KeyError:
+        raise UaError(f"No valid publisher_id VariantType: {publisher_id.VariantType}") from None
+    return wrapper(publisher_id.Value)
+
+
 class OpcUdp(asyncio.DatagramProtocol):
     def __init__(self, cfg: UdpSettings, receiver: PubSubReceiver | None, publisher_id: Variant) -> None:
         super().__init__()
         self.cfg = cfg
         self.receiver = receiver
-        self.publisher_id = publisher_id.Value
+        self.publisher_id = _publisher_id_value(publisher_id)
 
     def connection_made(self, transport: asyncio.DatagramTransport) -> None:  # type: ignore[override]
         self.transport = transport
