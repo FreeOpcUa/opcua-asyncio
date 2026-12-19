@@ -280,6 +280,7 @@ class UaProcessor:
         if request_id == ua.ObjectIds.CreateSessionRequest_Encoding_DefaultBinary:
             _logger.info("Create session request (%s)", user)
             params = struct_from_binary(ua.CreateSessionParameters, body)
+            self._check_client_certificate(params.ClientCertificate)
             # create the session on server
             self.session = self.iserver.create_session(self.name, external=True)
             self.session.channel_security = self._channel_security()
@@ -635,6 +636,18 @@ class UaProcessor:
     def _channel_security(self) -> ChannelSecurity:
         policy = self._connection.security_policy
         return ChannelSecurity(policy.peer_certificate, policy.URI, policy.Mode)
+
+    def _check_client_certificate(self, client_certificate: bytes | None) -> None:
+        policy = self._connection.security_policy
+        if policy.Mode == ua.MessageSecurityMode.None_:
+            return
+        try:
+            certificate = uacrypto.x509_from_der(client_certificate)
+        except ValueError:
+            raise ServiceError(ua.StatusCodes.BadCertificateInvalid)
+        if certificate is None or uacrypto.der_from_x509(certificate) != policy.peer_certificate:
+            _logger.warning("CreateSession certificate does not match the SecureChannel certificate")
+            raise ServiceError(ua.StatusCodes.BadSecurityChecksFailed)
 
     def _check_session_binding(self, requesthdr: ua.RequestHeader) -> None:
         if self.session is None or requesthdr.AuthenticationToken != self.session.auth_token:
