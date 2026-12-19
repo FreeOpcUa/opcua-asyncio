@@ -35,10 +35,6 @@ from ..ua.uaprotocol_auto import (
 from ..ua.uatypes import Byte, String, UInt16, UInt32, UInt64, Variant, VariantType
 from .json_message import (
     MESSAGE_TYPE_DATA,
-    JsonActionMetaDataMsg,
-    JsonActionNetworkMsg,
-    JsonActionResponderMsg,
-    JsonActionResponseMsg,
     JsonApplicationMsg,
     JsonConnectionMsg,
     JsonEndpointsMsg,
@@ -46,9 +42,6 @@ from .json_message import (
     JsonNetworkMsg,
     JsonStatusMsg,
     decode_message,
-    encode_action_metadata_message,
-    encode_action_network_message,
-    encode_action_responder_message,
     encode_application_message,
     encode_connection_message,
     encode_endpoints_message,
@@ -60,10 +53,6 @@ from .mqtt import (
     CONTENT_TYPE_JSON,
     CONTENT_TYPE_JSON_GZIP,
     RETAINED_TYPES,
-    TYPE_ACTION_METADATA,
-    TYPE_ACTION_REQUEST,
-    TYPE_ACTION_RESPONDER,
-    TYPE_ACTION_RESPONSE,
     TYPE_APPLICATION,
     TYPE_CONNECTION,
     TYPE_DATA,
@@ -76,16 +65,11 @@ from .mqtt import (
     MqttMessage,
     MqttProtocolVersion,
     MqttSettings,
-    action_metadata_topic,
-    action_request_topic,
-    action_responder_topic,
-    action_response_topic,
     build_topic,
     data_topic,
     metadata_topic,
     mqtt_publish_packet_size,
     qos_from_broker,
-    validate_topic_name,
 )
 
 logger = logging.getLogger(__name__)
@@ -193,8 +177,6 @@ class MqttJsonTransport:
             self._connection_topic(),
             build_topic(self._settings, TYPE_APPLICATION, publisher_id),
             build_topic(self._settings, TYPE_ENDPOINTS, publisher_id),
-            build_topic(self._settings, TYPE_ACTION_METADATA, publisher_id) + "/#",
-            action_responder_topic(self._settings, publisher_id),
             *expected_topics,
         }
 
@@ -559,61 +541,6 @@ class MqttJsonTransport:
 
         await self._publish(refresh(), refresh)
 
-    async def send_json_action_request(
-        self,
-        message: JsonActionNetworkMsg,
-        responder_id: str,
-        writer_group_name: str,
-        content_mask: JsonDataSetMessageContentMask,
-        field_mask: DataSetFieldContentMask = DataSetFieldContentMask(0),
-    ) -> None:
-        topic = action_request_topic(self._settings, responder_id, writer_group_name)
-        # §7.3.4.7.10: a missing ResponseAddress means the responder replies on the
-        # default action-response topic
-        if message.ResponseAddress is not None:
-            validate_topic_name(message.ResponseAddress)
-        payload = encode_action_network_message(message, content_mask, field_mask)
-        await self._publish(self._message(topic, to_bytes(payload), TYPE_ACTION_REQUEST))
-
-    async def send_json_action_response(
-        self,
-        message: JsonActionNetworkMsg,
-        responder_id: str,
-        writer_group_name: str,
-        response_address: str | None = None,
-        content_mask: JsonDataSetMessageContentMask = JsonDataSetMessageContentMask(0),
-        field_mask: DataSetFieldContentMask = DataSetFieldContentMask(0),
-    ) -> None:
-        topic = (
-            validate_topic_name(response_address)
-            if response_address is not None
-            else action_response_topic(self._settings, responder_id, writer_group_name)
-        )
-        payload = encode_action_network_message(message, content_mask, field_mask)
-        await self._publish(self._message(topic, to_bytes(payload), TYPE_ACTION_RESPONSE))
-
-    async def send_json_action_metadata(self, message: JsonActionMetaDataMsg, writer_group_name: str) -> None:
-        if message.DataSetWriterName is None:
-            raise UaError("ua-action-metadata requires DataSetWriterName for the default topic")
-        topic = action_metadata_topic(
-            self._settings, str(self._publisher_id), writer_group_name, message.DataSetWriterName
-        )
-
-        def refresh() -> MqttMessage:
-            updated = replace(message, MessageId=str(uuid.uuid4()), Timestamp=datetime.now(UTC))
-            return self._message(topic, to_bytes(encode_action_metadata_message(updated)), TYPE_ACTION_METADATA)
-
-        await self._publish(refresh(), refresh)
-
-    async def send_json_action_responder(self, message: JsonActionResponderMsg) -> None:
-        topic = action_responder_topic(self._settings, str(self._publisher_id))
-
-        def refresh() -> MqttMessage:
-            updated = replace(message, MessageId=str(uuid.uuid4()), Timestamp=datetime.now(UTC))
-            return self._message(topic, to_bytes(encode_action_responder_message(updated)), TYPE_ACTION_RESPONDER)
-
-        await self._publish(refresh(), refresh)
-
     def _qos(self, group: WriterGroupDataType, writer: DataSetWriterDataType | None) -> int:
         writer_transport = writer.TransportSettings if writer is not None else None
         requested = getattr(writer_transport, "RequestedDeliveryGuarantee", None)
@@ -632,10 +559,7 @@ class MqttJsonTransport:
         | JsonStatusMsg
         | JsonConnectionMsg
         | JsonApplicationMsg
-        | JsonEndpointsMsg
-        | JsonActionNetworkMsg
-        | JsonActionMetaDataMsg
-        | JsonActionResponderMsg,
+        | JsonEndpointsMsg,
     ) -> str:
         if isinstance(decoded, JsonMetaDataMsg):
             return "ua-metadata"
@@ -647,14 +571,6 @@ class MqttJsonTransport:
             return "ua-application"
         if isinstance(decoded, JsonEndpointsMsg):
             return "ua-endpoints"
-        if isinstance(decoded, JsonActionMetaDataMsg):
-            return "ua-action-metadata"
-        if isinstance(decoded, JsonActionResponderMsg):
-            return "ua-action-responder"
-        if isinstance(decoded, JsonActionNetworkMsg):
-            return (
-                "ua-action-response" if isinstance(decoded.Messages[0], JsonActionResponseMsg) else "ua-action-request"
-            )
         return MESSAGE_TYPE_DATA
 
     def decode(
@@ -670,9 +586,6 @@ class MqttJsonTransport:
         | JsonConnectionMsg
         | JsonApplicationMsg
         | JsonEndpointsMsg
-        | JsonActionNetworkMsg
-        | JsonActionMetaDataMsg
-        | JsonActionResponderMsg
         | None
     ):
         try:

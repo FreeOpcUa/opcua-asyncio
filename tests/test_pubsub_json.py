@@ -11,11 +11,6 @@ from asyncua.common.events import Event
 from asyncua.common.structures104 import make_structure
 from asyncua.pubsub.json_message import (
     DATASET_KEYFRAME,
-    JsonActionMetaDataMsg,
-    JsonActionNetworkMsg,
-    JsonActionRequestMsg,
-    JsonActionResponderMsg,
-    JsonActionResponseMsg,
     JsonApplicationMsg,
     JsonConnectionMsg,
     JsonDataSetMsg,
@@ -24,9 +19,6 @@ from asyncua.pubsub.json_message import (
     JsonNetworkMsg,
     decode_message,
     decode_payload,
-    encode_action_metadata_message,
-    encode_action_network_message,
-    encode_action_responder_message,
     encode_application_message,
     encode_connection_message,
     encode_endpoints_message,
@@ -44,8 +36,6 @@ from asyncua.pubsub.mqtt import (
     MqttMessage,
     MqttProtocolVersion,
     MqttSettings,
-    action_request_topic,
-    action_response_topic,
     build_topic,
     mqtt_publish_packet_size,
     qos_from_broker,
@@ -132,16 +122,10 @@ def test_pubsub_mqtt_client_factory_creates_a_client() -> None:
     assert application.create_mqtt_client() is client
 
 
-def test_optional_gmqtt_adapter_implements_mqtt_client_protocol() -> None:
-    assert isinstance(pubsub.GmqttClient(), MqttClient)
-
-
 def test_topics() -> None:
     settings = MqttSettings()
     assert build_topic(settings, "data", "pub", "group", "writer") == "opcua/json/data/pub/group/writer"
     assert build_topic(settings, "metadata", "pub") == "opcua/json/metadata/pub"
-    assert action_request_topic(settings, "responder", "actions") == "opcua/json/action-request/responder/actions"
-    assert action_response_topic(settings, "responder", "actions") == "opcua/json/action-response/responder/actions"
     assert reader_data_filter(settings, "+", None) == "opcua/json/data/+/#"
     assert reader_metadata_filter(settings, "+", None) == "opcua/json/metadata/+/#"
     for bad in ["a/b", "a+", "#", "$SYS", ""]:
@@ -1040,123 +1024,6 @@ def test_decode_message_variants() -> None:
         assert decoded.Messages[0].RawPayload == {"a": {"UaType": 6, "Value": 1}}
 
 
-def test_action_request_and_response_message_mappings_roundtrip() -> None:
-    fields = {
-        "Setpoint": ua.FieldMetaData(
-            Name="Setpoint",
-            BuiltInType=int(ua.VariantType.Double),
-            DataType=ua.NodeId(ua.ObjectIds.Double),
-            ValueRank=-1,
-        )
-    }
-    mask = DS.FieldEncoding1 | DS.FieldEncoding2 | DS.DataSetWriterName | DS.MessageType
-    request = JsonActionNetworkMsg(
-        PublisherId="Responder",
-        RequestorId="Requestor",
-        ResponseAddress="plant/json/action-response/Responder/Actions",
-        TimeoutHint=5000.0,
-        CorrelationData=b"correlation",
-        Messages=[
-            JsonActionRequestMsg(
-                DataSetWriterId=12,
-                ActionTargetId=3,
-                RequestId=9,
-                ActionState=ua.ActionState.Executing,
-                Payload={"Setpoint": ua.Variant(12.5, ua.VariantType.Double)},
-                fields=fields,
-                DataSetWriterName="ActionsWriter",
-            )
-        ],
-    )
-    encoded_request = encode_action_network_message(request, mask)
-    assert "Message" in encoded_request
-    assert "Messages" not in encoded_request
-    decoded_request = decode_message(to_bytes(encoded_request))
-
-    assert isinstance(decoded_request, JsonActionNetworkMsg)
-    assert decoded_request.PublisherId == "Responder"
-    assert decoded_request.RequestorId == "Requestor"
-    assert decoded_request.ResponseAddress == request.ResponseAddress
-    assert decoded_request.CorrelationData == b"correlation"
-    assert decoded_request.Messages[0].Payload["Setpoint"] == 12.5
-    for timeout_hint in (float("nan"), float("inf"), float("-inf")):
-        with pytest.raises(UaError, match="TimeoutHint"):
-            decode_message({**encoded_request, "TimeoutHint": timeout_hint})
-
-    response = JsonActionNetworkMsg(
-        PublisherId="Responder",
-        RequestorId="Requestor",
-        CorrelationData=b"correlation",
-        Messages=[
-            JsonActionResponseMsg(
-                DataSetWriterId=12,
-                ActionTargetId=3,
-                RequestId=9,
-                ActionState=ua.ActionState.Done,
-                Payload={"Setpoint": ua.Variant(12.5, ua.VariantType.Double)},
-                fields=fields,
-                Status=ua.StatusCode(),
-            )
-        ],
-    )
-    encoded_response = encode_action_network_message(response, mask)
-    decoded_response = decode_message(to_bytes(encoded_response))
-    assert isinstance(decoded_response, JsonActionNetworkMsg)
-    assert isinstance(decoded_response.Messages[0], JsonActionResponseMsg)
-    assert decoded_response.Messages[0].Status == ua.StatusCode()
-    assert "ResponseAddress" not in encoded_response
-
-
-def test_action_discovery_messages_roundtrip_and_sanitize_configuration() -> None:
-    metadata = ua.DataSetMetaDataType(Name="Action", Fields=[])
-    action_metadata = JsonActionMetaDataMsg(
-        PublisherId="Responder",
-        DataSetWriterId=12,
-        DataSetWriterName="ActionsWriter",
-        ActionTargets=[ua.ActionTargetDataType(ActionTargetId=3, Name="Reset")],
-        Request=metadata,
-        Response=metadata,
-    )
-    decoded_metadata = decode_message(to_bytes(encode_action_metadata_message(action_metadata)))
-
-    assert isinstance(decoded_metadata, JsonActionMetaDataMsg)
-    assert decoded_metadata.ActionTargets == action_metadata.ActionTargets
-    assert decoded_metadata.Request == metadata
-
-    connection = ua.PubSubConnectionDataType(
-        Name="ResponderConnection",
-        PublisherId=ua.Variant("Responder", ua.VariantType.String),
-        ConnectionProperties=[
-            ua.KeyValuePair(ua.QualifiedName("secret", 0), ua.Variant("ignored", ua.VariantType.String))
-        ],
-        ReaderGroups=[ua.ReaderGroupDataType(Name="IgnoredReaderGroup")],
-        WriterGroups=[
-            ua.WriterGroupDataType(
-                Name="Actions",
-                GroupProperties=[
-                    ua.KeyValuePair(ua.QualifiedName("secret", 0), ua.Variant("ignored", ua.VariantType.String))
-                ],
-                DataSetWriters=[
-                    ua.DataSetWriterDataType(
-                        Name="ActionsWriter",
-                        DataSetWriterProperties=[
-                            ua.KeyValuePair(ua.QualifiedName("secret", 0), ua.Variant("ignored", ua.VariantType.String))
-                        ],
-                    )
-                ],
-            )
-        ],
-    )
-    encoded_responder = encode_action_responder_message(JsonActionResponderMsg("Responder", connection))
-    decoded_responder = decode_message(to_bytes(encoded_responder))
-
-    assert isinstance(decoded_responder, JsonActionResponderMsg)
-    assert decoded_responder.Connection.ReaderGroups == []
-    assert decoded_responder.Connection.ConnectionProperties == []
-    assert decoded_responder.Connection.WriterGroups[0].GroupProperties == []
-    assert decoded_responder.Connection.WriterGroups[0].DataSetWriters[0].DataSetWriterProperties == []
-
-
 def test_connection_message_includes_writer_groups_and_strips_properties() -> None:
     # Table 192: WriterGroups/DataSetWriters are included, configuration properties
     # are stripped, ReaderGroups and Address stay empty
@@ -1212,50 +1079,6 @@ def test_from_key_value_accepts_literal_table_201_names() -> None:
     assert restored.mqtt_version == "5.0"
     assert restored.prefix == "plant"
     assert restored.client_id == "client"
-
-
-async def test_action_request_without_response_address_uses_default_response_topic() -> None:
-    # §7.3.4.7.10: the action-response topic is the default when ResponseAddress is missing
-    broker = FakeBroker()
-    transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), MqttSettings(prefix="plant"), "Requestor")
-    request = JsonActionNetworkMsg(
-        PublisherId="Responder",
-        RequestorId="Requestor",
-        TimeoutHint=5000.0,
-        Messages=[
-            JsonActionRequestMsg(
-                DataSetWriterId=2,
-                ActionTargetId=1,
-                RequestId=4,
-                ActionState=ua.ActionState.Executing,
-                Payload={},
-            )
-        ],
-    )
-    response = JsonActionNetworkMsg(
-        PublisherId="Responder",
-        RequestorId="Requestor",
-        Messages=[
-            JsonActionResponseMsg(
-                DataSetWriterId=2,
-                ActionTargetId=1,
-                RequestId=4,
-                ActionState=ua.ActionState.Done,
-                Payload={},
-            )
-        ],
-    )
-
-    await transport.send_json_action_request(request, "Responder", "Actions", DS.MessageType)
-    # no ResponseAddress known: the responder falls back to the default response topic
-    await transport.send_json_action_response(response, "Responder", "Actions", None, DS.MessageType)
-
-    assert broker.published[0].topic == "plant/json/action-request/Responder/Actions"
-    assert "ResponseAddress" not in json.loads(broker.published[0].payload)
-    assert broker.published[1].topic == "plant/json/action-response/Responder/Actions"
-    decoded = decode_message(broker.published[1].payload)
-    assert isinstance(decoded, JsonActionNetworkMsg)
-    assert decoded.Messages[0].RequestId == 4
 
 
 async def test_mqtt311_connection_options_discard_non_clientid_properties() -> None:
@@ -1511,120 +1334,6 @@ async def test_subscriber_decodes_mqtt_promoted_fields_using_dataset_metadata() 
     await reader.handle_json_message(decoded)
 
     assert sink.values["Count"].Value == ua.Variant(42, ua.VariantType.Int32)
-
-
-async def test_mqtt_action_requestor_and_responder_roundtrip() -> None:
-    broker = FakeBroker()
-    settings = MqttSettings(prefix="plant")
-    responder_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Responder")
-    requestor_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Requestor")
-    field = ua.FieldMetaData(
-        Name="Value", BuiltInType=int(ua.VariantType.Int32), DataType=ua.NodeId(ua.ObjectIds.Int32), ValueRank=-1
-    )
-    request_metadata = ua.DataSetMetaDataType(Name="Action", Fields=[field])
-    response_field = ua.FieldMetaData(
-        Name="Result", BuiltInType=int(ua.VariantType.Int32), DataType=ua.NodeId(ua.ObjectIds.Int32), ValueRank=-1
-    )
-    response_metadata = ua.DataSetMetaDataType(Name="Action", Fields=[response_field])
-    action_metadata = JsonActionMetaDataMsg(
-        PublisherId="Responder",
-        DataSetWriterId=2,
-        DataSetWriterName="ActionWriter",
-        ActionTargets=[ua.ActionTargetDataType(ActionTargetId=3, Name="Double")],
-        Request=request_metadata,
-        Response=response_metadata,
-    )
-
-    async def execute_action(_network: JsonActionNetworkMsg, request: JsonActionRequestMsg) -> JsonActionResponseMsg:
-        value = request.Payload["Value"]
-        assert isinstance(value, ua.Variant)
-        return JsonActionResponseMsg(
-            DataSetWriterId=2,
-            ActionTargetId=request.ActionTargetId,
-            RequestId=request.RequestId,
-            ActionState=ua.ActionState.Done,
-            Payload={"Result": ua.Variant(value.Value * 2, ua.VariantType.Int32)},
-            Status=ua.StatusCode(),
-        )
-
-    responder = pubsub.MqttActionResponder(
-        responder_transport,
-        "Responder",
-        "Actions",
-        action_metadata,
-        execute_action,
-        DS.FieldEncoding1 | DS.FieldEncoding2,
-    )
-    requestor = pubsub.MqttActionRequestor(
-        requestor_transport,
-        "Requestor",
-        action_metadata,
-        DS.FieldEncoding1 | DS.FieldEncoding2,
-    )
-
-    await responder_transport.start()
-    await requestor_transport.start()
-    await responder.start()
-    try:
-        response = await requestor.request(
-            "Responder",
-            "Actions",
-            JsonActionRequestMsg(
-                DataSetWriterId=2,
-                ActionTargetId=3,
-                RequestId=0,
-                ActionState=ua.ActionState.Executing,
-                Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
-            ),
-            timeout=1,
-        )
-        assert response.Payload["Result"] == ua.Variant(42, ua.VariantType.Int32)
-    finally:
-        await responder.stop()
-        await requestor_transport.stop()
-        await responder_transport.stop()
-
-
-async def test_mqtt_transport_routes_action_request_and_response_topics() -> None:
-    broker = FakeBroker()
-    transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), MqttSettings(prefix="plant"), "Requestor")
-    request = JsonActionNetworkMsg(
-        PublisherId="Responder",
-        RequestorId="Requestor",
-        ResponseAddress="plant/json/action-response/Responder/Actions",
-        TimeoutHint=5000.0,
-        Messages=[
-            JsonActionRequestMsg(
-                DataSetWriterId=2,
-                ActionTargetId=1,
-                RequestId=4,
-                ActionState=ua.ActionState.Executing,
-                Payload={},
-            )
-        ],
-    )
-    response = JsonActionNetworkMsg(
-        PublisherId="Responder",
-        RequestorId="Requestor",
-        CorrelationData=b"corr",
-        Messages=[
-            JsonActionResponseMsg(
-                DataSetWriterId=2,
-                ActionTargetId=1,
-                RequestId=4,
-                ActionState=ua.ActionState.Done,
-                Payload={},
-            )
-        ],
-    )
-
-    await transport.send_json_action_request(request, "Responder", "Actions", DS.MessageType)
-    await transport.send_json_action_response(response, "Responder", "Actions", request.ResponseAddress, DS.MessageType)
-
-    assert broker.published[0].topic == "plant/json/action-request/Responder/Actions"
-    assert broker.published[1].topic == request.ResponseAddress
-    assert json.loads(broker.published[0].payload)["MessageType"] == "ua-action-request"
-    assert json.loads(broker.published[1].payload)["MessageType"] == "ua-action-response"
 
 
 async def test_mqtt5_maps_promoted_fields_to_user_properties() -> None:

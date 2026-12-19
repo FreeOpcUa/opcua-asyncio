@@ -49,9 +49,6 @@ uasubscribe = "asyncua.tools:uasubscribe"
 uawrite = "asyncua.tools:uawrite"
 
 [project.optional-dependencies]
-mqtt = [
-  "gmqtt>=0.10,<0.11",
-]
 profile = [
   "pytest-profiling",
 ]
