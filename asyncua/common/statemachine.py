@@ -4,10 +4,10 @@ https://reference.opcfoundation.org/v104/Core/docs/Part10/4.2.1/
 Basic statemachines described in OPC UA Spec.:
 StateMachineType
 FiniteStateMachineType
-ExclusiveLimitStateMachineType - not implemented
-FileTransferStateMachineType - not implemented
-ProgramStateMachineType - not implemented
-ShelvedStateMachineType - not implemented
+ExclusiveLimitStateMachineType
+FileTransferStateMachineType
+ProgramStateMachineType
+ShelvedStateMachineType
 Relevant information:
 Overview - https://reference.opcfoundation.org/v104/Core/docs/Part10/5.2.3/#5.2.3.1
 States - https://reference.opcfoundation.org/v104/Core/docs/Part10/5.2.3/#5.2.3.2
@@ -31,10 +31,34 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 
+_EVENT_FIELDS = (
+    "Message",
+    "Severity",
+    "FromState",
+    "ToState",
+    "FromState/Id",
+    "ToState/Id",
+    "Transition",
+    "Transition/Id",
+)
+
+
+def _id_variant(value: Any) -> ua.Variant:
+    if isinstance(value, ua.NodeId):
+        return ua.Variant(value, ua.VariantType.NodeId)
+    if isinstance(value, str):
+        return ua.Variant(value, ua.VariantType.String)
+    raise ValueError(f"id must be a NodeId or a string, got {type(value).__name__}")
+
+
 def _event_variant(value: Any) -> ua.Variant:
     if isinstance(value, ua.Variant):
         return value
-    return ua.Variant.from_python(value)
+    if isinstance(value, ua.NodeId):
+        return ua.Variant(value, ua.VariantType.NodeId)
+    if isinstance(value, str):
+        return ua.Variant(value, ua.VariantType.String)
+    raise ValueError(f"event value must be a Variant, NodeId or string, got {type(value).__name__}")
 
 
 class TransitionGuard:
@@ -70,11 +94,9 @@ class State:
 
     def __init__(self, id: Any, name: str | None = None, number: int | None = None, node: Node | None = None) -> None:
         if id is not None:
-            self.id: Any = ua.Variant.from_python(id)
+            self.id: Any = _id_variant(id)
         else:
-            self.id = (
-                id  # in this case it needs to be added with add_state which takes the nodeid returen from add_state
-            )
+            self.id = id
         self.name = name
         self.number = number
         self.effectivedisplayname = ua.LocalizedText(name, "en-US")
@@ -106,7 +128,7 @@ class Transition:
         destination_state: State | None = None,
     ) -> None:
         if id is not None:
-            self.id: Any = ua.Variant.from_python(id)
+            self.id: Any = _id_variant(id)
         else:
             self.id = id
         self.name = name
@@ -355,9 +377,6 @@ class StateMachine:
                 if transition and transition_reference_snapshot:
                     await self._restore_transition_references(transition, transition_reference_snapshot)
                 raise
-            # The base StateMachineType requires a state change to be representable
-            # by an event.  The Server decides significance, but once a change is
-            # accepted it is significant here.
             if event_msg:
                 if isinstance(event_msg, str):
                     event_msg = ua.LocalizedText(event_msg, self.locale)
@@ -365,22 +384,22 @@ class StateMachine:
                     raise ValueError(
                         f"Statemachine: {self._name} -> event_msg: {event_msg} is not a instance of LocalizedText"
                     )
-                self._evgen.event.Message = event_msg
-            self._evgen.event.Severity = severity
-            self._evgen.event.ToState = ua.LocalizedText(state.name, self.locale)
-            self._evgen.event.FromState = ua.LocalizedText(from_state.name, self.locale)
-            if transition:
-                self._evgen.event.Transition = ua.LocalizedText(transition.name, self.locale)
-                setattr(
-                    self._evgen.event,
-                    "Transition/Id",
-                    _event_variant(transition.node.nodeid),
-                )
-            from_state_id = from_state.node.nodeid if from_state.node else from_state.id
-            to_state_id = state.node.nodeid if state.node else state.id
-            setattr(self._evgen.event, "FromState/Id", _event_variant(from_state_id))
-            setattr(self._evgen.event, "ToState/Id", _event_variant(to_state_id))
-            await self._evgen.trigger()
+                event = self._evgen.event
+                for field in _EVENT_FIELDS:
+                    if field in vars(event):
+                        setattr(event, field, None)
+                event.Message = event_msg
+                event.Severity = severity
+                event.ToState = ua.LocalizedText(state.name, self.locale)
+                event.FromState = ua.LocalizedText(from_state.name, self.locale)
+                if transition:
+                    event.Transition = ua.LocalizedText(transition.name, self.locale)
+                    setattr(event, "Transition/Id", _event_variant(transition.node.nodeid))
+                from_state_id = from_state.node.nodeid if from_state.node else from_state.id
+                to_state_id = state.node.nodeid if state.node else state.id
+                setattr(event, "FromState/Id", _event_variant(from_state_id))
+                setattr(event, "ToState/Id", _event_variant(to_state_id))
+                await self._evgen.trigger()
             self._current_state = state
 
     async def _snapshot_node(
@@ -1139,14 +1158,14 @@ class ProgramStateMachine(FiniteStateMachine):
         if current_state.name != "Halted":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
         from_name = current_state.name or "Unknown"
-        setattr(self._evgen.event, "IntermediateResult", ua.Variant.from_python("Starting"))
+        setattr(self._evgen.event, "IntermediateResult", ua.Variant("Starting", ua.VariantType.String))
         ready = self._states_by_name["Ready"]
         await self.change_state(
             ready,
             self._get_transition(current_state, ready),
             event_msg="Program starting",
         )
-        setattr(self._evgen.event, "IntermediateResult", ua.Variant.from_python("Running"))
+        setattr(self._evgen.event, "IntermediateResult", ua.Variant("Running", ua.VariantType.String))
         running = self._states_by_name["Running"]
         await self.change_state(
             running,
@@ -1160,7 +1179,7 @@ class ProgramStateMachine(FiniteStateMachine):
         current_state = await self.read_current_state()
         if current_state.name != "Running":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        setattr(self._evgen.event, "IntermediateResult", ua.Variant.from_python("Suspended"))
+        setattr(self._evgen.event, "IntermediateResult", ua.Variant("Suspended", ua.VariantType.String))
         suspended = self._states_by_name["Suspended"]
         await self.change_state(
             suspended,
@@ -1174,7 +1193,7 @@ class ProgramStateMachine(FiniteStateMachine):
         current_state = await self.read_current_state()
         if current_state.name != "Suspended":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        setattr(self._evgen.event, "IntermediateResult", ua.Variant.from_python("Running"))
+        setattr(self._evgen.event, "IntermediateResult", ua.Variant("Running", ua.VariantType.String))
         running = self._states_by_name["Running"]
         await self.change_state(
             running,
@@ -1189,7 +1208,7 @@ class ProgramStateMachine(FiniteStateMachine):
         if current_state.name not in ("Running", "Ready", "Suspended"):
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
         from_name = current_state.name or "Unknown"
-        setattr(self._evgen.event, "IntermediateResult", ua.Variant.from_python("Halted"))
+        setattr(self._evgen.event, "IntermediateResult", ua.Variant("Halted", ua.VariantType.String))
         halted = self._states_by_name["Halted"]
         await self.change_state(
             halted,
@@ -1203,7 +1222,7 @@ class ProgramStateMachine(FiniteStateMachine):
         current_state = await self.read_current_state()
         if current_state.name != "Halted":
             raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        setattr(self._evgen.event, "IntermediateResult", ua.Variant.from_python("Halted"))
+        setattr(self._evgen.event, "IntermediateResult", ua.Variant("Halted", ua.VariantType.String))
         self.execution_history.clear()
         self.intermediate_result = None
         return []

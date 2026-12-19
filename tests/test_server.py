@@ -1589,6 +1589,70 @@ async def test_statemachine_phase_three_transaction_rollback(server: Server) -> 
     assert (await machine.read_current_state()).name == "Idle"
 
 
+async def test_statemachine_change_state_event_delivery(server: Server) -> None:
+    idx = await server.register_namespace("http://test.statemachine.events")
+    machine = StateMachine(server, server.nodes.objects, idx, "EventMachine")
+    await machine.install(optionals=True)
+    idle = State("event-idle", "Idle", 0)
+    running = State("event-running", "Running", 1)
+    await machine.add_state(idle)
+    await machine.add_state(running)
+    transition = Transition("event-transition", "Start", 0, source_state=idle, destination_state=running)
+    await machine.add_transition(transition, optionals=True)
+
+    captured: list[dict] = []
+    evgen = machine._evgen
+    original_trigger = evgen.trigger
+    event_fields = (
+        "Message",
+        "Severity",
+        "FromState",
+        "ToState",
+        "Transition",
+        "Transition/Id",
+        "FromState/Id",
+        "ToState/Id",
+    )
+
+    async def spy_trigger(*args, **kwargs) -> None:
+        event = evgen.event
+        captured.append({name: getattr(event, name, None) for name in event_fields})
+        await original_trigger(*args, **kwargs)
+
+    evgen.trigger = spy_trigger
+    try:
+        await machine.change_state(idle)
+        assert captured == []
+
+        await machine.change_state(running, transition, event_msg="started")
+        assert len(captured) == 1
+        first = captured[0]
+        assert first["Message"].Text == "started"
+        assert first["FromState"].Text == "Idle"
+        assert first["ToState"].Text == "Running"
+        assert first["Transition"].Text == "Start"
+        assert first["Transition/Id"].Value == transition.node.nodeid
+        assert first["FromState/Id"].Value == idle.node.nodeid
+        assert first["ToState/Id"].Value == running.node.nodeid
+
+        await machine.change_state(idle, event_msg="stopped")
+        assert len(captured) == 2
+        second = captured[1]
+        assert second["Message"].Text == "stopped"
+        assert second["FromState"].Text == "Running"
+        assert second["ToState"].Text == "Idle"
+        assert second["Transition"] is None
+        assert second["Transition/Id"] is None
+        assert second["FromState/Id"].Value == running.node.nodeid
+        assert second["ToState/Id"].Value == idle.node.nodeid
+    finally:
+        evgen.trigger = original_trigger
+
+    event_filter = await server.get_event_filter([ua.NodeId(ua.ObjectIds.TransitionEventType)])
+    for event_field in machine._evgen.event.to_event_fields(event_filter.SelectClauses):
+        variant_to_binary(event_field)
+
+
 async def test_late_configuration_setter_raises():
     server = Server()
     server.set_endpoint(f"opc.tcp://127.0.0.1:{find_free_port()}")
