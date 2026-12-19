@@ -1453,6 +1453,13 @@ async def test_specialized_state_machines_phase_two(server: Server) -> None:
         "ApplyWrite": 4,
         "Error": 5,
     }
+    assert {name: state.id.Value for name, state in file_transfer._states_by_name.items()} == {
+        "Idle": ua.NodeId(15815, 0),
+        "ReadPrepare": ua.NodeId(15817, 0),
+        "ReadTransfer": ua.NodeId(15819, 0),
+        "ApplyWrite": ua.NodeId(15821, 0),
+        "Error": ua.NodeId(15823, 0),
+    }
     await file_transfer._state_machine_node.get_child_from_string("0:Reset")
     await file_transfer.generate_file_for_read(server.nodes.objects.nodeid)
     assert file_transfer._current_state.name == "ReadTransfer"

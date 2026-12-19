@@ -1005,24 +1005,27 @@ class FileTransferStateMachine(FiniteStateMachine):
         await self._link_method("Reset", self.reset)
 
     async def _initialize_states(self) -> None:
-        names = (
-            ("Idle", 1),
-            ("ReadPrepare", 2),
-            ("ReadTransfer", 3),
-            ("ApplyWrite", 4),
-            ("Error", 5),
+        states = (
+            ("Idle", 1, 15815),
+            ("ReadPrepare", 2, 15817),
+            ("ReadTransfer", 3, 15819),
+            ("ApplyWrite", 4, 15821),
+            ("Error", 5, 15823),
         )
-        for name, number in names:
+        for name, number, standard_nodeid in states:
+            state_id = ua.NodeId(standard_nodeid, 0)
             try:
                 node = await self._state_machine_node.get_child_from_string(f"0:{name}")
                 await (await node.get_child_from_string("0:StateNumber")).write_value(number, ua.VariantType.UInt32)
-                state = State(node.nodeid, name, number, node=node)
-                self._states[node.nodeid] = state
+                state = State(state_id, name, number, node=node)
+                self._states[state_id] = state
             except ua.UaStatusCodeError:
-                state = State(f"{name}-Id", name, number)
-                node = await self.add_state(state)
+                state = State(state_id, name, number)
+                await self.add_state(state)
             self._states_by_name[name] = state
-        await self.set_available_states([state.node.nodeid for state in self._states_by_name.values()])
+        await self.set_available_states(
+            [nodeid for state in self._states_by_name.values() if (nodeid := _state_nodeid(state)) is not None]
+        )
 
     async def _link_method(self, name: str, callback: Any) -> None:
         try:
