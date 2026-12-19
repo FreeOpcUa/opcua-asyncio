@@ -698,6 +698,7 @@ class JsonDecoder:
         variant_type: VariantType,
         data_type: NodeId,
         value_rank: int,
+        unwrap_datavalue: bool = False,
     ) -> Variant:
         if obj is None:
             return Variant()
@@ -730,9 +731,14 @@ class JsonDecoder:
 
         # A field value can be a bare value, a plain array or a Variant wrapper. Verbose and
         # raw encodings omit the UaType tag, so a dict with a Value/Body key is a wrapper too,
-        # unless the field is a structure that happens to own a Value or Body member.
+        # unless the field is a structure that happens to own a Value or Body member. When
+        # unwrap_datavalue is set the dict is a DataValue wrapper (the field mask carries a
+        # DataValue bit), so its Value/Body key is the variant body even for structures whose
+        # encoder output collapsed the variant into that key.
         is_wrapper = isinstance(obj, dict) and (
-            "UaType" in obj or "Type" in obj or (("Value" in obj or "Body" in obj) and not is_structure)
+            "UaType" in obj
+            or "Type" in obj
+            or (("Value" in obj or "Body" in obj) and (unwrap_datavalue or not is_structure))
         )
         if is_wrapper:
             type_value = obj.get("UaType", obj.get("Type"))

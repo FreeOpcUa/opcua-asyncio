@@ -536,6 +536,80 @@ def test_decode_payload_keeps_dimensions_of_datavalue_wrapper() -> None:
     assert decoded.Value == ua.Variant([[1, 2], [3, 4]], ua.VariantType.Int32, [2, 2], True)
 
 
+def test_datavalue_bit_unwraps_structure_fields_instead_of_defaulting_members() -> None:
+    # With a DataValue bit set the encoder collapses the variant into the DataValue
+    # wrapper's "Value" key. The decoder must unwrap that layer even for structure
+    # fields, otherwise the wrapper dict is decoded as the structure itself and the
+    # missing members silently become defaults (Range -> Range(0, 0)) or the decode
+    # fails outright (KeyValuePair).
+    range_field = ua.FieldMetaData(
+        Name="r",
+        BuiltInType=int(ua.VariantType.ExtensionObject),
+        DataType=ua.NodeId(ua.ObjectIds.Range),
+        ValueRank=-1,
+    )
+    decoded = decode_payload(
+        {"r": {"Value": {"Low": 1.5, "High": 2.5}, "Status": {"Code": 0x40000000}}},
+        [range_field],
+        field_mask=ua.DataSetFieldContentMask.StatusCode,
+    )["r"]
+    assert decoded.Value.Value == ua.Range(Low=1.5, High=2.5)
+    assert decoded.StatusCode == ua.StatusCode(0x40000000)
+
+    key_value_field = ua.FieldMetaData(
+        Name="kv",
+        BuiltInType=int(ua.VariantType.ExtensionObject),
+        DataType=ua.NodeId(ua.ObjectIds.KeyValuePair),
+        ValueRank=-1,
+    )
+    decoded_kv = decode_payload(
+        {
+            "kv": {
+                "Value": {
+                    "Key": {"Name": "setpoint", "NamespaceIndex": 0},
+                    "Value": {"UaType": 11, "Value": 12.5},
+                }
+            }
+        },
+        [key_value_field],
+        field_mask=ua.DataSetFieldContentMask.StatusCode,
+    )["kv"]
+    assert decoded_kv.Value.Value == ua.KeyValuePair(
+        Key=ua.QualifiedName("setpoint", 0),
+        Value=ua.Variant(12.5, ua.VariantType.Double),
+    )
+
+
+def test_datavalue_bit_structure_with_value_member_roundtrips_through_encoder(monkeypatch) -> None:
+    # A structure that owns a "Value" member must survive the DataValue-bit roundtrip:
+    # the outer "Value" is the DataValue layer, the inner one the structure member.
+    holder_id = ua.NodeId(50105, 2)
+    holder = make_structure(
+        holder_id,
+        "JsonValueHolderBit",
+        ua.StructureDefinition(
+            Fields=[ua.StructureField(Name="Value", DataType=ua.NodeId(ua.ObjectIds.Int32), IsOptional=False)]
+        ),
+    )["JsonValueHolderBit"]
+    monkeypatch.setitem(ua.extension_objects_by_datatype, holder_id, holder)
+    field = ua.FieldMetaData(
+        Name="Holder",
+        BuiltInType=int(ua.VariantType.ExtensionObject),
+        DataType=holder_id,
+        ValueRank=-1,
+    )
+    encoder = JsonEncoder(JsonContext(JsonEncoding.VERBOSE))
+    encoded = encoder.encode_field_datavalue(
+        ua.DataValue(ua.Variant(holder(Value=42), ua.VariantType.ExtensionObject)), field
+    )
+    assert encoded["Value"] == {"Value": 42}
+    decoded = decode_payload({"Holder": encoded}, [field], field_mask=ua.DataSetFieldContentMask.StatusCode)
+    assert decoded["Holder"].Value.Value == holder(Value=42)
+    # without the DataValue bit the bare structure encoding must stay intact
+    bare = decode_payload({"Holder": {"Value": 42}}, [field])
+    assert bare["Holder"].Value.Value == holder(Value=42)
+
+
 def test_decode_headerless_json_uses_reader_masks() -> None:
     message = JsonNetworkMsg(Messages=[_dataset_msg(DS.FieldEncoding1 | DS.FieldEncoding2)])
     encoded = encode_network_message(message, NW.SingleDataSetMessage)

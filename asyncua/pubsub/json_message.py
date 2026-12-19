@@ -613,6 +613,7 @@ def decode_payload(
             VariantType(meta.BuiltInType),
             meta.DataType,
             meta.ValueRank,
+            unwrap_datavalue=as_datavalue,
         )
         data_value = DataValue(variant)
         if as_datavalue:
