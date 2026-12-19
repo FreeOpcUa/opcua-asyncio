@@ -1428,21 +1428,22 @@ async def test_specialized_state_machines_phase_two(server: Server) -> None:
 
     exclusive = asyncua.ExclusiveLimitStateMachine(server, server.nodes.objects, idx, "TestExclusiveLimit")
     await exclusive.install(optionals=True)
-    assert set(exclusive._states_by_name) == {
-        "LowLowLimitExceeded",
-        "LowLimitExceeded",
-        "HighLimitExceeded",
-        "HighHighLimitExceeded",
-    }
+    assert set(exclusive._states_by_name) == {"LowLow", "Low", "High", "HighHigh"}
     assert {name: state.number for name, state in exclusive._states_by_name.items()} == {
-        "LowLowLimitExceeded": 4,
-        "LowLimitExceeded": 3,
-        "HighLimitExceeded": 2,
-        "HighHighLimitExceeded": 1,
+        "LowLow": 4,
+        "Low": 3,
+        "High": 2,
+        "HighHigh": 1,
+    }
+    assert {name: state.id.Value for name, state in exclusive._states_by_name.items()} == {
+        "LowLow": ua.NodeId(9335, 0),
+        "Low": ua.NodeId(9333, 0),
+        "High": ua.NodeId(9331, 0),
+        "HighHigh": ua.NodeId(9329, 0),
     }
     await exclusive.set_limits(-20, -10, 10, 20)
-    assert (await exclusive.set_value(15)).name == "HighLimitExceeded"
-    assert (await exclusive.set_value(-30)).name == "LowLowLimitExceeded"
+    assert (await exclusive.set_value(15)).name == "High"
+    assert (await exclusive.set_value(-30)).name == "LowLow"
 
     file_transfer = asyncua.FileTransferStateMachine(server, server.nodes.objects, idx, "TestFileTransfer")
     await file_transfer.install(optionals=True)

@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from asyncua import Node, Server, ua
 from asyncua.common.event_objects import ProgramTransitionEvent, TransitionEvent
@@ -819,6 +819,13 @@ class FiniteStateMachine(StateMachine):
 class ExclusiveLimitStateMachine(FiniteStateMachine):
     """Exclusive limit state machine for monotonic limit alarm ranges."""
 
+    _STANDARD_STATE_NODE_IDS: ClassVar[dict[str, int]] = {
+        "HighHigh": 9329,
+        "High": 9331,
+        "Low": 9333,
+        "LowLow": 9335,
+    }
+
     def __init__(
         self,
         server: Server | None = None,
@@ -840,74 +847,62 @@ class ExclusiveLimitStateMachine(FiniteStateMachine):
         await super().install(optionals)
         await self._initialize_states(
             {
-                "LowLowLimitExceeded": 4,
-                "LowLimitExceeded": 3,
-                "HighLimitExceeded": 2,
-                "HighHighLimitExceeded": 1,
+                "LowLow": 4,
+                "Low": 3,
+                "High": 2,
+                "HighHigh": 1,
             }
         )
-        await self.change_state(self._states_by_name["LowLimitExceeded"])
-        # The concrete type defines only adjacent limit transitions.  It is used
-        # as a sub-state machine by an active parent, so direct changes are
-        # controlled by the parent alarm state machine.
+        await self.change_state(self._states_by_name["Low"])
         self.transition_map = None
         await self._initialize_transition(
             "LowLowToLow",
             43,
-            self._states_by_name["LowLowLimitExceeded"],
-            self._states_by_name["LowLimitExceeded"],
+            self._states_by_name["LowLow"],
+            self._states_by_name["Low"],
             optionals,
         )
         await self._initialize_transition(
             "LowToLowLow",
             34,
-            self._states_by_name["LowLimitExceeded"],
-            self._states_by_name["LowLowLimitExceeded"],
+            self._states_by_name["Low"],
+            self._states_by_name["LowLow"],
             optionals,
         )
         await self._initialize_transition(
             "HighToHighHigh",
             21,
-            self._states_by_name["HighLimitExceeded"],
-            self._states_by_name["HighHighLimitExceeded"],
+            self._states_by_name["High"],
+            self._states_by_name["HighHigh"],
             optionals,
         )
         await self._initialize_transition(
             "HighHighToHigh",
             12,
-            self._states_by_name["HighHighLimitExceeded"],
-            self._states_by_name["HighLimitExceeded"],
+            self._states_by_name["HighHigh"],
+            self._states_by_name["High"],
             optionals,
         )
 
     async def _initialize_states(self, names: dict[str, int]) -> None:
-        address_names = {
-            "LowLowLimitExceeded": ("LowLow", "LowLowLimitExceeded"),
-            "LowLimitExceeded": ("Low", "LowLimitExceeded"),
-            "HighLimitExceeded": ("High", "HighLimitExceeded"),
-            "HighHighLimitExceeded": ("HighHigh", "HighHighLimitExceeded"),
-        }
-        for logical_name, number in names.items():
-            node = None
-            for candidate in address_names[logical_name]:
-                try:
-                    node = await self._state_machine_node.get_child_from_string(f"0:{candidate}")
-                    break
-                except ua.UaStatusCodeError:
-                    continue
-            if node is None:
-                state = State(f"{logical_name}-Id", logical_name, number)
-                node = await self.add_state(state)
-            else:
+        for name, number in names.items():
+            state_id = ua.NodeId(self._STANDARD_STATE_NODE_IDS[name], 0)
+            try:
+                node = await self._state_machine_node.get_child_from_string(f"0:{name}")
                 try:
                     state_number_node = await node.get_child_from_string("0:StateNumber")
                     await state_number_node.write_value(number, ua.VariantType.UInt32)
                 except ua.UaStatusCodeError:
                     pass
-                state = State(node.nodeid, logical_name, number, node=node)
-                self._states[node.nodeid] = state
-            self._states_by_name[logical_name] = state
-        await self.set_available_states([state.node.nodeid for state in self._states_by_name.values()])
+                state = State(state_id, name, number, node=node)
+                self._states[state_id] = state
+            except ua.UaStatusCodeError:
+                state = State(state_id, name, number)
+                await self.add_state(state)
+            self._states_by_name[name] = state
+        await self.set_available_states(
+            [nodeid for state in self._states_by_name.values() if (nodeid := _state_nodeid(state)) is not None]
+        )
 
     async def set_limits(
         self,
@@ -925,13 +920,13 @@ class ExclusiveLimitStateMachine(FiniteStateMachine):
 
     async def set_value(self, value: float) -> State:
         if value <= self.low_low_limit:
-            name = "LowLowLimitExceeded"
+            name = "LowLow"
         elif value <= self.low_limit:
-            name = "LowLimitExceeded"
+            name = "Low"
         elif value >= self.high_high_limit:
-            name = "HighHighLimitExceeded"
+            name = "HighHigh"
         elif value >= self.high_limit:
-            name = "HighLimitExceeded"
+            name = "High"
         else:
             return await self.read_current_state()
         state = self._states_by_name[name]
