@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     PublishRequestCallback = Callable[[int], PublishRequestData | None]
     DeleteCallback = Callable[[], Any]
 
+UserIdentity = tuple[str, str | bytes]
+
 
 class InternalSubscription:
     """
@@ -44,6 +46,7 @@ class InternalSubscription:
         max_queue_size: int = 10_000,
         publishing_enabled: bool = True,
         max_notifications_per_publish: int = 0,
+        user_identity: UserIdentity | None = None,
     ) -> None:
         """
         :param loop: Event loop instance
@@ -54,6 +57,8 @@ class InternalSubscription:
         :param request_callback: Callback for getting queued publish requests.
             If None, publishing will be done without waiting for a token and no
             acknowledging will be expected (for server internal subscriptions)
+        :param user_identity: Identity of the user of the owning session, None when it cannot be told apart
+            from other users.
         :param delete_callback: Optional callback to call when the subscription
             is stopped due to the publish count exceeding the
             RevisedLifetimeCount.
@@ -65,6 +70,7 @@ class InternalSubscription:
         self.monitored_item_srv = MonitoredItemService(self, aspace)
         self.delete_callback: DeleteCallback | None = delete_callback
         self.session_id: ua.NodeId = session_id
+        self.user_identity: UserIdentity | None = user_identity
         self._triggered_datachanges: dict[int, deque[ua.MonitoredItemNotification]] = {}
         self._triggered_events: dict[int, deque[ua.EventFieldList]] = {}
         self._triggered_statuschanges: list[ua.StatusCode] = []

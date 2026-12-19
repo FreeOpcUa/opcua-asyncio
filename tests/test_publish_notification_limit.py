@@ -66,14 +66,16 @@ async def test_modify_limit_and_disabled_publishing() -> None:
     assert len(sub._triggered_events[1]) == 3
     assert isinstance(response.NotificationMessage.NotificationData[0], ua.StatusChangeNotification)
     service.modify_subscription(
-        ua.ModifySubscriptionParameters(SubscriptionId=result.SubscriptionId, MaxNotificationsPerPublish=2)
+        ua.ModifySubscriptionParameters(SubscriptionId=result.SubscriptionId, MaxNotificationsPerPublish=2),
+        ua.NodeId(1),
     )
     sub._publishing_enabled = True
     response = sub._pop_publish_result()
     assert len(response.NotificationMessage.NotificationData[0].Events) == 2
     assert response.MoreNotifications
     service.modify_subscription(
-        ua.ModifySubscriptionParameters(SubscriptionId=result.SubscriptionId, MaxNotificationsPerPublish=0)
+        ua.ModifySubscriptionParameters(SubscriptionId=result.SubscriptionId, MaxNotificationsPerPublish=0),
+        ua.NodeId(1),
     )
     response = sub._pop_publish_result()
     assert len(response.NotificationMessage.NotificationData[0].Events) == 1
@@ -92,10 +94,11 @@ async def test_modify_subscription_applies_requested_interval_and_counts() -> No
             RequestedPublishingInterval=250,
             RequestedLifetimeCount=200,
             RequestedMaxKeepAliveCount=20,
-        )
+        ),
+        ua.NodeId(1),
     )
     data = service.subscriptions[created.SubscriptionId].data
-    await service.delete_subscriptions([created.SubscriptionId])
+    await service.delete_subscriptions([created.SubscriptionId], ua.NodeId(1))
     assert (modified.RevisedPublishingInterval, modified.RevisedLifetimeCount, modified.RevisedMaxKeepAliveCount) == (
         250,
         200,

@@ -344,7 +344,10 @@ class UaProcessor:
                 self._check_session_move(session)
             self._verify_client_signature(session, activate_session_params)
             activate_session_result = await session.activate_session(
-                activate_session_params, self._connection.security_policy.peer_certificate, require_same_user=moving
+                activate_session_params,
+                self._connection.security_policy.peer_certificate,
+                require_same_user=moving,
+                security_mode=self._connection.security_policy.Mode,
             )
             if self.session is not session:
                 self._attach_session(session)
@@ -587,7 +590,7 @@ class UaProcessor:
                     subscription_id = next(iter(self._publish_results_subs))
                     self._publish_results_subs.pop(subscription_id)
                     subscription = self.session.subscription_service.subscriptions.get(subscription_id)
-                    if subscription is None:
+                    if subscription is None or subscription.session_id != self.session.session_id:
                         # subscription is no longer active
                         continue
                     if await subscription.publish_results(requestdata):
@@ -611,7 +614,9 @@ class UaProcessor:
                 _logger.info("transfer subscriptions request (%s)", user)
                 transfer_subscriptions_params = struct_from_binary(ua.TransferSubscriptionsParameters, body)
                 transfer_subscriptions_results = await self.session.transfer_subscriptions(
-                    transfer_subscriptions_params, self.forward_publish_response
+                    transfer_subscriptions_params,
+                    self.forward_publish_response,
+                    request_callback=self.get_publish_request,
                 )
                 transfer_subscriptions_response = ua.TransferSubscriptionsResponse()
                 transfer_subscriptions_response.Parameters.Results = transfer_subscriptions_results
