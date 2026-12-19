@@ -1,14 +1,18 @@
 import asyncio
 from asyncio import TimeoutError
+from collections.abc import AsyncIterator
 from pathlib import Path
+from struct import pack
 
 import anyio
 import pytest
 
 from asyncua import CertProperties, Client, Server, ua
 from asyncua.crypto import security_policies, uacrypto
+from asyncua.crypto.permission_rules import User, UserRole
 from asyncua.crypto.security_policies import SECURITY_POLICY_TYPE_MAP, Decryptor, Verifier
 from asyncua.crypto.validator import CertificateValidator, CertificateValidatorOptions
+from asyncua.server.internal_server import InternalServer
 from asyncua.server.user_managers import CertificateUserManager
 
 from .conftest import find_free_port
@@ -605,3 +609,148 @@ async def test_none_channel_to_encrypt_only_server_survives_renewal(none_channel
     assert await clt.get_endpoints()
     with pytest.raises(ua.uaerrors.BadSecurityPolicyRejected):
         await clt.create_session()
+
+
+class PasswordUserManager:
+    def get_user(
+        self,
+        iserver: InternalServer,
+        username: str | None = None,
+        password: str | None = None,
+        certificate: bytes | None = None,
+    ) -> User | None:
+        if username == "admin" and password == "secret":
+            return User(role=UserRole.Admin, name="admin")
+        return None
+
+
+user_token_policies = [
+    security_policies.SecurityPolicyBasic256Sha256,
+    security_policies.SecurityPolicyAes128Sha256RsaOaep,
+    security_policies.SecurityPolicyAes256Sha256RsaPss,
+]
+
+
+@pytest.fixture()
+async def srv_crypto_password() -> AsyncIterator[Path]:
+    key, cert = srv_crypto_params[0]
+    srv = Server(user_manager=PasswordUserManager())
+    await srv.init()
+    srv.set_endpoint(uri_crypto)
+    await srv.load_certificate(cert)
+    await srv.load_private_key(key)
+    await srv.start()
+    yield cert
+    await srv.stop()
+
+
+async def password_client(policy: type[security_policies.SecurityPolicy], server_cert: Path) -> Client:
+    clt = Client(uri_crypto)
+    await clt.set_security(
+        policy,
+        peer_creds["certificate"],
+        peer_creds["private_key"],
+        None,
+        server_cert,
+        ua.MessageSecurityMode.SignAndEncrypt,
+    )
+    clt.set_user("admin")
+    clt.set_password("secret")
+    return clt
+
+
+def record_user_tokens(clt: Client) -> list[ua.UserNameIdentityToken]:
+    tokens: list[ua.UserNameIdentityToken] = []
+    add_user_auth = clt._add_user_auth
+
+    def recording_add_user_auth(
+        params: ua.ActivateSessionParameters, username: str | None, password: str | None
+    ) -> None:
+        add_user_auth(params, username, password)
+        tokens.append(params.UserIdentityToken)
+
+    clt._add_user_auth = recording_add_user_auth
+    return tokens
+
+
+def send_user_token(clt: Client, token: ua.UserNameIdentityToken) -> None:
+    def add_recorded_user_auth(
+        params: ua.ActivateSessionParameters, username: str | None, password: str | None
+    ) -> None:
+        params.UserIdentityToken = token
+
+    clt._add_user_auth = add_recorded_user_auth
+
+
+@pytest.mark.parametrize("policy", user_token_policies)
+async def test_encrypted_password_login(
+    srv_crypto_password: Path, policy: type[security_policies.SecurityPolicy]
+) -> None:
+    clt = await password_client(policy, srv_crypto_password)
+    tokens = record_user_tokens(clt)
+    async with clt:
+        assert tokens[0].EncryptionAlgorithm
+        assert await clt.nodes.objects.add_folder(2, f"Folder{policy.__name__}")
+        await clt.activate_session("admin", "secret")
+        assert await clt.nodes.objects.get_children()
+
+
+@pytest.mark.parametrize("policy", user_token_policies)
+async def test_encrypted_password_of_another_session_is_rejected(
+    srv_crypto_password: Path, policy: type[security_policies.SecurityPolicy]
+) -> None:
+    first = await password_client(policy, srv_crypto_password)
+    tokens = record_user_tokens(first)
+    async with first:
+        second = await password_client(policy, srv_crypto_password)
+        send_user_token(second, tokens[0])
+        with pytest.raises(ua.uaerrors.BadIdentityTokenInvalid):
+            await second.connect()
+        await second.disconnect()
+
+
+async def test_encrypted_password_is_rejected_when_sent_again_in_its_session(srv_crypto_password: Path) -> None:
+    clt = await password_client(security_policies.SecurityPolicyBasic256Sha256, srv_crypto_password)
+    tokens = record_user_tokens(clt)
+    async with clt:
+        send_user_token(clt, tokens[0])
+        with pytest.raises(ua.uaerrors.BadIdentityTokenInvalid):
+            await clt.activate_session("admin", "secret")
+
+
+def encrypted_user_token(srv: Server, secret: bytes) -> ua.UserNameIdentityToken:
+    public_key = srv.iserver.private_key.public_key()
+    password, algorithm = security_policies.encrypt_asymmetric(
+        public_key, secret, security_policies.SecurityPolicyBasic256Sha256.URI
+    )
+    return ua.UserNameIdentityToken(UserName="admin", Password=password, EncryptionAlgorithm=algorithm)
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        b"",
+        pack("<I", 6) + b"secret",
+        pack("<I", 38) + b"secret" + bytes(32),
+        pack("<I", 6) + b"secret" + b"\x01" * 32,
+        pack("<I", 70) + b"secret" + b"\x01" * 32,
+        pack("<I", 38) + b"secret" + b"\x01" * 32 + b"more",
+        pack("<i", -1),
+    ],
+)
+async def test_decrypt_user_token_rejects_a_secret_without_the_session_nonce(secret: bytes) -> None:
+    srv = Server(user_manager=PasswordUserManager())
+    await srv.load_private_key(srv_crypto_params[0][0])
+    session = srv.iserver.create_session("test")
+    session.nonce = b"\x01" * 32
+    with pytest.raises(ValueError):
+        srv.iserver.decrypt_user_token(session, encrypted_user_token(srv, secret))
+
+
+async def test_decrypt_user_token_returns_the_password_before_the_session_nonce() -> None:
+    srv = Server(user_manager=PasswordUserManager())
+    await srv.load_private_key(srv_crypto_params[0][0])
+    session = srv.iserver.create_session("test")
+    session.nonce = b"\x01" * 32
+    token = encrypted_user_token(srv, pack("<I", 38) + b"secret" + session.nonce)
+    assert srv.iserver.decrypt_user_token(session, token) == ("admin", "secret")

@@ -10,6 +10,7 @@ import logging
 from collections.abc import Callable
 from copy import copy
 from datetime import UTC, datetime, timedelta
+from hmac import compare_digest
 from pathlib import Path
 from struct import unpack_from
 from typing import Any
@@ -481,8 +482,16 @@ class InternalServer:
         else:
             self.logger.warning("Unknown password encoding %s", token.EncryptionAlgorithm)
             raise ValueError("Unknown password encoding")
-        length = unpack_from("<I", raw_pw)[0] - len(isession.nonce)
-        return user_name, raw_pw[4 : 4 + length].decode("utf-8")
+        return user_name, self._password_from_secret(raw_pw, isession.nonce).decode("utf-8")
+
+    @staticmethod
+    def _password_from_secret(secret: bytes, server_nonce: bytes) -> bytes:
+        if len(secret) < 4 or unpack_from("<I", secret)[0] != len(secret) - 4:
+            raise ValueError("Wrong length in encrypted password")
+        password_end = len(secret) - len(server_nonce)
+        if not server_nonce or password_end < 4 or not compare_digest(secret[password_end:], server_nonce):
+            raise ValueError("Encrypted password does not carry the server nonce of the session")
+        return secret[4:password_end]
 
     def verify_x509_token(self, isession: Any, token: ua.X509IdentityToken, signature: ua.SignatureData) -> bytes:
         """
