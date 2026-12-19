@@ -390,6 +390,9 @@ class Server:
                 set_security_policy([
                             ua.SecurityPolicyType.Basic256Sha256_SignAndEncrypt])
 
+        A client can still open a channel with SecurityPolicy None when NoSecurity is not in the list,
+        but only GetEndpoints and FindServers are answered on it.
+
         """
         self._check_not_started("set_security_policy")
         if permission_ruleset is not None and not isinstance(permission_ruleset, PermissionRuleset):

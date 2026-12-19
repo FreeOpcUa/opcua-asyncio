@@ -32,6 +32,14 @@ _SESSIONLESS_REQUESTS = frozenset(
     }
 )
 
+_DISCOVERY_REQUESTS = frozenset(
+    {
+        ua.ObjectIds.FindServersRequest_Encoding_DefaultBinary,
+        ua.ObjectIds.GetEndpointsRequest_Encoding_DefaultBinary,
+        ua.ObjectIds.CloseSecureChannelRequest_Encoding_DefaultBinary,
+    }
+)
+
 MIN_HELLO_BUFFER_SIZE = 8192
 
 
@@ -69,7 +77,8 @@ class UaProcessor:
         # rely on dict insertion order (therefore can't use set())
         self._publish_results_subs: dict[ua.IntegerId, Literal[True]] = {}
         self._limits = copy.deepcopy(limits)  # Copy limits because they get overriden
-        self._connection = SecureConnection(SecurityPolicyNone(), self._limits)
+        self._discovery_policy = SecurityPolicyNone()
+        self._connection = SecureConnection(self._discovery_policy, self._limits)
         self._closing: bool = False
         self._hello_received: bool = False
         self._session_watchdog_task: asyncio.Task[None] | None = None
@@ -108,6 +117,12 @@ class UaProcessor:
         response = ua.OpenSecureChannelResponse()
         response.Parameters = channel
         self.send_response(request.RequestHeader.RequestHandle, seqhdr, response, ua.MessageType.SecureOpen)
+
+    def _check_channel_allows(self, request_id: Any) -> None:
+        on_unconfigured_policy = self._connection.security_policy is self._discovery_policy
+        if on_unconfigured_policy and request_id not in _DISCOVERY_REQUESTS:
+            _logger.warning("Rejected request %s on a SecureChannel that only allows discovery", request_id)
+            raise ServiceError(ua.StatusCodes.BadSecurityPolicyRejected)
 
     def get_publish_request(self, subscription_id: ua.IntegerId) -> PublishRequestData | None:
         now = time.monotonic()
@@ -260,6 +275,7 @@ class UaProcessor:
         self, typeid: ua.NodeId, requesthdr: ua.RequestHeader, seqhdr: ua.SequenceHeader, body: Buffer
     ) -> bool:
         request_id = typeid.Identifier if typeid.NamespaceIndex == 0 else None
+        self._check_channel_allows(request_id)
         if request_id in _SESSIONLESS_REQUESTS:
             # The connection is first created without a user being attached, and then during activation the
             user = None
