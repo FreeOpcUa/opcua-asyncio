@@ -1337,45 +1337,52 @@ class ShelvedStateMachine(FiniteStateMachine):
             self._server.link_method(method, callback)
 
     async def _initialize_states(self) -> None:
-        names = (("Unshelved", 1), ("TimedShelved", 2), ("OneShotShelved", 3))
-        for name, number in names:
+        states = (
+            ("Unshelved", 1, 2930),
+            ("TimedShelved", 2, 2932),
+            ("OneShotShelved", 3, 2933),
+        )
+        for name, number, standard_nodeid in states:
+            state_id = ua.NodeId(standard_nodeid, 0)
             try:
                 node = await self._state_machine_node.get_child_from_string(f"0:{name}")
                 await (await node.get_child_from_string("0:StateNumber")).write_value(number, ua.VariantType.UInt32)
-                state = State(node.nodeid, name, number, node=node)
-                self._states[node.nodeid] = state
+                state = State(state_id, name, number, node=node)
+                self._states[state_id] = state
             except ua.UaStatusCodeError:
-                state = State(f"{name}-Id", name, number)
-                node = await self.add_state(state)
+                state = State(state_id, name, number)
+                await self.add_state(state)
             self._states_by_name[name] = state
-        await self.set_available_states([state.node.nodeid for state in self._states_by_name.values()])
+        await self.set_available_states(
+            [nodeid for state in self._states_by_name.values() if (nodeid := _state_nodeid(state)) is not None]
+        )
 
     async def unshelve(self, parent: ua.NodeId) -> list[Any]:
-        self._cancel_shelve_task()
-        if self._unshelve_time_node:
-            await self._unshelve_time_node.write_value(0.0, ua.VariantType.Double)
         unshelved = self._states_by_name["Unshelved"]
         from_state = await self.read_current_state()
         await self.change_state(unshelved, self._get_transition(from_state, unshelved))
-        return []
-
-    async def oneShotShelve(self, parent: ua.NodeId) -> list[Any]:
         self._cancel_shelve_task()
         if self._unshelve_time_node:
             await self._unshelve_time_node.write_value(0.0, ua.VariantType.Double)
+        return []
+
+    async def oneShotShelve(self, parent: ua.NodeId) -> list[Any]:
         one_shot = self._states_by_name["OneShotShelved"]
         from_state = await self.read_current_state()
         await self.change_state(one_shot, self._get_transition(from_state, one_shot))
+        self._cancel_shelve_task()
+        if self._unshelve_time_node:
+            await self._unshelve_time_node.write_value(0.0, ua.VariantType.Double)
         return []
 
     async def timedShelve(self, parent: ua.NodeId, *args: Any) -> list[Any]:
         duration_ms = None
         if args:
             duration_ms = args[0].Value if isinstance(args[0], ua.Variant) else args[0]
-        self._cancel_shelve_task()
         timed_shelved = self._states_by_name["TimedShelved"]
         from_state = await self.read_current_state()
         await self.change_state(timed_shelved, self._get_transition(from_state, timed_shelved))
+        self._cancel_shelve_task()
         if duration_ms is not None:
             duration_ms = max(0.0, float(duration_ms))
             if self._unshelve_time_node:

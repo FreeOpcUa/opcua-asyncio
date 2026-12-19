@@ -1472,6 +1472,11 @@ async def test_specialized_state_machines_phase_two(server: Server) -> None:
         "TimedShelved": 2,
         "OneShotShelved": 3,
     }
+    assert {name: state.id.Value for name, state in shelved._states_by_name.items()} == {
+        "Unshelved": ua.NodeId(2930, 0),
+        "TimedShelved": ua.NodeId(2932, 0),
+        "OneShotShelved": ua.NodeId(2933, 0),
+    }
     await shelved._state_machine_node.get_child_from_string("0:UnshelveTime")
     await shelved.oneShotShelve(server.nodes.objects.nodeid)
     assert shelved._current_state.name == "OneShotShelved"
@@ -1484,6 +1489,26 @@ async def test_specialized_state_machines_phase_two(server: Server) -> None:
     await shelved.oneShotShelve(server.nodes.objects.nodeid)
     await asyncio.sleep(0.08)
     assert shelved._current_state.name == "OneShotShelved"
+
+
+async def test_shelved_state_machine_rejected_timed_shelve_keeps_timer(server: Server) -> None:
+    idx = await server.register_namespace("http://test.shelved.statemachine.rejected")
+    shelved = asyncua.ShelvedStateMachine(server, server.nodes.objects, idx, "RejectedShelved")
+    await shelved.install(optionals=True)
+    await shelved.timedShelve(server.nodes.objects.nodeid, ua.Variant(100, ua.VariantType.UInt32))
+    assert shelved._current_state.name == "TimedShelved"
+    current_state = await shelved._state_machine_node.get_child_from_string("0:CurrentState")
+    current_state_id = await current_state.get_child_from_string("0:Id")
+    assert await current_state_id.read_value() == ua.NodeId(2932, 0)
+
+    with pytest.raises(ValueError, match="is not allowed"):
+        await shelved.timedShelve(server.nodes.objects.nodeid, ua.Variant(100, ua.VariantType.UInt32))
+    assert shelved._current_state.name == "TimedShelved"
+    assert shelved._shelve_task is not None
+    assert not shelved._shelve_task.done()
+
+    await asyncio.sleep(0.15)
+    assert shelved._current_state.name == "Unshelved"
 
 
 @pytest.mark.parametrize(
