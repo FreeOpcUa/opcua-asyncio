@@ -120,6 +120,21 @@ async def test_history_var_read_3_with_end(history_server):
     assert res[0].Value.Value == history_server.values[-1]
 
 
+async def test_history_var_read_with_end_inside_history(history_server):
+    """only end inside the stored range: nothing newer than end, reverse order"""
+    everything = await history_server.var.read_raw_history(None, None, 0)
+
+    def utc(ts: datetime) -> datetime:
+        return ts if ts.tzinfo else ts.replace(tzinfo=UTC)
+
+    end = utc(everything[10].SourceTimestamp)
+    res = await history_server.var.read_raw_history(None, end, 0)
+    assert 0 < len(res) < len(everything)
+    assert all(utc(dv.SourceTimestamp) <= end for dv in res)
+    assert res[0].Value.Value == everything[10].Value.Value
+    assert res[-1].Value.Value == history_server.values[0]
+
+
 async def test_history_read_of_variable_that_is_not_historized(history_server):
     var = await history_server.srv.nodes.objects.add_variable(2, "NotHistorized", 1.0)
     with pytest.raises(ua.uaerrors.BadHistoryOperationUnsupported):
