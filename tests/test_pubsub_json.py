@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from datetime import UTC, datetime
 from enum import IntEnum
 from unittest.mock import AsyncMock, Mock
@@ -437,6 +438,10 @@ def test_xml_element_roundtrip() -> None:
     encoded = JsonEncoder().encode_variant(value)
     assert encoded["Value"] == "<a/>"
     assert JsonDecoder().decode_variant(encoded) == value
+    # a plain str is accepted as the XML content instead of raising AttributeError
+    plain = ua.Variant("<a/>", ua.VariantType.XmlElement)
+    assert JsonEncoder().encode_variant(plain)["Value"] == "<a/>"
+    assert JsonDecoder().decode_variant(JsonEncoder().encode_variant(plain)) == value
     with pytest.raises(UaError):
         JsonDecoder().decode_variant({"UaType": int(ua.VariantType.XmlElement), "Value": 123})
 
@@ -1209,6 +1214,53 @@ async def test_json_writer_group_start_rejects_invalid_keepalive() -> None:
         await con.start()
 
 
+class _StopLoop(Exception):
+    pass
+
+
+async def _writer_group_delays(monkeypatch, fail: bool, cycles: int) -> list[float]:
+    """Run a WriterGroup loop whose publish outcome is patched, record the sleep delays"""
+    group = pubsub.WriterGroup(
+        ua.WriterGroupDataType(
+            Name="G",
+            PublishingInterval=ua.Duration(100),
+            MessageSettings=ua.JsonWriterGroupMessageDataType(),
+        )
+    )
+
+    async def generate(sender: Mock, ps: Mock, versions: dict[int, tuple[int, int]]) -> None:
+        if fail:
+            raise UaError("boom")
+
+    delays: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        delays.append(delay)
+        if len(delays) >= cycles:
+            raise _StopLoop()
+
+    with monkeypatch.context() as mp:
+        mp.setattr(group, "_generate_json", generate)
+        mp.setattr(asyncio, "sleep", fake_sleep)
+        with pytest.raises(_StopLoop):
+            await group.run(Mock(), Mock())
+    return delays
+
+
+async def test_writer_group_retries_at_the_publishing_interval(monkeypatch) -> None:
+    delays = await _writer_group_delays(monkeypatch, fail=False, cycles=3)
+
+    assert delays == [0.1, 0.1, 0.1]
+
+
+async def test_writer_group_backs_off_on_repeated_failures(monkeypatch) -> None:
+    # a persistent configuration error must not retry at the publish interval forever,
+    # the delay grows exponentially and is capped
+    delays = await _writer_group_delays(monkeypatch, fail=True, cycles=5)
+
+    assert delays == [0.1, 0.2, 0.4, 0.8, 1.6]
+
+
 def test_metadata_message_roundtrip() -> None:
     meta = ua.DataSetMetaDataType(Name="x", Fields=[ua.FieldMetaData(Name="a", BuiltInType=6, DataType=ua.NodeId(6))])
     msg = JsonMetaDataMsg("p", 7, "g", "w", meta)
@@ -1337,6 +1389,74 @@ async def test_headerless_reader_matches_wildcard_queue_filter_from_metadata() -
     # the custom data topic is not registered exactly, but matches the wildcard queue filter of the reader
     await broker.deliver(MqttMessage("custom/data/x", to_bytes({"Count": 42})))
     assert sink.values["Count"].Value == ua.Variant(42, ua.VariantType.Int32)
+
+
+async def test_headerless_reader_with_static_metadata_takes_writer_level_topic() -> None:
+    # a writer-level default topic carries the data of a single DataSetWriter (7.3.4.7.3),
+    # a reader with static metadata and a writer id takes it without any metadata message
+    broker = FakeBroker()
+    client = FakeMqttClient(broker)
+    sink = Sink()
+    field = ua.FieldMetaData(
+        Name="Count",
+        BuiltInType=int(ua.VariantType.Int32),
+        DataType=ua.NodeId(ua.ObjectIds.Int32),
+        ValueRank=-1,
+    )
+    meta = ua.DataSetMetaDataType(Name="D", Fields=[field])
+    reader = pubsub.DataSetReader.new_json(
+        ua.Variant("Pub", ua.VariantType.String),
+        ua.UInt16(1),
+        meta=pubsub.DataSetMeta(meta),
+        subscribed=sink,
+        network_mask=NW.SingleDataSetMessage,
+    )
+    connection = pubsub.PubSubConnection.mqtt_json("sub", "Sub", client)
+    settings = MqttSettings()
+    transport = pubsub.MqttJsonTransport(client, settings, "Sub")
+    await connection._subscribe_reader(transport, settings, "Pub", reader)
+
+    await broker.deliver(MqttMessage("opcua/json/data/Pub/G/W1", to_bytes({"Count": 42})))
+    assert sink.values["Count"].Value == ua.Variant(42, ua.VariantType.Int32)
+
+
+async def test_headerless_reader_drops_and_logs_unmapped_topics(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # without metadata the reader cannot tell writers apart on group-level or custom topics;
+    # it must drop them and say so in the log instead of failing silently
+    broker = FakeBroker()
+    client = FakeMqttClient(broker)
+    sink = Sink()
+    field = ua.FieldMetaData(
+        Name="Count",
+        BuiltInType=int(ua.VariantType.Int32),
+        DataType=ua.NodeId(ua.ObjectIds.Int32),
+        ValueRank=-1,
+    )
+    meta = ua.DataSetMetaDataType(Name="D", Fields=[field])
+    reader = pubsub.DataSetReader.new_json(
+        ua.Variant("Pub", ua.VariantType.String),
+        ua.UInt16(1),
+        meta=pubsub.DataSetMeta(meta),
+        subscribed=sink,
+        network_mask=NW.SingleDataSetMessage,
+    )
+    connection = pubsub.PubSubConnection.mqtt_json("sub", "Sub", client)
+    settings = MqttSettings()
+    transport = pubsub.MqttJsonTransport(client, settings, "Sub")
+    await connection._subscribe_reader(transport, settings, "Pub", reader)
+
+    with caplog.at_level(logging.WARNING):
+        # a group-level topic may mix several writers
+        await broker.deliver(MqttMessage("opcua/json/data/Pub/G", to_bytes({"Count": 1})))
+        # a topic below the writer level is not a single-writer topic either
+        await broker.deliver(MqttMessage("opcua/json/data/Pub/G/W1/extra", to_bytes({"Count": 2})))
+    assert "Count" not in sink.values
+    assert sum("headerless" in record.getMessage() for record in caplog.records) == 2
+    # the warning is logged once per topic, not per message
+    await broker.deliver(MqttMessage("opcua/json/data/Pub/G", to_bytes({"Count": 3})))
+    assert sum("headerless" in record.getMessage() for record in caplog.records) == 2
 
 
 @pytest.mark.parametrize("encoding", [JsonEncoding.COMPACT, JsonEncoding.VERBOSE])

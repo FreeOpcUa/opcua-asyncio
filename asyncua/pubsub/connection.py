@@ -425,6 +425,8 @@ class PubSubConnection(PubSubInformationModel):
         network_mask = reader._json_network_mask
         dataset_mask = reader._json_mask
         data_filter = reader_data_filter(settings, pubid, transport_settings)
+        data_type_base = build_topic(settings, TYPE_DATA, "_").rsplit("/", 1)[0]
+        unmapped_topics: set[str] = set()
 
         def headerless_writer_ids(topic: str) -> set[int]:
             """Writer ids known for a data topic when no DataSetMessageHeader is present.
@@ -441,6 +443,23 @@ class PubSubConnection(PubSubInformationModel):
                     matched |= writer_ids
             return matched
 
+        def writer_level_topic(topic: str) -> bool:
+            """True for a default data topic with a <PublisherId>/<WriterGroup>/<DataSetWriter> suffix.
+
+            Per OPC 10000-14 7.3.4.7.3 the DataSetWriter name is part of the topic only
+            when no QueueName is configured, so such a topic carries the data of exactly
+            one DataSetWriter.
+            """
+            if not topic.startswith(data_type_base + "/"):
+                return False
+            levels = topic[len(data_type_base) + 1 :].split("/")
+            if len(levels) != 3:
+                return False
+            publisher, group, writer = levels
+            if not group or not writer:
+                return False
+            return pubid == "+" or publisher == pubid
+
         async def on_data(message: MqttMessage) -> None:
             decoded = transport.decode(message, network_mask, dataset_mask, reader._cfg.DataSetFieldContentMask)
             if isinstance(decoded, JsonNetworkMsg):
@@ -456,10 +475,21 @@ class PubSubConnection(PubSubInformationModel):
                             return
                     elif len(writer_ids) == 1 and wanted_writer not in (0, next(iter(writer_ids))):
                         return
-                    elif not writer_ids and wanted_writer != 0 and data_filter != message.topic:
+                    elif not writer_ids and wanted_writer != 0:
                         # no metadata mapping: a writer-specific reader may only take the message
-                        # when its own subscription pins the exact topic
-                        return
+                        # when its own subscription pins the exact topic or the topic is a
+                        # writer-level default topic, both carry a single DataSetWriter
+                        if data_filter != message.topic and not writer_level_topic(message.topic):
+                            if message.topic not in unmapped_topics:
+                                unmapped_topics.add(message.topic)
+                                logger.warning(
+                                    "DataSetReader %s: dropping a headerless message on topic %s because no "
+                                    "metadata maps the topic to a DataSetWriter; publish metadata from the "
+                                    "writer (MetaDataUpdateTime) or pin the topic with the reader QueueName",
+                                    reader._cfg.Name,
+                                    message.topic,
+                                )
+                            return
                 await reader.handle_json_message(decoded)
 
         async def on_metadata(message: MqttMessage) -> None:

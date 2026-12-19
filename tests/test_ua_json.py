@@ -74,11 +74,41 @@ def test_diagnostic_info_decode_missing_fields_stay_unset() -> None:
     assert decoded.InnerDiagnosticInfo is None
 
 
+def test_diagnostic_info_encode_omits_sentinel_defaults() -> None:
+    # Table 38: the -1 sentinels and a Good InnerStatusCode are the type defaults
+    # and are not encoded
+    info = ua.DiagnosticInfo(
+        SymbolicId=-1,
+        NamespaceURI=-1,
+        Locale=-1,
+        LocalizedText=-1,
+        InnerStatusCode=ua.StatusCode(ua.StatusCodes.Good),
+    )
+
+    for encoding in (JsonEncoding.COMPACT, JsonEncoding.VERBOSE):
+        encoded = _encoder(encoding).encode_structure(info)
+
+        assert encoded == {}
+
+
+def test_diagnostic_info_uses_namespace_uri_json_key() -> None:
+    # Table 38 spells the JSON key "NamespaceUri"; the decoder accepts both spellings
+    info = ua.DiagnosticInfo(NamespaceURI=3, AdditionalInfo="x")
+
+    encoded = _encoder(JsonEncoding.COMPACT).encode_structure(info)
+
+    assert encoded == {"NamespaceUri": 3, "AdditionalInfo": "x"}
+    decoded = _decoder().decode_structure(ua.DiagnosticInfo, encoded)
+    assert decoded.NamespaceURI == 3
+    assert _decoder().decode_structure(ua.DiagnosticInfo, {"NamespaceURI": 4}).NamespaceURI == 4
+
+
 def test_expanded_nodeid_server_uri_form_keeps_raw_identifier() -> None:
-    # §5.1.12 Table 6 abnormal state: svu= keeps the remainder as a String identifier
+    # 5.4.2.11 second abnormal state: svu= cannot be mapped to a ServerIndex, the
+    # whole string becomes the String identifier so nodes of different servers do not collide
     decoded = _decoder().decode_expanded_nodeid("svu=http://srv.example/x;i=5")
 
-    assert decoded.Identifier == "i=5"
+    assert decoded.Identifier == "svu=http://srv.example/x;i=5"
     assert decoded.NodeIdType is ua.NodeIdType.String
     assert decoded.NamespaceIndex == 0
     assert decoded.ServerIndex == 0
@@ -107,9 +137,35 @@ def test_nested_arrays_decode_into_flat_value_with_dimensions() -> None:
     assert decoded.is_array
 
 
+def test_non_reversible_multidimensional_variant_encodes_nested_values() -> None:
+    # the binary decoder stores multidimensional values nested; the NonReversible
+    # encoder must flatten them before building the nested JSON arrays
+    variant = ua.Variant([[1, 2], [3, 4]], ua.VariantType.Int32, [2, 2], True)
+
+    encoded = _encoder(JsonEncoding.NON_REVERSIBLE).encode_variant(variant)
+
+    assert encoded == [[1, 2], [3, 4]]
+
+
+def test_missing_nested_structure_does_not_use_python_default_factory() -> None:
+    # a missing nested structure decodes from the empty object, the BuildInfo.BuildDate
+    # default factory must not inject datetime.now()
+    for encoding in (JsonEncoding.COMPACT, JsonEncoding.VERBOSE):
+        decoded = _decoder(encoding).decode_structure(ua.ServerStatusDataType, {})
+
+        assert decoded.BuildInfo.BuildDate is None
+        assert decoded.StartTime is None
+        assert decoded.ShutdownReason == ua.LocalizedText()
+
+
 @dataclass
 class MatrixStructure:
     Items: "list[ua.Int32]" = field(default_factory=list)
+
+
+@dataclass
+class StateMatrixStructure:
+    Items: "list[ua.ServerState]" = field(default_factory=list)
 
 
 def test_multidimensional_array_field_uses_table_44_layout() -> None:
@@ -119,8 +175,34 @@ def test_multidimensional_array_field_uses_table_44_layout() -> None:
     encoded = _encoder(JsonEncoding.COMPACT).encode_structure(value)
 
     assert encoded == {"Items": {"Array": [1, 2, 3, 4], "Dimensions": [2, 2]}}
+    # the decode produces the nested lists of the binary decoder, not the flat value
     decoded = _decoder().decode_structure(MatrixStructure, encoded)
-    assert decoded.Items == [1, 2, 3, 4]
+    assert decoded.Items == [[1, 2], [3, 4]]
+
+
+def test_multidimensional_array_field_decodes_nested_lists_for_bare_arrays() -> None:
+    decoded = _decoder().decode_structure(MatrixStructure, {"Items": [[1, 2], [3, 4]]})
+
+    assert decoded.Items == [[1, 2], [3, 4]]
+
+
+def test_multidimensional_array_field_rejects_ragged_nested_arrays() -> None:
+    # _reshape would pad ragged input with empty lists, the decoder must reject it instead
+    with pytest.raises(UaError):
+        _decoder().decode_structure(MatrixStructure, {"Items": [[1, 2], [3]]})
+
+
+def test_multidimensional_array_field_decodes_items() -> None:
+    # nested and Table 44 arrays are item-decoded like flat arrays (here: enum strings)
+    structure = StateMatrixStructure(Items=[[ua.ServerState.Running]])
+
+    decoded = _decoder().decode_structure(StateMatrixStructure, {"Items": {"Array": ["Running_0", 0], "Dimensions": [1, 2]}})
+    assert decoded.Items == [[ua.ServerState.Running, ua.ServerState(0)]]
+    decoded = _decoder().decode_structure(StateMatrixStructure, {"Items": [["Running_0", 0]]})
+    assert decoded.Items == [[ua.ServerState.Running, ua.ServerState(0)]]
+    assert _encoder(JsonEncoding.COMPACT).encode_structure(structure) == {
+        "Items": {"Array": [0], "Dimensions": [1, 1]}
+    }
 
 
 def test_multidimensional_array_dimension_mismatch_raises_ua_error() -> None:

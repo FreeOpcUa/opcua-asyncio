@@ -818,6 +818,7 @@ class WriterGroup(PubSubInformationModel):
             msg_cfg = self.get_msg_cfg()
             versions: dict[int, tuple[int, int]] = {}
             failed = False
+            consecutive_failures = 0
             while 1:
                 try:
                     if isinstance(msg_cfg, JsonWriterGroupMessageDataType):
@@ -828,14 +829,21 @@ class WriterGroup(PubSubInformationModel):
                     if not failed:
                         logging.exception("WriterGroup %s failed to publish", self._cfg.Name)
                     failed = True
+                    consecutive_failures += 1
                     await self._set_state(PubSubState.Error)
                 else:
                     if failed:
                         logging.info("WriterGroup %s recovered", self._cfg.Name)
                     failed = False
+                    consecutive_failures = 0
                     if await self.get_state() == PubSubState.Error:
                         await self._set_state(PubSubState.Operational)
-                await asyncio.sleep(self._cfg.PublishingInterval / 1000)
+                delay = self._cfg.PublishingInterval / 1000
+                if consecutive_failures:
+                    # repeated failures back off exponentially, capped at 30 s, so a
+                    # persistent configuration error does not retry at the publish interval
+                    delay = min(max(delay, 0.1) * 2 ** min(consecutive_failures - 1, 8), 30.0)
+                await asyncio.sleep(delay)
             await self._set_state(PubSubState.Disabled)
         except Exception:
             await self._set_state(PubSubState.Error)
