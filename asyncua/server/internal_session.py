@@ -18,6 +18,7 @@ from ..common.utils import ServiceError, create_nonce
 from ..crypto.uacrypto import x509
 from .address_space import AddressSpace
 from .browse_continuation import BrowseContinuationPoints
+from .internal_subscription import UserIdentity
 from .subscription_service import SubscriptionService
 
 if TYPE_CHECKING:
@@ -62,6 +63,8 @@ class InternalSession(AbstractSession):
         self.name: str = name
         self.user: User = user
         self.nonce: bytes = b""
+        self.client_application_uri: str | None = None
+        self.user_identity: UserIdentity | None = None
         self._browse_continuation_points = BrowseContinuationPoints()
         self.state = SessionState.Created
         self.session_id = ua.NodeId(self._counter)
@@ -106,6 +109,7 @@ class InternalSession(AbstractSession):
         result.RevisedSessionTimeout = revised_ms
         result.MaxRequestMessageSize = 65536
         self.session_timeout = result.RevisedSessionTimeout / 1000
+        self.client_application_uri = params.ClientDescription.ApplicationUri
 
         if self.iserver.certificate_validator and params.ClientCertificate:
             await self.iserver.certificate_validator(
@@ -164,11 +168,24 @@ class InternalSession(AbstractSession):
         except Exception:
             self.logger.exception("Session timeout watchdog crashed")
 
+    def _identify_user(
+        self, id_token: ua.UserIdentityToken | ua.ExtensionObject, security_mode: ua.MessageSecurityMode
+    ) -> UserIdentity | None:
+        if isinstance(id_token, ua.UserNameIdentityToken) and id_token.UserName:
+            return ("UserName", id_token.UserName)
+        if isinstance(id_token, ua.X509IdentityToken) and id_token.CertificateData:
+            return ("X509", id_token.CertificateData)
+        signed_channel = security_mode in (ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt)
+        if isinstance(id_token, ua.AnonymousIdentityToken) and signed_channel and self.client_application_uri:
+            return ("Anonymous", self.client_application_uri)
+        return None
+
     async def activate_session(
         self,
         params: ua.ActivateSessionParameters,
         peer_certificate: bytes | None,
         require_same_user: bool = False,
+        security_mode: ua.MessageSecurityMode = ua.MessageSecurityMode.None_,
     ) -> ua.ActivateSessionResult:
         self.logger.info("activate session")
         result = ua.ActivateSessionResult()
@@ -213,6 +230,8 @@ class InternalSession(AbstractSession):
                 self.logger.warning("Rejected moving session %s to a new channel with a different user", self.name)
                 raise ServiceError(ua.StatusCodes.BadIdentityTokenRejected)
             self.user = user
+        self.user_identity = self._identify_user(id_token, security_mode)
+        self.subscription_service.set_user_identity(self.session_id, self.user_identity)
         self.nonce = create_nonce(32)
         result.ServerNonce = self.nonce
         self.state = SessionState.Activated
@@ -305,7 +324,7 @@ class InternalSession(AbstractSession):
         request_callback: Callable[..., Any] | None = None,
     ) -> ua.CreateSubscriptionResult:
         result = await self.subscription_service.create_subscription(
-            params, callback, self.session_id, request_callback=request_callback
+            params, callback, self.session_id, request_callback=request_callback, user_identity=self.user_identity
         )
         return result
 
@@ -314,7 +333,9 @@ class InternalSession(AbstractSession):
     ) -> list[ua.MonitoredItemCreateResult]:
         """Returns Future"""
         subscription_result = await self.subscription_service.create_monitored_items(
-            params, lambda readvalue: self.iserver.attribute_service.read_denial(readvalue, self.user)
+            params,
+            self.session_id,
+            lambda readvalue: self.iserver.attribute_service.read_denial(readvalue, self.user),
         )
         await self.iserver.callback_service.dispatch(
             CallbackType.ItemSubscriptionCreated, ServerItemCallback(params, subscription_result, None, self.external)
@@ -324,27 +345,27 @@ class InternalSession(AbstractSession):
     async def modify_monitored_items(
         self, params: ua.ModifyMonitoredItemsParameters
     ) -> list[ua.MonitoredItemModifyResult]:
-        subscription_result = self.subscription_service.modify_monitored_items(params)
+        subscription_result = self.subscription_service.modify_monitored_items(params, self.session_id)
         await self.iserver.callback_service.dispatch(
             CallbackType.ItemSubscriptionModified, ServerItemCallback(params, subscription_result, None, self.external)
         )
         return subscription_result
 
     async def set_monitoring_mode(self, params: ua.SetMonitoringModeParameters) -> list[ua.StatusCode]:
-        return await self.subscription_service.set_monitoring_mode(params)
+        return await self.subscription_service.set_monitoring_mode(params, self.session_id)
 
     async def set_publishing_mode(self, params: ua.SetPublishingModeParameters) -> list[ua.StatusCode]:
-        return await self.subscription_service.set_publishing_mode(params)
+        return await self.subscription_service.set_publishing_mode(params, self.session_id)
 
     def republish(self, params: ua.RepublishParameters) -> ua.NotificationMessage:
-        return self.subscription_service.republish(params)
+        return self.subscription_service.republish(params, self.session_id)
 
     async def delete_subscriptions(self, ids: list[int]) -> list[ua.StatusCode]:
-        return await self.subscription_service.delete_subscriptions(ids)
+        return await self.subscription_service.delete_subscriptions(ids, self.session_id)
 
     async def delete_monitored_items(self, params: ua.DeleteMonitoredItemsParameters) -> list[ua.StatusCode]:
         # This is an async method, dues to symmetry with client code
-        subscription_result = self.subscription_service.delete_monitored_items(params)
+        subscription_result = self.subscription_service.delete_monitored_items(params, self.session_id)
         await self.iserver.callback_service.dispatch(
             CallbackType.ItemSubscriptionDeleted, ServerItemCallback(params, subscription_result, None, self.external)
         )
@@ -352,12 +373,12 @@ class InternalSession(AbstractSession):
         return subscription_result
 
     def publish(self, acks: Iterable[ua.SubscriptionAcknowledgement] | None = None) -> tuple[int, list[ua.StatusCode]]:
-        return self.subscription_service.publish(acks or [])
+        return self.subscription_service.publish(acks or [], self.session_id)
 
     def modify_subscription(self, params: ua.ModifySubscriptionParameters) -> ua.ModifySubscriptionResult:
         # Sync because the underlying service is sync; the client-side UaSession
         # is async (RPC). Not part of AbstractSession because the shapes diverge.
-        return self.subscription_service.modify_subscription(params)
+        return self.subscription_service.modify_subscription(params, self.session_id)
 
     # The server-side override takes an extra `callback` (the per-connection
     # publish-response callback owned by the UaProcessor handling the transfer
@@ -365,6 +386,11 @@ class InternalSession(AbstractSession):
     # to the new connection's socket. The client-side override has no such
     # need, hence the signature divergence.
     async def transfer_subscriptions(  # type: ignore[override]
-        self, params: ua.TransferSubscriptionsParameters, callback: Callable[..., Any]
+        self,
+        params: ua.TransferSubscriptionsParameters,
+        callback: Callable[..., Any],
+        request_callback: Callable[..., Any] | None = None,
     ) -> list[ua.TransferResult]:
-        return await self.subscription_service.transfer_subscriptions(params, self.session_id, callback)
+        return await self.subscription_service.transfer_subscriptions(
+            params, self.session_id, callback, request_callback=request_callback, user_identity=self.user_identity
+        )
