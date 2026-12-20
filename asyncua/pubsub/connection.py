@@ -288,9 +288,8 @@ class PubSubConnection(PubSubInformationModel):
             if isinstance(msg_cfg, JsonWriterGroupMessageDataType) != is_json:
                 raise UaError("WriterGroup message encoding does not match the connection transport")
             if isinstance(msg_cfg, JsonWriterGroupMessageDataType):
-                # 5.4.3.4.2: validate the keep-alive pairing at start-up, so a bad
-                # configuration fails start() visibly instead of killing the writer task
                 WriterGroup._validate_keepalive(group._cfg.PublishingInterval, group._cfg.KeepAliveTime)
+                WriterGroup._validate_qos_override(group._writer)
         for reader_group in self._reader_groups:
             for reader in reader_group._reader:
                 message_settings = reader._cfg.MessageSettings
@@ -425,7 +424,6 @@ class PubSubConnection(PubSubInformationModel):
         network_mask = reader._json_network_mask
         dataset_mask = reader._json_mask
         data_filter = reader_data_filter(settings, pubid, transport_settings)
-        data_type_base = build_topic(settings, TYPE_DATA, "_").rsplit("/", 1)[0]
         unmapped_topics: set[str] = set()
 
         def headerless_writer_ids(topic: str) -> set[int]:
@@ -443,23 +441,6 @@ class PubSubConnection(PubSubInformationModel):
                     matched |= writer_ids
             return matched
 
-        def writer_level_topic(topic: str) -> bool:
-            """True for a default data topic with a <PublisherId>/<WriterGroup>/<DataSetWriter> suffix.
-
-            Per OPC 10000-14 7.3.4.7.3 the DataSetWriter name is part of the topic only
-            when no QueueName is configured, so such a topic carries the data of exactly
-            one DataSetWriter.
-            """
-            if not topic.startswith(data_type_base + "/"):
-                return False
-            levels = topic[len(data_type_base) + 1 :].split("/")
-            if len(levels) != 3:
-                return False
-            publisher, group, writer = levels
-            if not group or not writer:
-                return False
-            return pubid == "+" or publisher == pubid
-
         async def on_data(message: MqttMessage) -> None:
             decoded = transport.decode(message, network_mask, dataset_mask, reader._cfg.DataSetFieldContentMask)
             if isinstance(decoded, JsonNetworkMsg):
@@ -470,16 +451,12 @@ class PubSubConnection(PubSubInformationModel):
                     wanted_writer = reader._cfg.DataSetWriterId
                     writer_ids = headerless_writer_ids(message.topic)
                     if len(writer_ids) > 1:
-                        # metadata shows the topic mixes several writers, only a wildcard reader may take it
                         if wanted_writer != 0:
                             return
                     elif len(writer_ids) == 1 and wanted_writer not in (0, next(iter(writer_ids))):
                         return
                     elif not writer_ids and wanted_writer != 0:
-                        # no metadata mapping: a writer-specific reader may only take the message
-                        # when its own subscription pins the exact topic or the topic is a
-                        # writer-level default topic, both carry a single DataSetWriter
-                        if data_filter != message.topic and not writer_level_topic(message.topic):
+                        if data_filter != message.topic:
                             if message.topic not in unmapped_topics:
                                 unmapped_topics.add(message.topic)
                                 logger.warning(
@@ -519,7 +496,6 @@ class PubSubConnection(PubSubInformationModel):
                     await reader.handle_json_metadata(decoded)
 
         meta_filter = reader_metadata_filter(settings, pubid, transport_settings)
-        # §7.3.4.5: NotSpecified falls back to the connection default QoS
         requested_qos = getattr(transport_settings, "RequestedDeliveryGuarantee", None)
         qos = qos_from_broker(requested_qos, settings.qos)
         for topic_filter, handler in ((meta_filter, on_metadata), (data_filter, on_data)):
@@ -571,8 +547,6 @@ class PubSubConnection(PubSubInformationModel):
                 self._writer_tasks = None
             await self._stop_mqtt()
         finally:
-            # the socket and the state must be cleaned up even when a stop step raises,
-            # otherwise the connection leaks its transport and stays Operational
             if self._transport is not None:
                 self._transport.close()
                 self._transport = None

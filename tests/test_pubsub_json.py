@@ -274,15 +274,12 @@ def test_json_qos_configuration_is_validated() -> None:
 
 
 def test_qos_override_without_queue_name_is_rejected_and_not_specified_inherits() -> None:
-    # §7.3.4.5: NotSpecified inherits the connection default QoS
     reader = pubsub.DataSetReader.new_json(
         ua.Variant("pub", ua.VariantType.String),
         ua.UInt16(1),
         qos=ua.BrokerTransportQualityOfService.NotSpecified,
     )
     assert reader._cfg.TransportSettings.RequestedDeliveryGuarantee == ua.BrokerTransportQualityOfService.NotSpecified
-    # 6.4.2.5.4: overriding the WriterGroup QoS is only valid if the DataSetWriter
-    # also overrides the QueueName
     with pytest.raises(UaError, match="QueueName"):
         pubsub.DataSetWriter.new_json(
             "W",
@@ -386,8 +383,6 @@ def test_metadata_structure_roundtrip() -> None:
 
 @pytest.mark.parametrize("encoding", [JsonEncoding.COMPACT, JsonEncoding.VERBOSE])
 def test_empty_notification_structures_round_trip(encoding) -> None:
-    # the encoder writes {} / null for empty DataValue, Variant and QualifiedName fields
-    # and these must decode back to the empty UA value
     context = JsonContext(encoding)
     for value in (ua.MonitoredItemNotification(), ua.KeyValuePair()):
         encoded = JsonEncoder(context).encode_structure(value)
@@ -396,7 +391,6 @@ def test_empty_notification_structures_round_trip(encoding) -> None:
 
 @pytest.mark.parametrize("encoding", [JsonEncoding.COMPACT, JsonEncoding.VERBOSE])
 def test_missing_datetime_field_decodes_to_none(encoding) -> None:
-    # a missing DateTime is the null value, not the datetime.now() of the constructor
     decoded = JsonDecoder(JsonContext(encoding)).decode_structure(ua.JsonDataSetMessage, {})
     assert decoded.Timestamp is None
 
@@ -438,7 +432,6 @@ def test_xml_element_roundtrip() -> None:
     encoded = JsonEncoder().encode_variant(value)
     assert encoded["Value"] == "<a/>"
     assert JsonDecoder().decode_variant(encoded) == value
-    # a plain str is accepted as the XML content instead of raising AttributeError
     plain = ua.Variant("<a/>", ua.VariantType.XmlElement)
     assert JsonEncoder().encode_variant(plain)["Value"] == "<a/>"
     assert JsonDecoder().decode_variant(JsonEncoder().encode_variant(plain)) == value
@@ -519,8 +512,6 @@ def test_dataset_payload_uses_metadata_type_and_field_mask(monkeypatch) -> None:
 
 
 def test_decode_field_value_accepts_untyped_variant_wrapper() -> None:
-    # Verbose encoding of DataValue fields omits the UaType tag, so the decoder must
-    # recognize a {"Value": ...} wrapper without a type tag
     decoder = JsonDecoder(JsonContext(JsonEncoding.VERBOSE))
     scalar = decoder.decode_field_value({"Value": 42}, ua.VariantType.Int32, ua.NodeId(ua.ObjectIds.Int32), -1)
     assert scalar == ua.Variant(42, ua.VariantType.Int32)
@@ -550,11 +541,6 @@ def test_decode_payload_keeps_dimensions_of_datavalue_wrapper() -> None:
 
 
 def test_datavalue_bit_unwraps_structure_fields_instead_of_defaulting_members() -> None:
-    # With a DataValue bit set the encoder collapses the variant into the DataValue
-    # wrapper's "Value" key. The decoder must unwrap that layer even for structure
-    # fields, otherwise the wrapper dict is decoded as the structure itself and the
-    # missing members silently become defaults (Range -> Range(0, 0)) or the decode
-    # fails outright (KeyValuePair).
     range_field = ua.FieldMetaData(
         Name="r",
         BuiltInType=int(ua.VariantType.ExtensionObject),
@@ -594,8 +580,6 @@ def test_datavalue_bit_unwraps_structure_fields_instead_of_defaulting_members() 
 
 
 def test_datavalue_bit_structure_with_value_member_roundtrips_through_encoder(monkeypatch) -> None:
-    # A structure that owns a "Value" member must survive the DataValue-bit roundtrip:
-    # the outer "Value" is the DataValue layer, the inner one the structure member.
     holder_id = ua.NodeId(50105, 2)
     holder = make_structure(
         holder_id,
@@ -618,7 +602,6 @@ def test_datavalue_bit_structure_with_value_member_roundtrips_through_encoder(mo
     assert encoded["Value"] == {"Value": 42}
     decoded = decode_payload({"Holder": encoded}, [field], field_mask=ua.DataSetFieldContentMask.StatusCode)
     assert decoded["Holder"].Value.Value == holder(Value=42)
-    # without the DataValue bit the bare structure encoding must stay intact
     bare = decode_payload({"Holder": {"Value": 42}}, [field])
     assert bare["Holder"].Value.Value == holder(Value=42)
 
@@ -1006,14 +989,11 @@ async def test_datavalue_status_is_not_promoted_to_dataset_header() -> None:
 
     assert message.Status is not None and message.Status.is_good()
     assert isinstance(encoded, list)
-    # the message-level Status is present because the writer mask has the Status bit,
-    # but the field-level status stays in the payload and is not promoted
     assert encoded[0]["Status"] == {}
     assert encoded[0]["Payload"]["String"]["Status"]["Code"] == uncertain.value
 
 
 async def test_dataset_message_status_is_mask_gated() -> None:
-    # Table 185: the presence of Status depends on the JsonDataSetMessageContentMask only
     mask = DS.FieldEncoding1 | DS.FieldEncoding2 | DS.DataSetWriterId
     msg_with = JsonDataSetMsg(
         DataSetWriterId=1,
@@ -1112,8 +1092,6 @@ def test_decode_message_variants() -> None:
 
 
 def test_connection_message_includes_writer_groups_and_strips_properties() -> None:
-    # Table 192: WriterGroups/DataSetWriters are included, configuration properties
-    # are stripped, ReaderGroups and Address stay empty
     connection = ua.PubSubConnectionDataType(
         Name="PublisherConnection",
         PublisherId=ua.Variant("Publisher", ua.VariantType.String),
@@ -1150,7 +1128,6 @@ def test_connection_message_includes_writer_groups_and_strips_properties() -> No
     assert decoded.Connection.ConnectionProperties == []
     assert decoded.Connection.WriterGroups[0].GroupProperties == []
     assert decoded.Connection.WriterGroups[0].DataSetWriters[0].DataSetWriterProperties == []
-    # Address shall be empty in connection messages (Table 192)
     assert decoded.Connection.Address.NetworkInterface is None
 
 
@@ -1169,7 +1146,6 @@ def test_from_key_value_accepts_literal_table_201_names() -> None:
 
 
 async def test_mqtt311_connection_options_discard_non_clientid_properties() -> None:
-    # §7.3.4.4: for MQTT 3.1.1 properties other than ClientID are silently discarded
     settings = MqttSettings(
         mqtt_version="3.1.1",
         client_id="client",
@@ -1187,21 +1163,16 @@ async def test_mqtt311_connection_options_discard_non_clientid_properties() -> N
 
 
 def test_json_writer_group_validates_keepalive_time() -> None:
-    # 5.4.3.4.2: ua-keepalive is sent with the publishing interval, so
-    # PublishingInterval must not exceed KeepAliveTime
     group = pubsub.WriterGroup.new_json(
         "G", 1, publishing_interval=ua.Duration(1000), keep_alive_time=ua.Duration(5000)
     )
     assert group._cfg.KeepAliveTime == 5000
     with pytest.raises(UaError, match="KeepAliveTime"):
         pubsub.WriterGroup.new_json("G", 1, publishing_interval=ua.Duration(1000), keep_alive_time=ua.Duration(500))
-    # KeepAliveTime 0 (default) disables the check
     pubsub.WriterGroup.new_json("G", 1, publishing_interval=ua.Duration(1000))
 
 
 async def test_json_writer_group_start_rejects_invalid_keepalive() -> None:
-    # 5.4.3.4.2: the keep-alive pairing is validated at start-up, so a bad
-    # configuration fails start() instead of silently killing the writer task
     cfg = ua.WriterGroupDataType(
         Name="G",
         PublishingInterval=ua.Duration(1000),
@@ -1211,6 +1182,25 @@ async def test_json_writer_group_start_rejects_invalid_keepalive() -> None:
     group = pubsub.WriterGroup(cfg)
     con = pubsub.PubSubConnection.mqtt_json("pub", "Pub", FakeMqttClient(FakeBroker()), writer_groups=[group])
     with pytest.raises(UaError, match="KeepAliveTime"):
+        await con.start()
+
+
+async def test_json_writer_group_start_rejects_qos_override_without_queue_name() -> None:
+    # 6.4.2.5.4: the check must also cover writers loaded from a configuration
+    writer_cfg = ua.DataSetWriterDataType(
+        Name="W",
+        TransportSettings=ua.BrokerDataSetWriterTransportDataType(
+            RequestedDeliveryGuarantee=ua.BrokerTransportQualityOfService.AtLeastOnce,
+        ),
+    )
+    cfg = ua.WriterGroupDataType(
+        Name="G",
+        MessageSettings=ua.JsonWriterGroupMessageDataType(),
+        DataSetWriters=[writer_cfg],
+    )
+    group = pubsub.WriterGroup(cfg)
+    con = pubsub.PubSubConnection.mqtt_json("pub", "Pub", FakeMqttClient(FakeBroker()), writer_groups=[group])
+    with pytest.raises(UaError, match="QueueName"):
         await con.start()
 
 
@@ -1254,8 +1244,6 @@ async def test_writer_group_retries_at_the_publishing_interval(monkeypatch) -> N
 
 
 async def test_writer_group_backs_off_on_repeated_failures(monkeypatch) -> None:
-    # a persistent configuration error must not retry at the publish interval forever,
-    # the delay grows exponentially and is capped
     delays = await _writer_group_delays(monkeypatch, fail=True, cycles=5)
 
     assert delays == [0.1, 0.2, 0.4, 0.8, 1.6]
@@ -1379,52 +1367,21 @@ async def test_headerless_reader_matches_wildcard_queue_filter_from_metadata() -
     transport = pubsub.MqttJsonTransport(client, settings, "Sub")
     await connection._subscribe_reader(transport, settings, "Pub", reader)
 
-    # without metadata the reader cannot map the topic to a writer and must drop the message
     await broker.deliver(MqttMessage("custom/data/x", to_bytes({"Count": 7})))
     assert "Count" not in sink.values
 
     message = JsonMetaDataMsg("Pub", 1, "G", "W1", meta)
     await broker.deliver(MqttMessage("opcua/json/metadata/Pub/G/W1", to_bytes(encode_metadata_message(message))))
 
-    # the custom data topic is not registered exactly, but matches the wildcard queue filter of the reader
     await broker.deliver(MqttMessage("custom/data/x", to_bytes({"Count": 42})))
     assert sink.values["Count"].Value == ua.Variant(42, ua.VariantType.Int32)
 
 
-async def test_headerless_reader_with_static_metadata_takes_writer_level_topic() -> None:
-    # a writer-level default topic carries the data of a single DataSetWriter (7.3.4.7.3),
-    # a reader with static metadata and a writer id takes it without any metadata message
-    broker = FakeBroker()
-    client = FakeMqttClient(broker)
-    sink = Sink()
-    field = ua.FieldMetaData(
-        Name="Count",
-        BuiltInType=int(ua.VariantType.Int32),
-        DataType=ua.NodeId(ua.ObjectIds.Int32),
-        ValueRank=-1,
-    )
-    meta = ua.DataSetMetaDataType(Name="D", Fields=[field])
-    reader = pubsub.DataSetReader.new_json(
-        ua.Variant("Pub", ua.VariantType.String),
-        ua.UInt16(1),
-        meta=pubsub.DataSetMeta(meta),
-        subscribed=sink,
-        network_mask=NW.SingleDataSetMessage,
-    )
-    connection = pubsub.PubSubConnection.mqtt_json("sub", "Sub", client)
-    settings = MqttSettings()
-    transport = pubsub.MqttJsonTransport(client, settings, "Sub")
-    await connection._subscribe_reader(transport, settings, "Pub", reader)
-
-    await broker.deliver(MqttMessage("opcua/json/data/Pub/G/W1", to_bytes({"Count": 42})))
-    assert sink.values["Count"].Value == ua.Variant(42, ua.VariantType.Int32)
-
-
-async def test_headerless_reader_drops_and_logs_unmapped_topics(
+async def test_headerless_reader_drops_writer_level_topics_without_metadata(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # without metadata the reader cannot tell writers apart on group-level or custom topics;
-    # it must drop them and say so in the log instead of failing silently
+    # the reader knows its writer id but not the writer name, so a <pub>/<group>/<writer>
+    # topic cannot be attributed to it; it must drop them (wrong data is worse than none)
     broker = FakeBroker()
     client = FakeMqttClient(broker)
     sink = Sink()
@@ -1448,13 +1405,43 @@ async def test_headerless_reader_drops_and_logs_unmapped_topics(
     await connection._subscribe_reader(transport, settings, "Pub", reader)
 
     with caplog.at_level(logging.WARNING):
-        # a group-level topic may mix several writers
+        await broker.deliver(MqttMessage("opcua/json/data/Pub/G/W1", to_bytes({"Count": 1})))
+        await broker.deliver(MqttMessage("opcua/json/data/Pub/G/W2", to_bytes({"Count": 2})))
+        await broker.deliver(MqttMessage("opcua/json/data/Pub/Other/W1", to_bytes({"Count": 3})))
+    assert "Count" not in sink.values
+    assert sum("headerless" in record.getMessage() for record in caplog.records) == 3
+
+
+async def test_headerless_reader_drops_and_logs_unmapped_topics(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    broker = FakeBroker()
+    client = FakeMqttClient(broker)
+    sink = Sink()
+    field = ua.FieldMetaData(
+        Name="Count",
+        BuiltInType=int(ua.VariantType.Int32),
+        DataType=ua.NodeId(ua.ObjectIds.Int32),
+        ValueRank=-1,
+    )
+    meta = ua.DataSetMetaDataType(Name="D", Fields=[field])
+    reader = pubsub.DataSetReader.new_json(
+        ua.Variant("Pub", ua.VariantType.String),
+        ua.UInt16(1),
+        meta=pubsub.DataSetMeta(meta),
+        subscribed=sink,
+        network_mask=NW.SingleDataSetMessage,
+    )
+    connection = pubsub.PubSubConnection.mqtt_json("sub", "Sub", client)
+    settings = MqttSettings()
+    transport = pubsub.MqttJsonTransport(client, settings, "Sub")
+    await connection._subscribe_reader(transport, settings, "Pub", reader)
+
+    with caplog.at_level(logging.WARNING):
         await broker.deliver(MqttMessage("opcua/json/data/Pub/G", to_bytes({"Count": 1})))
-        # a topic below the writer level is not a single-writer topic either
         await broker.deliver(MqttMessage("opcua/json/data/Pub/G/W1/extra", to_bytes({"Count": 2})))
     assert "Count" not in sink.values
     assert sum("headerless" in record.getMessage() for record in caplog.records) == 2
-    # the warning is logged once per topic, not per message
     await broker.deliver(MqttMessage("opcua/json/data/Pub/G", to_bytes({"Count": 3})))
     assert sum("headerless" in record.getMessage() for record in caplog.records) == 2
 

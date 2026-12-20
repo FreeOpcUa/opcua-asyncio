@@ -52,12 +52,8 @@ _INTEGER_TYPES = {
 }
 _STRING_INTEGER_TYPES = {VariantType.Int64, VariantType.UInt64}
 
-# Plain structures (OPC 10000-6, Table 38): they carry an "Encoding" marker field but are
-# not "structures with optional fields" - they have no EncodingMask and their unset fields
-# (JSON: omitted) mean the type default (-1 for the numeric members here).
 _PLAIN_STRUCTURE_TYPES: set[type] = {DiagnosticInfo}
 
-# Table 38: the sentinel defaults of the plain structure fields, they are not encoded.
 _PLAIN_FIELD_SENTINELS: dict[str, Any] = {
     "SymbolicId": -1,
     "NamespaceURI": -1,
@@ -66,11 +62,8 @@ _PLAIN_FIELD_SENTINELS: dict[str, Any] = {
     "InnerStatusCode": StatusCode(StatusCodes.Good),
 }
 
-# Table 38 spells the JSON key of the NamespaceURI field "NamespaceUri"
 _JSON_FIELD_KEYS: dict[str, str] = {"NamespaceURI": "NamespaceUri"}
 
-# VariantTypes that are not self-describing JSON (OPC 10000-6, 5.4.1): their UaType is
-# kept even in RawData mode
 _ABSTRACT_VARIANT_TYPES = {VariantType.ExtensionObject, VariantType.Variant, VariantType.DataValue}
 
 
@@ -201,8 +194,6 @@ def _is_null_datetime(value: Any) -> bool:
 
 
 def format_datetime(value: datetime) -> str:
-    # 5.4.2.6: OPC UA DateTime has 100 ns resolution, Python datetime only microseconds;
-    # sub-microsecond digits are truncated on JSON round trips
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
     value = value.astimezone(UTC)
@@ -302,9 +293,6 @@ class JsonEncoder:
             return None
         if ctx.encoding is JsonEncoding.NON_REVERSIBLE:
             if variant.is_array and variant.Dimensions and len(variant.Dimensions) > 1:
-                # Annex H.8: NonReversible multidimensional arrays are nested JSON arrays;
-                # the binary decoder stores the value nested, _encode_nested_builtin needs
-                # the flat layout
                 value = variant.Value or []
                 if any(isinstance(item, list) for item in value):
                     value = _flatten_array(value)
@@ -312,8 +300,6 @@ class JsonEncoder:
             return self._encode_variant_body(variant)
         result: dict[str, Any] = {}
         type_key, value_key = ("Type", "Body") if ctx.encoding is JsonEncoding.REVERSIBLE else ("UaType", "Value")
-        # 5.4.1: in RawData mode UaType is omitted, except for abstract DataTypes such as
-        # ExtensionObject (Structure) or Variant/BaseDataType, which are not self-describing
         if not ctx.omit_type or vt in _ABSTRACT_VARIANT_TYPES:
             result[type_key] = int(vt)
         body = self._encode_variant_body(variant, flatten=True)
@@ -371,8 +357,6 @@ class JsonEncoder:
             return None, body
         wrapper: dict[str, Any] = {}
         if abstract_type:
-            # 5.4.1: UaType is not omitted in RawData mode for abstract DataTypes
-            # (Structure/ExtensionObject, BaseDataType/Variant); concrete types stay bare
             wrapper["UaType"] = int(vt)
         wrapper["Value"] = body
         if multi:
@@ -448,7 +432,6 @@ class JsonEncoder:
         if vt is VariantType.XmlElement:
             from .uaprotocol_hand import XmlElement
 
-            # accept a plain str as the XML content, the Variant may carry one
             return value.Value if isinstance(value, XmlElement) else str(value)
         if vt is VariantType.DateTime:
             return None if _is_null_datetime(value) else format_datetime(value)
@@ -562,8 +545,6 @@ class JsonEncoder:
     def encode_extension_object(self, value: Any) -> Any:
         if isinstance(value, ExtensionObject):
             if value.Body is None:
-                # 5.4.2.16: a default ExtensionObject is {} in VerboseEncoding and
-                # omitted in CompactEncoding (omission happens at the field level)
                 return None if self.ctx.is_compact else {}
             if self.ctx.encoding is JsonEncoding.REVERSIBLE:
                 return {
@@ -583,9 +564,6 @@ class JsonEncoder:
         if self.ctx.encoding is JsonEncoding.REVERSIBLE:
             return {"TypeId": self.encode_nodeid(data_type), "Body": body} if data_type else body
         if data_type is not None and data_type != self._expected_type:
-            # 5.4.1: UaTypeId is not omitted in RawData mode for abstract DataTypes
-            # (a Structure serialized as ExtensionObject); it is only redundant when the
-            # field metadata declares exactly this DataType
             body = {"UaTypeId": self.encode_nodeid(data_type), **body}
         return body
 
@@ -615,18 +593,12 @@ class JsonEncoder:
             if _is_null_datetime(value):
                 value = None
             if value is None:
-                # plain structures (e.g. DiagnosticInfo) omit unset fields in both encodings
                 if fld.name not in optional_names and not self.ctx.is_compact and not plain:
                     result[fld.name] = None
                 continue
             if plain and fld.name in _PLAIN_FIELD_SENTINELS and value == _PLAIN_FIELD_SENTINELS[fld.name]:
-                # Table 38: the sentinel defaults (-1 / Good) are not encoded
                 continue
             if self.ctx.is_compact and not plain:
-                # Table 45 / 5.4.1: CompactEncoding omits fields equal to the default value
-                # of their UA type; the decoder restores the same default for missing
-                # fields, so the round trip is exact. Nullable fields (dataclass default
-                # None) decode back to null, so a concrete value must never be omitted.
                 if fld.name in optional_names:
                     is_default = value == _default_for_type(field_types[fld.name])
                 elif fld.default is None:
@@ -668,7 +640,6 @@ class JsonEncoder:
         if origin is list:
             item_type = get_args(value_type)[0]
             if isinstance(value, list) and any(isinstance(item, list) for item in value):
-                # Table 44: multidimensional arrays are encoded as an Array and Dimensions
                 flat = _flatten_array(value)
                 return {
                     "Array": [self._encode_value_for_type(item_type, item) for item in flat],
@@ -740,7 +711,6 @@ class JsonDecoder:
                 return expected_type(_decode_enum_value(item))
             if variant_type is VariantType.ExtensionObject and isinstance(item, dict):
                 if not item:
-                    # 5.4.2.16: {} is the default ExtensionObject
                     return ExtensionObject()
                 if "UaTypeId" in item or "TypeId" in item:
                     decoded = self.decode_extension_object(item)
@@ -749,16 +719,9 @@ class JsonDecoder:
                 if is_structure and isinstance(expected_type, type):
                     return self.decode_structure(expected_type, item)
             if isinstance(item, str) and variant_type in _INTEGER_TYPES | _STRING_INTEGER_TYPES:
-                # Verbose enums of types without a registered class arrive as "Name_value" strings
                 return int(_decode_enum_value(item))
             return self.decode_builtin(variant_type, item)
 
-        # A field value can be a bare value, a plain array or a Variant wrapper. Verbose and
-        # raw encodings omit the UaType tag, so a dict with a Value/Body key is a wrapper too,
-        # unless the field is a structure that happens to own a Value or Body member. When
-        # unwrap_datavalue is set the dict is a DataValue wrapper (the field mask carries a
-        # DataValue bit), so its Value/Body key is the variant body even for structures whose
-        # encoder output collapsed the variant into that key.
         is_wrapper = isinstance(obj, dict) and (
             "UaType" in obj
             or "Type" in obj
@@ -787,14 +750,10 @@ class JsonDecoder:
             if dimensions is not None:
                 raise UaError("Variant Dimensions require an array value")
             if body is None and variant_type is VariantType.ExtensionObject:
-                # CompactEncoding omits the default ExtensionObject body (5.4.2.16)
                 return Variant(ExtensionObject(), variant_type)
             return Variant(decode_item(body), variant_type)
         if isinstance(obj, list):
             if _is_nested_array(obj):
-                # Annex H.9: nested JSON arrays are decoded into the flat value plus
-                # Dimensions; the shape must be uniform, _reshape would pad ragged
-                # input with empty lists
                 dims = _array_shape(obj)
                 flat = _flatten_array(obj)
                 if math.prod(dims) != len(flat):
@@ -806,7 +765,6 @@ class JsonDecoder:
     def _variant_from_body(self, vt: VariantType, body: Any, dims: list[int] | None) -> Variant:
         dims = _validate_dimensions(dims)
         if isinstance(body, list) and _is_nested_array(body):
-            # Annex H.9: nested JSON arrays carry their own dimensions
             nested_dims = _array_shape(body)
             if dims is not None and nested_dims != dims:
                 raise UaError("Variant Dimensions do not match the nested array shape")
@@ -823,7 +781,6 @@ class JsonDecoder:
         if dims is not None:
             raise UaError("Variant Dimensions require an array value")
         if body is None and vt is VariantType.ExtensionObject:
-            # CompactEncoding omits the default ExtensionObject body (5.4.2.16)
             return Variant(ExtensionObject(), vt)
         return Variant(self.decode_builtin(vt, body), vt)
 
@@ -890,7 +847,6 @@ class JsonDecoder:
             value = parse_datetime(obj)
             return None if _is_null_datetime(value) else value
         if vt is VariantType.Guid:
-            # 5.4.2.7: Guids are encoded lowercase
             return uatypes.Guid(obj)
         if vt is VariantType.ByteString:
             return uatypes.ByteString(base64.b64decode(obj))
@@ -986,9 +942,6 @@ class JsonDecoder:
             else:
                 rest.append(part)
         if server_uri is not None:
-            # 5.4.2.11 second abnormal state: the ServerUri cannot be mapped to a
-            # ServerIndex, the whole JSON string becomes the String identifier, so
-            # nodes of two different servers do not collide
             return ExpandedNodeId(text, 0)
         index = 0
         if uri is not None:
@@ -1014,7 +967,6 @@ class JsonDecoder:
             uri, _, name = text[4:].partition(";")
             found = self._namespace_index(_decode_uri(uri))
             if found is None:
-                # 5.4.2.14 abnormal state: an unmappable namespace URI keeps the raw text
                 return QualifiedName(text, 0)
             return QualifiedName(name, found)
         match = re.match(r"^(\d+):(.*)$", text, re.DOTALL)
@@ -1031,7 +983,6 @@ class JsonDecoder:
         if not isinstance(obj, dict):
             return obj
         if not obj:
-            # 5.4.2.16: {} is the default ExtensionObject
             return ExtensionObject()
         type_id = obj.get("UaTypeId", obj.get("TypeId"))
         if type_id is None:
@@ -1055,7 +1006,6 @@ class JsonDecoder:
         if not isinstance(obj, dict):
             raise UaError(f"Expected a JSON object for UA structure {cls.__name__}")
         if cls in _PLAIN_STRUCTURE_TYPES and any(name in obj for name in _JSON_FIELD_KEYS.values()):
-            # Table 38 spells the key "NamespaceUri"; the Python field spelling stays accepted
             obj = dict(obj)
             for python_name, json_name in _JSON_FIELD_KEYS.items():
                 if json_name in obj and python_name not in obj:
@@ -1099,8 +1049,6 @@ class JsonDecoder:
                         and dataclasses.is_dataclass(field_type)
                         and _BUILTIN_BY_CLASS.get(field_type) is None
                     ):
-                        # decode from the empty object so the nested default factories do
-                        # not inject Python defaults (BuildInfo.BuildDate = datetime.now())
                         kwargs[fld.name] = self._decode_value_for_type(field_type, {})
                     else:
                         kwargs[fld.name] = _default_for_type(field_type)
@@ -1108,27 +1056,18 @@ class JsonDecoder:
             if fld.name not in obj:
                 field_type = _value_type(field_types[fld.name])
                 if isinstance(field_type, type) and issubclass(field_type, datetime):
-                    # a missing DateTime is the null value, not the datetime.now() of the constructor
                     kwargs[fld.name] = None
                 elif cls in _PLAIN_STRUCTURE_TYPES:
-                    # plain structures (e.g. DiagnosticInfo): unset fields keep the
-                    # dataclass default (None), which stands for the type default (-1)
                     continue
                 elif fld.default is None:
-                    # nullable fields (constructor default None) decode back to null
                     kwargs[fld.name] = None
                 elif (
                     isinstance(field_type, type)
                     and dataclasses.is_dataclass(field_type)
                     and _BUILTIN_BY_CLASS.get(field_type) is None
                 ):
-                    # a missing nested structure decodes from the empty object, so its own
-                    # missing fields get the UA defaults instead of the Python default
-                    # factories (BuildInfo.BuildDate would otherwise become datetime.now());
-                    # builtin-mapped types (Variant, DataValue, ...) keep their empty value
                     kwargs[fld.name] = self._decode_value_for_type(field_type, {})
                 elif self.ctx.is_compact:
-                    # Table 45: a missing field carries the default value of its UA type
                     default = _ua_type_default(field_type)
                     if default is not _FIELD_DEFAULT_MISSING:
                         kwargs[fld.name] = default
@@ -1177,8 +1116,6 @@ class JsonDecoder:
         if origin is list:
             item_type = get_args(value_type)[0]
             if isinstance(obj, dict):
-                # Table 44: multidimensional arrays arrive as Array and Dimensions and
-                # decode into the nested lists of the binary decoder
                 array = obj.get("Array")
                 dimensions = _validate_dimensions(obj.get("Dimensions"))
                 if not isinstance(array, list) or dimensions is None:
@@ -1190,8 +1127,6 @@ class JsonDecoder:
             if not isinstance(obj, list):
                 raise UaError("Expected a JSON array for UA union field")
             if _is_nested_array(obj):
-                # nested arrays decode into the nested lists of the binary decoder; the
-                # shape must be uniform, _reshape would pad ragged input with empty lists
                 dims = _array_shape(obj)
                 flat = _flatten_array(obj)
                 if math.prod(dims) != len(flat):
@@ -1205,8 +1140,6 @@ class JsonDecoder:
             return value_type(int(obj))
         if isinstance(value_type, type) and issubclass(value_type, ExtensionObject):
             if obj == {}:
-                # 5.4.2.16: {} is the default ExtensionObject; only unambiguous for fields
-                # typed ExtensionObject (an empty structure has the same JSON)
                 return ExtensionObject()
             return self.decode_extension_object(obj)
         if isinstance(value_type, type) and issubclass(value_type, IntEnum):
@@ -1267,14 +1200,23 @@ def _is_nested_array(value: Any) -> bool:
 
 
 def _array_shape(value: Any) -> list[int]:
-    """Dimension lengths of nested JSON arrays (Annex H.9 / Table 44 shape)."""
+    """Dimension lengths of nested JSON arrays (Annex H.9 / Table 44 shape).
+
+    Rejects ragged input whose sub-list lengths differ; _reshape would silently
+    pad it instead.
+    """
     dims: list[int] = []
     current = value
     while isinstance(current, list):
         dims.append(len(current))
         if not current:
             break
-        current = current[0]
+        expected = len(current[0]) if isinstance(current[0], list) else None
+        for item in current:
+            length = len(item) if isinstance(item, list) else None
+            if length != expected:
+                raise UaError("Nested array has inconsistent sub-list lengths")
+        current = current[0] if isinstance(current[0], list) else None
     return dims
 
 

@@ -19,8 +19,6 @@ def _decoder(encoding: JsonEncoding = JsonEncoding.COMPACT) -> JsonDecoder:
 
 
 def test_diagnostic_info_has_no_encoding_mask_and_omits_unset_fields() -> None:
-    # Table 38: DiagnosticInfo is a plain structure without an EncodingMask,
-    # fields with the default (-1) are omitted in both encodings
     info = ua.DiagnosticInfo(SymbolicId=5)
 
     compact = _encoder(JsonEncoding.COMPACT).encode_structure(info)
@@ -33,7 +31,6 @@ def test_diagnostic_info_has_no_encoding_mask_and_omits_unset_fields() -> None:
 
 
 def test_diagnostic_info_keeps_zero_values() -> None:
-    # 0 is not the type default (-1), so it must survive a CompactEncoding round trip
     info = ua.DiagnosticInfo(SymbolicId=0, Locale=0, AdditionalInfo="")
 
     compact = _encoder(JsonEncoding.COMPACT).encode_structure(info)
@@ -75,8 +72,6 @@ def test_diagnostic_info_decode_missing_fields_stay_unset() -> None:
 
 
 def test_diagnostic_info_encode_omits_sentinel_defaults() -> None:
-    # Table 38: the -1 sentinels and a Good InnerStatusCode are the type defaults
-    # and are not encoded
     info = ua.DiagnosticInfo(
         SymbolicId=-1,
         NamespaceURI=-1,
@@ -92,7 +87,6 @@ def test_diagnostic_info_encode_omits_sentinel_defaults() -> None:
 
 
 def test_diagnostic_info_uses_namespace_uri_json_key() -> None:
-    # Table 38 spells the JSON key "NamespaceUri"; the decoder accepts both spellings
     info = ua.DiagnosticInfo(NamespaceURI=3, AdditionalInfo="x")
 
     encoded = _encoder(JsonEncoding.COMPACT).encode_structure(info)
@@ -104,8 +98,6 @@ def test_diagnostic_info_uses_namespace_uri_json_key() -> None:
 
 
 def test_expanded_nodeid_server_uri_form_keeps_raw_identifier() -> None:
-    # 5.4.2.11 second abnormal state: svu= cannot be mapped to a ServerIndex, the
-    # whole string becomes the String identifier so nodes of different servers do not collide
     decoded = _decoder().decode_expanded_nodeid("svu=http://srv.example/x;i=5")
 
     assert decoded.Identifier == "svu=http://srv.example/x;i=5"
@@ -120,7 +112,6 @@ def test_expanded_nodeid_invalid_server_index_raises_ua_error() -> None:
 
 
 def test_non_reversible_multidimensional_variant_encodes_nested_arrays() -> None:
-    # Annex H.8: NonReversible multidimensional arrays are nested JSON arrays
     variant = ua.Variant([1, 2, 3, 4], ua.VariantType.Int32, [2, 2], True)
 
     encoded = _encoder(JsonEncoding.NON_REVERSIBLE).encode_variant(variant)
@@ -129,7 +120,6 @@ def test_non_reversible_multidimensional_variant_encodes_nested_arrays() -> None
 
 
 def test_nested_arrays_decode_into_flat_value_with_dimensions() -> None:
-    # Annex H.9: nested JSON arrays decode to the flat value plus Dimensions
     decoded = _decoder(JsonEncoding.NON_REVERSIBLE).decode_variant([[1, 2], [3, 4]], ua.VariantType.Int32)
 
     assert decoded.Dimensions == [2, 2]
@@ -138,8 +128,6 @@ def test_nested_arrays_decode_into_flat_value_with_dimensions() -> None:
 
 
 def test_non_reversible_multidimensional_variant_encodes_nested_values() -> None:
-    # the binary decoder stores multidimensional values nested; the NonReversible
-    # encoder must flatten them before building the nested JSON arrays
     variant = ua.Variant([[1, 2], [3, 4]], ua.VariantType.Int32, [2, 2], True)
 
     encoded = _encoder(JsonEncoding.NON_REVERSIBLE).encode_variant(variant)
@@ -148,8 +136,6 @@ def test_non_reversible_multidimensional_variant_encodes_nested_values() -> None
 
 
 def test_missing_nested_structure_does_not_use_python_default_factory() -> None:
-    # a missing nested structure decodes from the empty object, the BuildInfo.BuildDate
-    # default factory must not inject datetime.now()
     for encoding in (JsonEncoding.COMPACT, JsonEncoding.VERBOSE):
         decoded = _decoder(encoding).decode_structure(ua.ServerStatusDataType, {})
 
@@ -169,13 +155,11 @@ class StateMatrixStructure:
 
 
 def test_multidimensional_array_field_uses_table_44_layout() -> None:
-    # Table 44: multidimensional arrays outside Variants are {"Array": ..., "Dimensions": ...}
     value = MatrixStructure(Items=[[1, 2], [3, 4]])
 
     encoded = _encoder(JsonEncoding.COMPACT).encode_structure(value)
 
     assert encoded == {"Items": {"Array": [1, 2, 3, 4], "Dimensions": [2, 2]}}
-    # the decode produces the nested lists of the binary decoder, not the flat value
     decoded = _decoder().decode_structure(MatrixStructure, encoded)
     assert decoded.Items == [[1, 2], [3, 4]]
 
@@ -187,22 +171,22 @@ def test_multidimensional_array_field_decodes_nested_lists_for_bare_arrays() -> 
 
 
 def test_multidimensional_array_field_rejects_ragged_nested_arrays() -> None:
-    # _reshape would pad ragged input with empty lists, the decoder must reject it instead
     with pytest.raises(UaError):
         _decoder().decode_structure(MatrixStructure, {"Items": [[1, 2], [3]]})
+    with pytest.raises(UaError):
+        _decoder().decode_structure(MatrixStructure, {"Items": [[1, 2], [3], [4, 5, 6]]})
 
 
 def test_multidimensional_array_field_decodes_items() -> None:
-    # nested and Table 44 arrays are item-decoded like flat arrays (here: enum strings)
     structure = StateMatrixStructure(Items=[[ua.ServerState.Running]])
 
-    decoded = _decoder().decode_structure(StateMatrixStructure, {"Items": {"Array": ["Running_0", 0], "Dimensions": [1, 2]}})
+    decoded = _decoder().decode_structure(
+        StateMatrixStructure, {"Items": {"Array": ["Running_0", 0], "Dimensions": [1, 2]}}
+    )
     assert decoded.Items == [[ua.ServerState.Running, ua.ServerState(0)]]
     decoded = _decoder().decode_structure(StateMatrixStructure, {"Items": [["Running_0", 0]]})
     assert decoded.Items == [[ua.ServerState.Running, ua.ServerState(0)]]
-    assert _encoder(JsonEncoding.COMPACT).encode_structure(structure) == {
-        "Items": {"Array": [0], "Dimensions": [1, 1]}
-    }
+    assert _encoder(JsonEncoding.COMPACT).encode_structure(structure) == {"Items": {"Array": [0], "Dimensions": [1, 1]}}
 
 
 def test_multidimensional_array_dimension_mismatch_raises_ua_error() -> None:
@@ -229,13 +213,11 @@ class _LevelStructure:
 
 @pytest.mark.parametrize("bad", ["not-a-number", [1], {"a": 1}])
 def test_bad_enum_values_raise_ua_error(bad: object) -> None:
-    # Findings 7/16: malformed input must raise UaError, never ValueError/TypeError
     with pytest.raises(UaError):
         _decoder().decode_structure(_LevelStructure, {"Level": bad})
 
 
 def test_qualified_name_unmappable_namespace_keeps_raw_text() -> None:
-    # 5.4.2.14 abnormal state: an nsu= that is not in the namespace table keeps the raw text
     decoded = _decoder().decode_qualified_name("nsu=http://example.org/unknown;x")
     assert decoded.Name == "nsu=http://example.org/unknown;x"
     assert decoded.NamespaceIndex == 0
@@ -247,7 +229,6 @@ def test_qualified_name_bad_namespace_index_raises_ua_error() -> None:
 
 
 def test_raw_data_keeps_uatype_for_abstract_fields() -> None:
-    # 5.4.1: in RawData mode UaType is omitted for concrete types but kept for abstract ones
     ctx = JsonContext(JsonEncoding.VERBOSE, raw_data=True)
     encoder = JsonEncoder(ctx)
     concrete_meta = ua.FieldMetaData(Name="A", BuiltInType=int(ua.VariantType.Int32), ValueRank=-1)
@@ -263,7 +244,6 @@ def test_raw_data_keeps_uatype_for_abstract_fields() -> None:
 
 
 def test_compact_structure_without_encoding_mask_decodes_empty() -> None:
-    # C6: a missing EncodingMask in CompactEncoding means "all optional fields unset"
     decoded = _decoder(JsonEncoding.COMPACT).decode_structure(ua.Argument, {})
     assert decoded.Name is None
 
@@ -278,7 +258,6 @@ class _DefaultsStructure:
 
 
 def test_compact_omits_type_defaults() -> None:
-    # Table 45: CompactEncoding omits fields equal to the default value of their UA type
     value = _DefaultsStructure()
 
     encoded = _encoder(JsonEncoding.COMPACT).encode_structure(value)
@@ -292,14 +271,13 @@ def test_compact_keeps_non_default_values_and_verbose_keeps_all() -> None:
 
     encoded = _encoder(JsonEncoding.COMPACT).encode_structure(value)
     assert encoded["Text"] == "x"
-    assert encoded["Numbers"] == [0]  # 0 is not the list default
+    assert encoded["Numbers"] == [0]
     assert set(encoded) == {"Text", "Numbers", "Id", "Note", "Key"}
 
     verbose = _encoder(JsonEncoding.VERBOSE).encode_structure(_DefaultsStructure())
     assert set(verbose) == {"Text", "Numbers", "Id", "Note", "Key"}
     assert verbose["Text"] == ""
 
-    # a compact round trip keeps concrete values exact
     assert _decoder().decode_structure(_DefaultsStructure, encoded) == value
 
 
@@ -309,7 +287,6 @@ class _ExtensionHolder:
 
 
 def test_default_extension_object_encoding() -> None:
-    # 5.4.2.16: the default ExtensionObject is {} in VerboseEncoding and omitted in CompactEncoding
     assert _encoder(JsonEncoding.VERBOSE).encode_extension_object(ua.ExtensionObject()) == {}
     assert _encoder(JsonEncoding.COMPACT).encode_extension_object(ua.ExtensionObject()) is None
 

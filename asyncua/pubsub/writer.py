@@ -244,8 +244,6 @@ class DataSetWriter(PubSubInformationModel):
             )
         if raw:
             field_mask |= DataSetFieldContentMask.RawData
-        # 6.4.2.5.4: overriding the WriterGroup QoS is only valid if the DataSetWriter
-        # also overrides the QueueName
         if qos != BrokerTransportQualityOfService.NotSpecified and not queue_name:
             raise UaError("A DataSetWriter QoS override requires a QueueName")
         transport = None
@@ -612,12 +610,21 @@ class WriterGroup(PubSubInformationModel):
 
     @staticmethod
     def _validate_keepalive(publishing_interval: Duration, keep_alive_time: Duration) -> None:
-        # 5.4.3.4.2: keep-alive messages must be sent at least every KeepAliveTime;
-        # ua-keepalive is sent with the publishing interval, so the interval must not exceed it
         if keep_alive_time > 0 and publishing_interval > keep_alive_time:
             raise UaError(
                 f"PublishingInterval ({publishing_interval} ms) must not exceed KeepAliveTime ({keep_alive_time} ms)"
             )
+
+    @staticmethod
+    def _validate_qos_override(writers: list[DataSetWriter]) -> None:
+        for writer in writers:
+            transport = writer._cfg.TransportSettings
+            if (
+                isinstance(transport, BrokerDataSetWriterTransportDataType)
+                and transport.RequestedDeliveryGuarantee is not BrokerTransportQualityOfService.NotSpecified
+                and not transport.QueueName
+            ):
+                raise UaError(f"DataSetWriter {writer._cfg.Name} overrides the QoS without a QueueName")
 
     async def add_writer(self, writer: DataSetWriter) -> None:
         self._writer.append(writer)
@@ -814,7 +821,6 @@ class WriterGroup(PubSubInformationModel):
         try:
             logging.info("WriterGroup %s running with %s ms", self._cfg.Name, self._cfg.PublishingInterval)
             await self._set_state(PubSubState.Operational)
-            # the keep-alive pairing (5.4.3.4.2) is validated at connection start-up
             msg_cfg = self.get_msg_cfg()
             versions: dict[int, tuple[int, int]] = {}
             failed = False
@@ -840,8 +846,6 @@ class WriterGroup(PubSubInformationModel):
                         await self._set_state(PubSubState.Operational)
                 delay = self._cfg.PublishingInterval / 1000
                 if consecutive_failures:
-                    # repeated failures back off exponentially, capped at 30 s, so a
-                    # persistent configuration error does not retry at the publish interval
                     delay = min(max(delay, 0.1) * 2 ** min(consecutive_failures - 1, 8), 30.0)
                 await asyncio.sleep(delay)
             await self._set_state(PubSubState.Disabled)
