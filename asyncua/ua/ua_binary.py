@@ -14,6 +14,7 @@ import typing
 import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import Field, fields, is_dataclass
+from datetime import datetime
 from enum import Enum, IntFlag
 from io import BytesIO
 from types import UnionType
@@ -78,7 +79,7 @@ def unset_bit(data: int, offset: int) -> int:
 
 class _DateTime:
     @staticmethod
-    def pack(dt: Any) -> bytes:
+    def pack(dt: datetime) -> bytes:
         epch = ua.datetime_to_win_epoch(dt)
         return Primitives.Int64.pack(epch)
 
@@ -603,7 +604,7 @@ _set_nodeid_namespace_index = ua.NodeId.__dict__["NamespaceIndex"].__set__
 _set_nodeid_type = ua.NodeId.__dict__["NodeIdType"].__set__
 
 
-def _nodeid_without_checks(identifier: Any, nidx: int, nidtype: ua.NodeIdType) -> ua.NodeId:
+def _nodeid_without_checks(identifier: int | str | bytes | uuid.UUID, nidx: int, nidtype: ua.NodeIdType) -> ua.NodeId:
     nodeid = ua.NodeId.__new__(ua.NodeId)
     _set_nodeid_identifier(nodeid, identifier)
     _set_nodeid_namespace_index(nodeid, nidx)
@@ -1041,7 +1042,9 @@ def header_from_binary(data: Buffer | IO[bytes]) -> ua.Header:
     return hdr
 
 
-def uatcp_to_binary(message_type: ua.MessageType, message: Any) -> bytes:
+def uatcp_to_binary(
+    message_type: ua.MessageType, message: ua.Hello | ua.ReverseHello | ua.Acknowledge | ua.ErrorMessage
+) -> bytes:
     """
     Convert OPC UA TCP message (see OPC UA specs Part 6, 7.1) to binary.
     The only supported types are Hello, Acknowledge and ErrorMessage

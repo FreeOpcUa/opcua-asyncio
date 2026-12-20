@@ -12,7 +12,7 @@ import types
 import typing
 import uuid
 from base64 import b64decode, b64encode
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import IntEnum
@@ -307,7 +307,7 @@ class _MaskEnum(IntEnum):
         return {cls(b) for b in cls._bits(the_int) if b in cls._value2member_map_}
 
     @classmethod
-    def to_bitfield(cls, collection: Any) -> int:
+    def to_bitfield(cls, collection: Iterable[Self]) -> int:
         """Takes some enum values and creates an integer from them."""
         # make sure all elements are of the correct type (use itertools.tee in case we get passed an
         # iterator)
@@ -321,7 +321,7 @@ class _MaskEnum(IntEnum):
         return 1 << self.value
 
     @staticmethod
-    def _bits(n: int) -> Any:
+    def _bits(n: int) -> Iterator[int]:
         """Iterate over the bits in n.
 
         e.g. bits(44) yields at 2, 3, 5
