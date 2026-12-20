@@ -79,7 +79,7 @@ def variant_to_string(var: ua.Variant) -> str:
     return val_to_string(var.Value)
 
 
-def string_to_val(string: str, vtype: Any) -> Any:
+def string_to_val(string: str, vtype: ua.VariantType | type) -> Any:
     """
     Convert back a string to a python or python-asyncua object
     Note: no error checking is done here, supplying null strings could raise exceptions (datetime and guid)
@@ -156,7 +156,7 @@ def string_to_val(string: str, vtype: Any) -> Any:
     return val
 
 
-def string_to_variant(string: str, vtype: Any) -> ua.Variant:
+def string_to_variant(string: str, vtype: ua.VariantType) -> ua.Variant:
     """
     convert back a string to an ua.Variant
     """
@@ -313,7 +313,7 @@ async def get_nodes_of_namespace(server: Any, namespaces: list[str | int] | None
     return nodes
 
 
-def get_default_value(uatype: Any) -> Any:
+def get_default_value(uatype: ua.VariantType | str) -> Any:
     if isinstance(uatype, ua.VariantType):
         return ua.get_default_value(uatype)
     if hasattr(ua.VariantType, uatype):
