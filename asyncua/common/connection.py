@@ -471,8 +471,8 @@ class SecureConnection:
             self._check_sym_header(symmetric_header)
 
         if header.MessageType in (ua.MessageType.SecureMessage, ua.MessageType.SecureOpen, ua.MessageType.SecureClose):
+            pos = body.cur_pos
             try:
-                pos = body.cur_pos
                 chunk = MessageChunk.from_header_and_body(self.security_policy, header, body, use_prev_key=False)
             except InvalidSignature:
                 body.rewind(cur_pos=pos)
