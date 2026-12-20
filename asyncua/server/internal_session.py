@@ -22,7 +22,7 @@ from .internal_subscription import UserIdentity
 from .subscription_service import SubscriptionService
 
 if TYPE_CHECKING:
-    from .internal_server import InternalServer
+    from .internal_server import InternalServer, SockName
 
 
 class SessionState(Enum):
@@ -85,7 +85,7 @@ class InternalSession(AbstractSession):
         )
 
     async def get_endpoints(
-        self, parameters: ua.GetEndpointsParameters | None = None, sockname: tuple[str, int] | None = None
+        self, parameters: ua.GetEndpointsParameters | None = None, sockname: SockName | None = None
     ) -> list[ua.EndpointDescription]:
         return await self.iserver.get_endpoints(parameters, sockname)
 
@@ -93,7 +93,7 @@ class InternalSession(AbstractSession):
         return self.state == SessionState.Activated
 
     async def create_session(
-        self, parameters: ua.CreateSessionParameters, sockname: tuple[str, int] | None = None
+        self, parameters: ua.CreateSessionParameters, sockname: SockName | None = None
     ) -> ua.CreateSessionResult:
         self.logger.info("Create session request")
         result = ua.CreateSessionResult()

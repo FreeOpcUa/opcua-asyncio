@@ -29,6 +29,7 @@ from asyncua.common.event_objects import (
 )
 from asyncua.common.statemachine import FiniteStateMachine, State, StateMachine, Transition
 from asyncua.common.utils import Buffer
+from asyncua.server.internal_server import SockName
 from asyncua.server.uaprocessor import UaProcessor
 from asyncua.ua.ua_binary import (
     nodeid_to_binary,
@@ -127,7 +128,7 @@ async def test_find_servers2(server, discovery_server):
         (("127.0.0.1", 4840), "127.0.0.1:4840"),
     ],
 )
-async def test_discovery_urls_from_sockname(server: Server, sockname: tuple[str | int, ...], netloc: str) -> None:
+async def test_discovery_urls_from_sockname(server: Server, sockname: SockName, netloc: str) -> None:
     endpoints = await server.iserver.get_endpoints(sockname=sockname)
     servers = server.iserver.find_servers(ua.FindServersParameters(), sockname=sockname)
     urls = [endpoints[0].EndpointUrl, *endpoints[0].Server.DiscoveryUrls, *servers[0].DiscoveryUrls]
