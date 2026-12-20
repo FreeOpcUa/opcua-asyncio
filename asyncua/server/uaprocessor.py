@@ -17,6 +17,7 @@ from ..crypto.security_policies import SecurityPolicyFactory, SecurityPolicyNone
 from ..ua.ua_binary import nodeid_from_binary, struct_from_binary, struct_to_binary, uatcp_to_binary
 from .internal_server import InternalServer, InternalSession
 from .internal_session import ChannelSecurity
+from .server_diagnostics import SessionCloseReason
 
 _logger = logging.getLogger(__name__)
 
@@ -253,19 +254,27 @@ class UaProcessor:
             else:
                 user = "Someone"
             _logger.warning("%s attempted to do something they are not permitted to do", user)
+            self.iserver.diagnostics.on_request_rejected(ua.StatusCode(ua.StatusCodes.BadUserAccessDenied), typeid)
             response = ua.ServiceFault()
             response.ResponseHeader.ServiceResult = ua.StatusCode(ua.StatusCodes.BadUserAccessDenied)
             self.send_response(requesthdr.RequestHandle, seqhdr, response)
             return True
         except (ServiceError, ua.uaerrors.UaStatusCodeError) as e:
             status = ua.StatusCode(e.code)
+            self.iserver.diagnostics.on_request_rejected(status, typeid)
             response = ua.ServiceFault()
             response.ResponseHeader.ServiceResult = status
             _logger.error("sending service fault response: %s (%s)", status.doc, status.name)
             self.send_response(requesthdr.RequestHandle, seqhdr, response)
             return True
-        except Exception:
+        except Exception as e:
             _logger.exception("Error while processing message")
+            classification = (
+                ua.StatusCodes.BadUserSignatureInvalid
+                if isinstance(e, InvalidSignature)
+                else ua.StatusCodes.BadInternalError
+            )
+            self.iserver.diagnostics.on_request_rejected(ua.StatusCode(classification), typeid)
             response = ua.ServiceFault()
             response.ResponseHeader.ServiceResult = ua.StatusCode(ua.StatusCodes.BadInternalError)
             self.send_response(requesthdr.RequestHandle, seqhdr, response)
@@ -716,7 +725,7 @@ class UaProcessor:
         # TODO Make the limit configurable
         return subscription_count + 10
 
-    async def close(self) -> None:
+    async def close(self, reason: SessionCloseReason = SessionCloseReason.ABORT) -> None:
         """
         Drop the per-processor watchdog when the client connection is lost.
 
@@ -740,7 +749,7 @@ class UaProcessor:
                     pass
         finally:
             if self.session and self._should_close_session_on_transport_loss():
-                await self.session.close_session(True)
+                await self.session.close_session(True, reason)
 
     def _should_close_session_on_transport_loss(self) -> bool:
         if self.session is None or self.session.channel_owner is not self:
@@ -764,4 +773,4 @@ class UaProcessor:
                 continue
             if time.monotonic() - self.session_last_activity > session_timeout:
                 _logger.warning("Session timed out after %ss of inactivity", session_timeout)
-                await self.close()
+                await self.close(SessionCloseReason.TIMEOUT)

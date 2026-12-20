@@ -19,6 +19,7 @@ from ..crypto.uacrypto import x509
 from .address_space import AddressSpace
 from .browse_continuation import BrowseContinuationPoints
 from .internal_subscription import UserIdentity
+from .server_diagnostics import SessionCloseReason
 from .subscription_service import SubscriptionService
 
 if TYPE_CHECKING:
@@ -78,6 +79,7 @@ class InternalSession(AbstractSession):
         self._timeout_task: asyncio.Task[None] | None = None
         if self.external:
             self.iserver.register_external_session(self)
+            self.iserver.diagnostics.on_session_created(self)
 
     def __str__(self) -> str:
         return (
@@ -124,7 +126,9 @@ class InternalSession(AbstractSession):
         result.ServerEndpoints = await self.get_endpoints(params=ep_params, sockname=sockname)
         return result
 
-    async def close_session(self, delete_subs: bool = True) -> None:
+    async def close_session(
+        self, delete_subs: bool = True, reason: SessionCloseReason = SessionCloseReason.NORMAL
+    ) -> None:
         self.logger.info("close session %s", self.name)
         if self.state == SessionState.Closed:
             return
@@ -137,6 +141,7 @@ class InternalSession(AbstractSession):
             self._timeout_task.cancel()
         if self.external:
             self.iserver.unregister_external_session(self)
+            self.iserver.diagnostics.on_session_closed(self, reason)
         if delete_subs:
             await self.delete_subscriptions(
                 [id for id, sub in self.subscription_service.subscriptions.items() if sub.session_id == self.session_id]
@@ -160,7 +165,7 @@ class InternalSession(AbstractSession):
                 remaining = timeout - idle
                 if remaining <= 0:
                     self.logger.info("Session %s idle past %ss; closing", self.name, timeout)
-                    await self.close_session(True)
+                    await self.close_session(True, SessionCloseReason.TIMEOUT)
                     return
                 await asyncio.sleep(min(remaining, max(timeout / 4, 0.1)))
         except asyncio.CancelledError:
