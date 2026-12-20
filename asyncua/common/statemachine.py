@@ -253,25 +253,17 @@ class StateMachine:
             childnames = [(await each.read_browse_name()).Name for each in children]
             if "TransitionTime" not in childnames:
                 self._last_transition_transitiontime_node = await self._last_transition_node.add_property(
-                    0,
+                    self._idx,
                     "TransitionTime",
                     datetime.datetime.now(datetime.UTC),
                     ua.VariantType.DateTime,
                 )
-            else:
-                self._last_transition_transitiontime_node = await self._last_transition_node.get_child_from_string(
-                    "0:TransitionTime"
-                )
             if "EffectiveTransitionTime" not in childnames:
                 self._last_transition_effectivetransitiontime_node = await self._last_transition_node.add_property(
-                    0,
+                    self._idx,
                     "EffectiveTransitionTime",
                     datetime.datetime.now(datetime.UTC),
                     ua.VariantType.DateTime,
-                )
-            else:
-                self._last_transition_effectivetransitiontime_node = (
-                    await self._last_transition_node.get_child_from_string("0:EffectiveTransitionTime")
                 )
         await self.init(self._state_machine_node)
 
@@ -288,8 +280,11 @@ class StateMachine:
         self._current_state_name_node = current_state_props.get("Name")
         self._current_state_number_node = current_state_props.get("Number")
         self._current_state_effective_display_name_node = current_state_props.get("EffectiveDisplayName")
-        if self._optionals:
+        try:
             self._last_transition_node = await statemachine.get_child_from_string("0:LastTransition")
+        except ua.UaStatusCodeError:
+            self._last_transition_node = None
+        if self._last_transition_node is not None:
             last_transition_props = await self._discover_properties(
                 self._last_transition_node,
                 ("Id", "Name", "Number", "TransitionTime", "EffectiveTransitionTime"),
@@ -299,11 +294,6 @@ class StateMachine:
             self._last_transition_number_node = last_transition_props.get("Number")
             self._last_transition_transitiontime_node = last_transition_props.get("TransitionTime")
             self._last_transition_effectivetransitiontime_node = last_transition_props.get("EffectiveTransitionTime")
-        else:
-            try:
-                self._last_transition_node = await statemachine.get_child_from_string("0:LastTransition")
-            except ua.UaStatusCodeError:
-                self._last_transition_node = None
         self._evgen = await self._server.get_event_generator_from_event(self.evtype, self._state_machine_node.nodeid)
 
     async def _discover_properties(self, parent: Node, names: tuple[str, ...]) -> dict[str, Node]:
@@ -311,9 +301,18 @@ class StateMachine:
         result: dict[str, Node] = {}
         for prop in await parent.get_properties():
             browse_name = await prop.read_browse_name()
-            if browse_name.NamespaceIndex == 0 and browse_name.Name in names:
+            if browse_name.NamespaceIndex in (0, self._idx) and browse_name.Name in names:
                 result[browse_name.Name] = prop
         return result
+
+    async def _find_child_by_name(self, parent: Node, name: str) -> Node | None:
+        """Look up a child by BrowseName in the standard namespace or this machine's namespace."""
+        for ns in (0, self._idx):
+            try:
+                return await parent.get_child_from_string(f"{ns}:{name}")
+            except ua.UaStatusCodeError:
+                continue
+        return None
 
     async def read_current_state(self) -> State:
         """Read the authoritative state value from the address space."""
@@ -472,11 +471,8 @@ class StateMachine:
             if item:
                 snapshot.append(item)
         if transition.node:
-            try:
-                effective_node = await transition.node.get_child_from_string("0:EffectiveTransitionTime")
-            except ua.UaStatusCodeError:
-                pass
-            else:
+            effective_node = await self._find_child_by_name(transition.node, "EffectiveTransitionTime")
+            if effective_node is not None:
                 item = await self._snapshot_node(effective_node, ua.VariantType.DateTime)
                 if item:
                     snapshot.append(item)
@@ -546,31 +542,28 @@ class StateMachine:
         await self._last_transition_node.write_value(
             ua.LocalizedText(transition.name, self.locale), ua.VariantType.LocalizedText
         )
-        if self._optionals:
-            if self._last_transition_id_node:
-                transition_id = _transition_nodeid(transition)
-                if transition_id is not None:
-                    await self._last_transition_id_node.write_value(transition_id, varianttype=ua.VariantType.NodeId)
-            if self._last_transition_name_node and transition.name:
-                await self._last_transition_name_node.write_value(
-                    ua.QualifiedName(transition.name, self._idx), ua.VariantType.QualifiedName
-                )
-            if self._last_transition_number_node and transition.number is not None:
-                await self._last_transition_number_node.write_value(transition.number, ua.VariantType.UInt32)
-            if self._last_transition_transitiontime_node and transition._transitiontime:
-                await self._last_transition_transitiontime_node.write_value(
-                    transition._transitiontime, ua.VariantType.DateTime
-                )
-            if self._last_transition_effectivetransitiontime_node:
-                await self._last_transition_effectivetransitiontime_node.write_value(
-                    transition._effectivetransitiontime, ua.VariantType.DateTime
-                )
+        if self._last_transition_id_node:
+            transition_id = _transition_nodeid(transition)
+            if transition_id is not None:
+                await self._last_transition_id_node.write_value(transition_id, varianttype=ua.VariantType.NodeId)
+        if self._last_transition_name_node and transition.name:
+            await self._last_transition_name_node.write_value(
+                ua.QualifiedName(transition.name, self._idx), ua.VariantType.QualifiedName
+            )
+        if self._last_transition_number_node and transition.number is not None:
+            await self._last_transition_number_node.write_value(transition.number, ua.VariantType.UInt32)
+        if self._last_transition_transitiontime_node and transition._transitiontime:
+            await self._last_transition_transitiontime_node.write_value(
+                transition._transitiontime, ua.VariantType.DateTime
+            )
+        if self._last_transition_effectivetransitiontime_node:
+            await self._last_transition_effectivetransitiontime_node.write_value(
+                transition._effectivetransitiontime, ua.VariantType.DateTime
+            )
         if transition.node:
-            try:
-                effective_node = await transition.node.get_child_from_string("0:EffectiveTransitionTime")
+            effective_node = await self._find_child_by_name(transition.node, "EffectiveTransitionTime")
+            if effective_node is not None:
                 await effective_node.write_value(transition.effectivetransitiontime, ua.VariantType.DateTime)
-            except ua.UaStatusCodeError:
-                pass
 
     async def add_state(
         self, state: State, state_type: ua.NodeId = ua.NodeId(2307, 0), optionals: bool = False
@@ -670,7 +663,7 @@ class StateMachine:
             childnames = [(await child.read_browse_name()).Name for child in children]
             if "EffectiveTransitionTime" not in childnames:
                 await transition.node.add_property(
-                    0,
+                    self._idx,
                     "EffectiveTransitionTime",
                     transition.effectivetransitiontime,
                     ua.VariantType.DateTime,
@@ -1177,7 +1170,7 @@ class ShelvedStateMachine(FiniteStateMachine):
             self._unshelve_time_node = await self._state_machine_node.get_child_from_string("0:UnshelveTime")
         except ua.UaStatusCodeError:
             self._unshelve_time_node = await self._state_machine_node.add_property(
-                0,
+                self._idx,
                 "UnshelveTime",
                 0.0,
                 ua.VariantType.Double,

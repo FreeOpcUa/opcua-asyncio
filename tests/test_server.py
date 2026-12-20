@@ -1442,6 +1442,24 @@ async def test_program_state_machine_phase_two(server: Server) -> None:
         variant_to_binary(event_field)
 
 
+async def test_program_state_machine_writes_mandatory_last_transition_properties(server: Server) -> None:
+    idx = await server.register_namespace("http://test.program.statemachine.mandatory")
+    machine = asyncua.ProgramStateMachine(server, server.nodes.objects, idx, "MandatoryLastTransitionProgram")
+    await machine.install()
+
+    await machine.reset(server.nodes.objects.nodeid)
+    await machine.start(server.nodes.objects.nodeid)
+
+    last_transition = await machine._state_machine_node.get_child_from_string("0:LastTransition")
+    assert (await last_transition.read_value()).Text == "ReadyToRunning"
+    last_transition_id = await last_transition.get_child_from_string("0:Id")
+    assert await last_transition_id.read_value() == ua.NodeId(2410, 0)
+    last_transition_number = await last_transition.get_child_from_string("0:Number")
+    assert await last_transition_number.read_value() == 2
+    transition_time = await last_transition.get_child_from_string("0:TransitionTime")
+    assert isinstance(await transition_time.read_value(), datetime)
+
+
 async def test_specialized_state_machines_phase_two(server: Server) -> None:
     idx = await server.register_namespace("http://test.specialized.statemachines")
 
@@ -1592,7 +1610,7 @@ async def test_statemachine_change_state(server: Server) -> None:
     current_state_id = await statemachine_node.get_child_from_string("0:CurrentState/0:Id")
     last_transition_id = await statemachine_node.get_child_from_string("0:LastTransition/0:Id")
     effective_transition_time = await statemachine_node.get_child_from_string(
-        "0:LastTransition/0:EffectiveTransitionTime"
+        f"0:LastTransition/{idx}:EffectiveTransitionTime"
     )
     assert await current_state_id.read_value() == running.node.nodeid
     assert await last_transition_id.read_value() == transition.node.nodeid
