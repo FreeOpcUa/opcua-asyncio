@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from asyncua import ua
 from asyncua.common.events import get_filter_from_event_type
-from asyncua.common.subscription import Subscription, SubscriptionHandler
+from asyncua.common.subscription import DataChangeNotif, Subscription, SubscriptionHandler
 from asyncua.ua.ua_binary import Primitives, test_bit
 
 from ..common.utils import Buffer
@@ -264,7 +264,7 @@ class SubHandler:
         self.datachange_task: asyncio.Task[None] | None = None
         self.event_task: asyncio.Task[None] | None = None
 
-    def datachange_notification(self, node: Node, val: Any, data: Any) -> None:
+    def datachange_notification(self, node: Node, val: Any, data: DataChangeNotif) -> None:
         self.datachange_task = asyncio.create_task(self.storage.save_node_value(node.nodeid, data.monitored_item.Value))
 
     def event_notification(self, event: Event) -> None:
@@ -370,7 +370,9 @@ class HistoryManager:
             results.append(res)
         return results
 
-    async def _read_history(self, details: Any, rv: ua.HistoryReadValueId) -> ua.HistoryReadResult:
+    async def _read_history(
+        self, details: ua.ExtensionObjectField[ua.HistoryReadDetails], rv: ua.HistoryReadValueId
+    ) -> ua.HistoryReadResult:
         """
         determine if the history read is for a data changes or events;
         then read the history for that node
