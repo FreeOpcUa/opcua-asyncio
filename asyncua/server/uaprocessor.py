@@ -14,7 +14,7 @@ from ..common.utils import Buffer, ServiceError
 from ..crypto import uacrypto
 from ..crypto.permission_rules import User
 from ..crypto.security_policies import SecurityPolicyFactory, SecurityPolicyNone
-from ..ua.ua_binary import nodeid_from_binary, struct_from_binary, struct_to_binary, uatcp_to_binary
+from ..ua.ua_binary import Primitives, nodeid_from_binary, struct_from_binary, struct_to_binary, uatcp_to_binary
 from .internal_server import InternalServer, InternalSession
 from .internal_session import ChannelSecurity
 
@@ -325,7 +325,7 @@ class UaProcessor:
             _logger.info("Close session request (%s)", user)
             if self.session:
                 self._check_session_binding(requesthdr)
-                deletesubs = ua.ua_binary.Primitives.Boolean.unpack(body)
+                deletesubs = Primitives.Boolean.unpack(body)
                 self._closing = True
                 await self.session.close_session(deletesubs)
             else:

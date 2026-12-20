@@ -19,6 +19,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID
 
 import asyncua
 from asyncua import ua
+from asyncua.ua.ua_binary import Primitives
 
 from ..common.events import get_default_filter_from_event_type, get_filter_from_event_type
 from ..common.manage_nodes import delete_nodes
@@ -1236,7 +1237,7 @@ class Client:
         passwd = password.encode("utf8")
         if self._server_nonce is not None:
             passwd += self._server_nonce
-        etoken = ua.ua_binary.Primitives.Bytes.pack(passwd)
+        etoken = Primitives.Bytes.pack(passwd)
         data, uri = security_policies.encrypt_asymmetric(pubkey, etoken, policy_uri)
         return data, uri
 

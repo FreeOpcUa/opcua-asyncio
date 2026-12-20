@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from asyncua import ua
+from asyncua.ua.ua_binary import Primitives1
 
 from .ua_utils import string_to_val
 
@@ -310,7 +311,7 @@ class XMLParser:
         obj.valuetype = ntag
         if ntag == "Null":
             obj.value = None
-        elif hasattr(ua.ua_binary.Primitives1, ntag):
+        elif hasattr(Primitives1, ntag):
             # Elementary types have their parsing directly relying on ua_type_to_python.
             obj.value = ua_type_to_python(self._text(val_el), ntag)
         elif ntag == "DateTime":

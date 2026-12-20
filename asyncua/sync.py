@@ -19,7 +19,17 @@ from typing import Any, ParamSpec, Protocol, Self, TypeVar
 from cryptography import x509
 
 from asyncua import client, common, server, ua
-from asyncua.common import node, shortcuts, subscription, type_dictionary_builder, xmlexporter
+from asyncua.common import (
+    copy_node_util,
+    instantiate_util,
+    node,
+    shortcuts,
+    structures104,
+    subscription,
+    type_dictionary_builder,
+    ua_utils,
+    xmlexporter,
+)
 from asyncua.common.callback import CallbackType
 from asyncua.common.event_objects import BaseEvent
 from asyncua.common.events import Event
@@ -227,17 +237,17 @@ def sync_async_client_method(aio_func: Callable[..., Any]) -> Callable[[Client],
 def call_method_full(parent: SyncNode, methodid: ua.NodeId, *args: Any) -> ua.CallMethodResult: ...
 
 
-@syncfunc(aio_func=common.ua_utils.data_type_to_variant_type)
+@syncfunc(aio_func=ua_utils.data_type_to_variant_type)
 def data_type_to_variant_type(dtype_node: SyncNode) -> ua.VariantType: ...
 
 
-@syncfunc(aio_func=common.copy_node_util.copy_node)
+@syncfunc(aio_func=copy_node_util.copy_node)
 def copy_node(
     parent: SyncNode, node: SyncNode, nodeid: ua.NodeId | None = None, recursive: bool = True
 ) -> list[SyncNode]: ...
 
 
-@syncfunc(aio_func=common.instantiate_util.instantiate)
+@syncfunc(aio_func=instantiate_util.instantiate)
 def instantiate(
     parent: SyncNode,
     node_type: SyncNode,
@@ -1687,10 +1697,10 @@ def new_struct_field(
     optional: bool = False,
     description: str = "",
 ) -> ua.StructureField:
-    return common.structures104.new_struct_field(name, datatype, array, optional, description)
+    return structures104.new_struct_field(name, datatype, array, optional, description)
 
 
-@syncfunc(aio_func=common.structures104.new_enum)
+@syncfunc(aio_func=structures104.new_enum)
 def new_enum(
     server: Server | Client,
     ns: int,
@@ -1700,7 +1710,7 @@ def new_enum(
 ) -> SyncNode: ...
 
 
-@syncfunc(aio_func=common.structures104.new_enum_with_id)
+@syncfunc(aio_func=structures104.new_enum_with_id)
 def new_enum_with_id(
     server: Server | Client,
     nodeid: ua.NodeId,
@@ -1710,7 +1720,7 @@ def new_enum_with_id(
 ) -> SyncNode: ...
 
 
-@syncfunc(aio_func=common.structures104.new_struct)
+@syncfunc(aio_func=structures104.new_struct)
 def new_struct(
     server: Server | Client,
     ns: int,
@@ -1720,7 +1730,7 @@ def new_struct(
 ) -> tuple[SyncNode, list[SyncNode]]: ...
 
 
-@syncfunc(aio_func=common.structures104.new_struct_with_id)
+@syncfunc(aio_func=structures104.new_struct_with_id)
 def new_struct_with_id(
     server: Server | Client,
     nodeid: ua.NodeId,
