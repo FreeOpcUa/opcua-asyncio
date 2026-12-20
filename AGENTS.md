@@ -1,26 +1,107 @@
 # Agent Guidelines
 
+Follow existing project conventions and prioritize correctness, simplicity,
+backward compatibility, and maintainability.
+
+## Development Workflow
+
+1. **Understand:** Inspect relevant code, tests, and existing patterns before making changes.
+2. **Plan:** Identify the smallest necessary change and its potential impact.
+3. **Test:** For bug fixes, write a failing regression test first. For new features,
+   define expected behavior through tests. Preserve existing behavior during refactoring.
+4. **Implement:** Make focused, incremental changes. Avoid unrelated refactoring,
+   unnecessary abstractions, and new dependencies.
+5. **Verify:** Run relevant tests, linting, formatting, and type checks.
+   Review the final diff for unintended changes.
+
+Never weaken tests or suppress errors merely to make checks pass.
+
 ## Running
 
-- Use `uv` to run commands: `uv run pytest ...`
-- Use `uv` to run commands: `uv run mypy ...`
-- Type-check the examples with `uv run mypy --explicit-package-bases examples` (script names have dashes and repeat across folders)
-- Use `uv` to run commands: `uv run ruff ...`
-- Use `uv` to run commands: `uv run python ...`
+Use `uv` for all Python commands:
+
+- Tests: `uv run pytest`
+- Specific tests: `uv run pytest tests/<file>.py -k "<pattern>" -x`
+- Type checking: `uv run mypy asyncua tests`
+- Examples: `uv run mypy --explicit-package-bases examples`
+- Linting: `uv run ruff check .`
+- Formatting: `uv run ruff format .` (or `uv run ruff format --check .` to check only)
+- Python: `uv run python`
+
+Example scripts may have dashes in filenames and duplicate names across folders.
 
 ## Code Style
 
 - Type annotations are required on all new and modified functions.
-- Do not add comments to the code. The code should be self-explanatory. If it is not, refactor it.
-- Line length limit is 120 characters.
-- Use `ruff` for formatting and linting: `uv run ruff check` and `uv run ruff format`.
-- Target Python 3.10+. Use modern syntax (`X | Y` unions, `list[...]`, `dict[...]`, etc.).
+- Target Python 3.11+ using modern syntax (`X | Y`, `list[T]`, `dict[K, V]`).
+- Maximum line length is 120 characters.
+- Use Ruff for formatting and linting.
+- Do not add code comments. Prefer self-explanatory code and refactoring.
+- Follow existing naming conventions and architectural patterns.
+
+## Async Programming
+
+- Never block the event loop with synchronous I/O.
+- Preserve cancellation behavior and handle task cleanup correctly.
+- Avoid unmanaged background tasks, race conditions, and arbitrary sleeps.
+- Prefer existing asynchronous patterns and deterministic synchronization.
+
+## OPC UA Compatibility
+
+- Follow applicable OPC UA specifications and protocol semantics.
+- Preserve public APIs and wire-level compatibility unless explicitly requested.
+- Respect status codes, error handling, and encoding behavior.
+- Consider client/server interoperability and subscription lifecycle.
+- Verify uncertain protocol behavior against specifications and existing tests.
+- Consider configuring the OPC Foundation reference MCP server to consult the specifications:
+
+  ```json
+  {
+    "mcpServers": {
+      "opc-ua-reference": {
+        "type": "http",
+        "url": "https://reference.opcfoundation.org/mcp"
+      }
+    }
+  }
+  ```
+
+## Generated Code
+
+- `asyncua/ua/uaprotocol_auto.py` is generated from the OPC UA NodeSet by
+  `schemas/generate_protocol_python.py`. Prefer changing the generator or its
+  input and regenerating over editing generated code directly.
+- `asyncua/ua/uaprotocol_hand.py` contains handwritten protocol definitions and
+  overrides for some generated classes. Keep the import order in
+  `asyncua/ua/__init__.py` in mind when changing these definitions.
+- See `schemas/README.md` and `schemas/update_ua_nodeset.py` for the NodeSet
+  update and generation workflow.
+
+## Testing
+
+Tests use `pytest` with `pytest-asyncio` in auto mode.
+
+- Prefer focused, deterministic tests using existing fixtures.
+- Cover relevant edge cases and failure scenarios.
+- Avoid external dependencies and arbitrary sleeps in tests.
+- Do not remove or weaken existing tests to make changes pass.
+- Run focused tests during development and broader checks before completion.
+
+## Documentation
+
+Update documentation and examples when public APIs or user-visible behavior
+changes. Do not document functionality that does not exist.
+
+## Git and Pull Requests
+
+- Create commits, push, or open pull requests only when requested.
+- Never rewrite shared history or force-push without explicit approval.
+- Keep commits and pull requests focused and describe their purpose.
+- Never commit secrets, local environments, or unrelated changes.
+- Follow project contribution and review practices; report failing checks.
 
 ## Communication
 
 - Do not summarize changes after editing files. The diff is visible directly.
-
-## Testing
-
-- Tests use `pytest` with `pytest-asyncio` in auto mode.
-- Run specific tests with: `uv run pytest tests/<file>.py -k "<pattern>" -x`
+- Report blockers, unresolved issues, or checks that could not be completed.
+- Never claim tests or checks passed unless they were actually executed.
