@@ -2571,3 +2571,17 @@ async def test_absolute_deadband_on_arrays_and_non_numbers(
     for value in values:
         await service.datachange_callback(10, ua.DataValue(ua.Variant(value, variant_type)))
     assert reported == expected
+
+
+@pytest.mark.parametrize(
+    ("annotation", "expected"),
+    [
+        ("'ua.Nullable[ua.String]'", "String"),
+        ("'ua.Nullable[list[ua.UInt32]]'", "UInt32"),
+        ("'ua.AllowSubtypes[ua.ExtensionObject]'", "ExtensionObject"),
+        ("'list[ua.QualifiedName]'", "QualifiedName"),
+        ("'ua.LocalizedText | None'", "LocalizedText"),
+    ],
+)
+def test_type_string_from_type_strips_string_wrappers(annotation: str, expected: str) -> None:
+    assert ua.uatypes.type_string_from_type(annotation) == expected
