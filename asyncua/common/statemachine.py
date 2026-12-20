@@ -48,7 +48,9 @@ def _id_variant(value: Any) -> ua.Variant:
         return ua.Variant(value, ua.VariantType.NodeId)
     if isinstance(value, str):
         return ua.Variant(value, ua.VariantType.String)
-    raise ValueError(f"id must be a NodeId or a string, got {type(value).__name__}")
+    if isinstance(value, int):
+        return ua.Variant(value, ua.VariantType.Int64)
+    raise ValueError(f"id must be a NodeId, a string or an int, got {type(value).__name__}")
 
 
 def _event_variant(value: Any) -> ua.Variant:
@@ -186,6 +188,7 @@ class StateMachine:
     CurrentState: Mandatory "StateVariableType"
     LastTransition: Optional "TransitionVariableType"
     Generates TransitionEvent's
+    objecttype: NodeId of the object type to instantiate; defaults to StateMachineType
     """
 
     def __init__(
@@ -194,6 +197,7 @@ class StateMachine:
         parent: Node | None = None,
         idx: int | None = None,
         name: str | None = None,
+        objecttype: ua.NodeId | None = None,
     ) -> None:
         if not isinstance(server, Server):
             raise ValueError(f"server: {type(server)} is not a instance of Server class")
@@ -207,7 +211,7 @@ class StateMachine:
         self._server = server
         self._parent = parent
         self._state_machine_node: Node = None  # type: ignore[assignment]
-        self._state_machine_type = ua.NodeId(2299, 0)
+        self._state_machine_type = objecttype if objecttype is not None else ua.NodeId(2299, 0)
         self._name = name
         self._idx = idx
         self._optionals = False
@@ -344,85 +348,90 @@ class StateMachine:
         severity: "Int" optional
         """
         async with self._change_lock:
-            from_state = await self.read_current_state()
-            if transition:
-                if transition.node is None:
-                    raise ValueError(
-                        f"Statemachine: {self._name} -> transition {transition.name} is not associated "
-                        "with an address-space node"
-                    )
-                if transition.source_state is not None and transition.source_state is not from_state:
-                    from_nodeid = getattr(transition.source_state.node, "nodeid", None)
-                    from_nodeid_matches = from_nodeid is not None and from_nodeid == getattr(
-                        from_state.node, "nodeid", None
-                    )
-                    if not from_nodeid_matches:
-                        raise ValueError(
-                            f"Statemachine: {self._name} -> transition {transition.name} is not valid from state "
-                            f"{from_state.name}"
-                        )
-                if transition.destination_state is not None and transition.destination_state is not state:
-                    to_nodeid = getattr(transition.destination_state.node, "nodeid", None)
-                    to_nodeid_matches = to_nodeid is not None and to_nodeid == getattr(state.node, "nodeid", None)
-                    if not to_nodeid_matches:
-                        raise ValueError(
-                            f"Statemachine: {self._name} -> transition {transition.name} is not valid to state "
-                            f"{state.name}"
-                        )
-            if self.transition_map is not None and not self.transition_map.is_allowed(from_state, state):
-                raise ValueError(
-                    f"Statemachine: {self._name} -> transition from {from_state.name} to {state.name} is not allowed"
-                )
-            if self.transition_guard is not None:
-                allowed = await self.transition_guard.can_transition(from_state, state)
-                if not allowed:
-                    raise ValueError(
-                        f"Statemachine: {self._name} -> transition guard rejected {from_state.name} -> {state.name}"
-                    )
+            await self._change_state_locked(state, transition, event_msg, severity)
 
-            state_snapshot = await self._snapshot_state()
-            transition_snapshot = await self._snapshot_transition(transition) if transition else None
-            transition_timestamps = (
-                (transition._transitiontime, transition._effectivetransitiontime) if transition else None
-            )
-            transition_reference_snapshot = (
-                await self._snapshot_transition_references(transition) if transition else None
-            )
-            try:
-                await self._write_state(state)
-                if transition:
-                    await self._write_transition(transition)
-            except Exception:
-                await self._restore_snapshot(state_snapshot)
-                if transition_snapshot:
-                    await self._restore_snapshot(transition_snapshot)
-                if transition and transition_timestamps:
-                    transition._transitiontime, transition._effectivetransitiontime = transition_timestamps
-                if transition and transition_reference_snapshot:
-                    await self._restore_transition_references(transition, transition_reference_snapshot)
-                raise
-            if event_msg:
-                if isinstance(event_msg, str):
-                    event_msg = ua.LocalizedText(event_msg, self.locale)
-                if not isinstance(event_msg, ua.LocalizedText):
+    async def _change_state_locked(
+        self,
+        state: State,
+        transition: Transition | None,
+        event_msg: str | ua.LocalizedText | None,
+        severity: int = 500,
+    ) -> None:
+        """change_state body; the caller must hold _change_lock."""
+        from_state = await self.read_current_state()
+        if transition:
+            if transition.node is None and _transition_nodeid(transition) is None:
+                raise ValueError(
+                    f"Statemachine: {self._name} -> transition {transition.name} is not associated "
+                    "with an address-space node"
+                )
+            if transition.source_state is not None and transition.source_state is not from_state:
+                from_nodeid = _state_nodeid(transition.source_state)
+                from_nodeid_matches = from_nodeid is not None and from_nodeid == _state_nodeid(from_state)
+                if not from_nodeid_matches:
                     raise ValueError(
-                        f"Statemachine: {self._name} -> event_msg: {event_msg} is not a instance of LocalizedText"
+                        f"Statemachine: {self._name} -> transition {transition.name} is not valid from state "
+                        f"{from_state.name}"
                     )
-                event = self._evgen.event
-                for field in _EVENT_FIELDS:
-                    if field in vars(event):
-                        setattr(event, field, None)
-                event.Message = event_msg
-                event.Severity = severity
-                event.ToState = ua.LocalizedText(state.name, self.locale)
-                event.FromState = ua.LocalizedText(from_state.name, self.locale)
-                if transition:
-                    event.Transition = ua.LocalizedText(transition.name, self.locale)
-                    setattr(event, "Transition/Id", _event_variant(_transition_nodeid(transition)))
-                setattr(event, "FromState/Id", _event_variant(_state_nodeid(from_state)))
-                setattr(event, "ToState/Id", _event_variant(_state_nodeid(state)))
-                await self._evgen.trigger()
-            self._current_state = state
+            if transition.destination_state is not None and transition.destination_state is not state:
+                to_nodeid = _state_nodeid(transition.destination_state)
+                to_nodeid_matches = to_nodeid is not None and to_nodeid == _state_nodeid(state)
+                if not to_nodeid_matches:
+                    raise ValueError(
+                        f"Statemachine: {self._name} -> transition {transition.name} is not valid to state {state.name}"
+                    )
+        if self.transition_map is not None and not self.transition_map.is_allowed(from_state, state):
+            raise ValueError(
+                f"Statemachine: {self._name} -> transition from {from_state.name} to {state.name} is not allowed"
+            )
+        if self.transition_guard is not None:
+            allowed = await self.transition_guard.can_transition(from_state, state)
+            if not allowed:
+                raise ValueError(
+                    f"Statemachine: {self._name} -> transition guard rejected {from_state.name} -> {state.name}"
+                )
+
+        state_snapshot = await self._snapshot_state()
+        transition_snapshot = await self._snapshot_transition(transition) if transition else None
+        transition_timestamps = (
+            (transition._transitiontime, transition._effectivetransitiontime) if transition else None
+        )
+        transition_reference_snapshot = await self._snapshot_transition_references(transition) if transition else None
+        try:
+            await self._write_state(state)
+            if transition:
+                await self._write_transition(transition)
+        except BaseException:
+            await self._restore_snapshot(state_snapshot)
+            if transition_snapshot:
+                await self._restore_snapshot(transition_snapshot)
+            if transition and transition_timestamps:
+                transition._transitiontime, transition._effectivetransitiontime = transition_timestamps
+            if transition and transition_reference_snapshot:
+                await self._restore_transition_references(transition, transition_reference_snapshot)
+            raise
+        if event_msg:
+            if isinstance(event_msg, str):
+                event_msg = ua.LocalizedText(event_msg, self.locale)
+            if not isinstance(event_msg, ua.LocalizedText):
+                raise ValueError(
+                    f"Statemachine: {self._name} -> event_msg: {event_msg} is not a instance of LocalizedText"
+                )
+            event = self._evgen.event
+            for field in _EVENT_FIELDS:
+                if field in vars(event):
+                    setattr(event, field, None)
+            event.Message = event_msg
+            event.Severity = severity
+            event.ToState = ua.LocalizedText(state.name, self.locale)
+            event.FromState = ua.LocalizedText(from_state.name, self.locale)
+            if transition:
+                event.Transition = ua.LocalizedText(transition.name, self.locale)
+                setattr(event, "Transition/Id", _event_variant(_transition_nodeid(transition)))
+            setattr(event, "FromState/Id", _event_variant(_state_nodeid(from_state)))
+            setattr(event, "ToState/Id", _event_variant(_state_nodeid(state)))
+            await self._evgen.trigger()
+        self._current_state = state
 
     async def _snapshot_node(
         self,
@@ -513,27 +522,21 @@ class StateMachine:
             ua.LocalizedText(state.name, self.locale), ua.VariantType.LocalizedText
         )
         state_id = _state_nodeid(state)
-        if state.node:
-            if self._current_state_id_node and state_id is not None:
-                await self._current_state_id_node.write_value(state_id, varianttype=ua.VariantType.NodeId)
-            if self._current_state_name_node and state.name:
-                await self._current_state_name_node.write_value(state.name, ua.VariantType.QualifiedName)
-            if self._current_state_number_node and state.number is not None:
-                await self._current_state_number_node.write_value(state.number, ua.VariantType.UInt32)
-            if self._current_state_effective_display_name_node and state.effectivedisplayname:
-                await self._current_state_effective_display_name_node.write_value(
-                    state.effectivedisplayname, ua.VariantType.LocalizedText
-                )
+        if self._current_state_id_node and state_id is not None:
+            await self._current_state_id_node.write_value(state_id, varianttype=ua.VariantType.NodeId)
+        if self._current_state_name_node and state.name:
+            await self._current_state_name_node.write_value(state.name, ua.VariantType.QualifiedName)
+        if self._current_state_number_node and state.number is not None:
+            await self._current_state_number_node.write_value(state.number, ua.VariantType.UInt32)
+        if self._current_state_effective_display_name_node and state.effectivedisplayname:
+            await self._current_state_effective_display_name_node.write_value(
+                state.effectivedisplayname, ua.VariantType.LocalizedText
+            )
 
     async def _write_transition(self, transition: Transition) -> None:
         if not isinstance(transition, Transition):
             raise ValueError(
                 f"Statemachine: {self._name} -> state: {transition} is not a instance of StateMachine.Transition class"
-            )
-        if transition.node is None:
-            raise ValueError(
-                f"Statemachine: {self._name} -> transition {transition.name} is not associated "
-                "with an address-space node"
             )
         now = datetime.datetime.now(datetime.UTC)
         transition._transitiontime = now
@@ -568,28 +571,6 @@ class StateMachine:
                 await effective_node.write_value(transition.effectivetransitiontime, ua.VariantType.DateTime)
             except ua.UaStatusCodeError:
                 pass
-            if transition.source_state and transition.source_state.node:
-                source_refs = await transition.node.get_references(
-                    ua.NodeId(ua.ObjectIds.FromState), includesubtypes=False
-                )
-                if not any(ref.NodeId == transition.source_state.node.nodeid for ref in source_refs):
-                    await transition.node.add_reference(
-                        transition.source_state.node.nodeid,
-                        ua.NodeId(ua.ObjectIds.FromState),
-                        True,
-                        False,
-                    )
-            if transition.destination_state and transition.destination_state.node:
-                destination_refs = await transition.node.get_references(
-                    ua.NodeId(ua.ObjectIds.ToState), includesubtypes=False
-                )
-                if not any(ref.NodeId == transition.destination_state.node.nodeid for ref in destination_refs):
-                    await transition.node.add_reference(
-                        transition.destination_state.node.nodeid,
-                        ua.NodeId(ua.ObjectIds.ToState),
-                        True,
-                        False,
-                    )
 
     async def add_state(
         self, state: State, state_type: ua.NodeId = ua.NodeId(2307, 0), optionals: bool = False
@@ -707,6 +688,7 @@ class FiniteStateMachine(StateMachine):
     """
     Implementation of an FiniteStateMachineType a little more advanced than the basic one
     if you need to know the available states and transition from clientside
+    FiniteStateMachineType is abstract: pass a concrete subtype as objecttype.
     """
 
     def __init__(
@@ -715,11 +697,13 @@ class FiniteStateMachine(StateMachine):
         parent: Node | None = None,
         idx: int | None = None,
         name: str | None = None,
+        objecttype: ua.NodeId | None = None,
     ) -> None:
-        super().__init__(server, parent, idx, name)
+        super().__init__(server, parent, idx, name, objecttype=objecttype)
         if name is None:
             self._name = "FiniteStateMachine"
-        self._state_machine_type = ua.NodeId(2771, 0)
+        if objecttype is None:
+            self._state_machine_type = ua.NodeId(2771, 0)
         self._available_states_node: Node = None  # type: ignore[assignment]
         self._available_transitions_node: Node = None  # type: ignore[assignment]
 
@@ -748,16 +732,19 @@ class FiniteStateMachine(StateMachine):
             raise ValueError(f"Statemachine: {self._name} -> transitions: {transitions} must be a list of NodeIds")
 
     def _get_transition(self, source_state: State, destination_state: State) -> Transition | None:
-        source_nodeid = getattr(source_state.node, "nodeid", None)
-        destination_nodeid = getattr(destination_state.node, "nodeid", None)
+        source_nodeid = _state_nodeid(source_state)
+        destination_nodeid = _state_nodeid(destination_state)
         if source_nodeid is None or destination_nodeid is None:
             return None
         for transition in self._transitions.values():
-            transition_source = getattr(transition.source_state, "node", None)
-            transition_destination = getattr(transition.destination_state, "node", None)
-            transition_source_nodeid = getattr(transition_source, "nodeid", None)
-            transition_destination_nodeid = getattr(transition_destination, "nodeid", None)
-            if transition_source_nodeid == source_nodeid and transition_destination_nodeid == destination_nodeid:
+            transition_source = transition.source_state
+            transition_destination = transition.destination_state
+            if transition_source is None or transition_destination is None:
+                continue
+            if (
+                _state_nodeid(transition_source) == source_nodeid
+                and _state_nodeid(transition_destination) == destination_nodeid
+            ):
                 return transition
         return None
 
@@ -765,53 +752,21 @@ class FiniteStateMachine(StateMachine):
         self,
         name: str,
         number: int,
+        standard_nodeid: int,
         source_state: State,
         destination_state: State,
-        optionals: bool = False,
     ) -> Transition:
-        try:
-            node = await self._state_machine_node.get_child_from_string(f"0:{name}")
-            transition_number = await node.get_child_from_string("0:TransitionNumber")
-            actual_number = await transition_number.read_value()
-            await transition_number.write_value(number, ua.VariantType.UInt32)
-            actual_number = number
-        except ua.UaStatusCodeError:
-            transition = Transition(
-                None,
-                name,
-                number,
-                source_state=source_state,
-                destination_state=destination_state,
-            )
-            node = await self.add_transition(transition, optionals=optionals)
-            actual_number = number
+        transition_id = ua.NodeId(standard_nodeid, 0)
         transition = Transition(
-            node.nodeid,
+            transition_id,
             name,
-            actual_number,
-            node=node,
+            number,
             source_state=source_state,
             destination_state=destination_state,
         )
-        transition.id = node.nodeid
-        for browse_name, target in (
-            ("FromState", source_state),
-            ("ToState", destination_state),
-        ):
-            references = await node.get_references(
-                ua.NodeId(getattr(ua.ObjectIds, browse_name)),
-                includesubtypes=False,
-            )
-            if target.node and not any(ref.NodeId == target.node.nodeid for ref in references):
-                await node.add_reference(
-                    target.node.nodeid,
-                    ua.NodeId(getattr(ua.ObjectIds, browse_name)),
-                    True,
-                    False,
-                )
-        self._transitions[node.nodeid] = transition
+        self._transitions[transition_id] = transition
         self._transition_names[name] = transition
-        self._transition_numbers[actual_number] = transition
+        self._transition_numbers[number] = transition
         await self.set_available_transitions(list(self._transitions.keys()))
         return transition
 
@@ -855,50 +810,25 @@ class ExclusiveLimitStateMachine(FiniteStateMachine):
         )
         await self.change_state(self._states_by_name["Low"])
         self.transition_map = None
-        await self._initialize_transition(
-            "LowLowToLow",
-            43,
-            self._states_by_name["LowLow"],
-            self._states_by_name["Low"],
-            optionals,
-        )
-        await self._initialize_transition(
-            "LowToLowLow",
-            34,
-            self._states_by_name["Low"],
-            self._states_by_name["LowLow"],
-            optionals,
-        )
-        await self._initialize_transition(
-            "HighToHighHigh",
-            21,
-            self._states_by_name["High"],
-            self._states_by_name["HighHigh"],
-            optionals,
-        )
-        await self._initialize_transition(
-            "HighHighToHigh",
-            12,
-            self._states_by_name["HighHigh"],
-            self._states_by_name["High"],
-            optionals,
-        )
+        for name, number, standard_nodeid, source, destination in (
+            ("LowLowToLow", 43, 9337, "LowLow", "Low"),
+            ("LowToLowLow", 34, 9338, "Low", "LowLow"),
+            ("HighToHighHigh", 21, 9340, "High", "HighHigh"),
+            ("HighHighToHigh", 12, 9339, "HighHigh", "High"),
+        ):
+            await self._initialize_transition(
+                name,
+                number,
+                standard_nodeid,
+                self._states_by_name[source],
+                self._states_by_name[destination],
+            )
 
     async def _initialize_states(self, names: dict[str, int]) -> None:
         for name, number in names.items():
             state_id = ua.NodeId(self._STANDARD_STATE_NODE_IDS[name], 0)
-            try:
-                node = await self._state_machine_node.get_child_from_string(f"0:{name}")
-                try:
-                    state_number_node = await node.get_child_from_string("0:StateNumber")
-                    await state_number_node.write_value(number, ua.VariantType.UInt32)
-                except ua.UaStatusCodeError:
-                    pass
-                state = State(state_id, name, number, node=node)
-                self._states[state_id] = state
-            except ua.UaStatusCodeError:
-                state = State(state_id, name, number)
-                await self.add_state(state)
+            state = State(state_id, name, number)
+            self._states[state_id] = state
             self._states_by_name[name] = state
         await self.set_available_states(
             [nodeid for state in self._states_by_name.values() if (nodeid := _state_nodeid(state)) is not None]
@@ -931,7 +861,7 @@ class ExclusiveLimitStateMachine(FiniteStateMachine):
             return await self.read_current_state()
         state = self._states_by_name[name]
         from_state = await self.read_current_state()
-        if from_state.node is not None and state.node is not None and from_state.node.nodeid != state.node.nodeid:
+        if _state_nodeid(from_state) != _state_nodeid(state):
             transition = self._get_transition(from_state, state)
             await self.change_state(state, transition)
         else:
@@ -979,23 +909,23 @@ class FileTransferStateMachine(FiniteStateMachine):
                 self._states_by_name[to_name],
             )
         self.transition_map = transition_map
-        for name, number, source, destination in (
-            ("IdleToReadPrepare", 12, "Idle", "ReadPrepare"),
-            ("ReadPrepareToReadTransfer", 23, "ReadPrepare", "ReadTransfer"),
-            ("ReadTransferToIdle", 31, "ReadTransfer", "Idle"),
-            ("IdleToApplyWrite", 14, "Idle", "ApplyWrite"),
-            ("ApplyWriteToIdle", 41, "ApplyWrite", "Idle"),
-            ("ReadPrepareToError", 25, "ReadPrepare", "Error"),
-            ("ReadTransferToError", 35, "ReadTransfer", "Error"),
-            ("ApplyWriteToError", 45, "ApplyWrite", "Error"),
-            ("ErrorToIdle", 51, "Error", "Idle"),
+        for name, number, standard_nodeid, source, destination in (
+            ("IdleToReadPrepare", 12, 15825, "Idle", "ReadPrepare"),
+            ("ReadPrepareToReadTransfer", 23, 15827, "ReadPrepare", "ReadTransfer"),
+            ("ReadTransferToIdle", 31, 15829, "ReadTransfer", "Idle"),
+            ("IdleToApplyWrite", 14, 15831, "Idle", "ApplyWrite"),
+            ("ApplyWriteToIdle", 41, 15833, "ApplyWrite", "Idle"),
+            ("ReadPrepareToError", 25, 15835, "ReadPrepare", "Error"),
+            ("ReadTransferToError", 35, 15837, "ReadTransfer", "Error"),
+            ("ApplyWriteToError", 45, 15839, "ApplyWrite", "Error"),
+            ("ErrorToIdle", 51, 15841, "Error", "Idle"),
         ):
             await self._initialize_transition(
                 name,
                 number,
+                standard_nodeid,
                 self._states_by_name[source],
                 self._states_by_name[destination],
-                optionals,
             )
         await self._link_method("Reset", self.reset)
 
@@ -1009,14 +939,8 @@ class FileTransferStateMachine(FiniteStateMachine):
         )
         for name, number, standard_nodeid in states:
             state_id = ua.NodeId(standard_nodeid, 0)
-            try:
-                node = await self._state_machine_node.get_child_from_string(f"0:{name}")
-                await (await node.get_child_from_string("0:StateNumber")).write_value(number, ua.VariantType.UInt32)
-                state = State(state_id, name, number, node=node)
-                self._states[state_id] = state
-            except ua.UaStatusCodeError:
-                state = State(state_id, name, number)
-                await self.add_state(state)
+            state = State(state_id, name, number)
+            self._states[state_id] = state
             self._states_by_name[name] = state
         await self.set_available_states(
             [nodeid for state in self._states_by_name.values() if (nodeid := _state_nodeid(state)) is not None]
@@ -1117,23 +1041,23 @@ class ProgramStateMachine(FiniteStateMachine):
                 self._states_by_name[to_name],
             )
         self.transition_map = transition_map
-        for name, number, source, destination in (
-            ("HaltedToReady", 1, "Halted", "Ready"),
-            ("ReadyToRunning", 2, "Ready", "Running"),
-            ("RunningToHalted", 3, "Running", "Halted"),
-            ("RunningToReady", 4, "Running", "Ready"),
-            ("RunningToSuspended", 5, "Running", "Suspended"),
-            ("SuspendedToRunning", 6, "Suspended", "Running"),
-            ("SuspendedToHalted", 7, "Suspended", "Halted"),
-            ("SuspendedToReady", 8, "Suspended", "Ready"),
-            ("ReadyToHalted", 9, "Ready", "Halted"),
+        for name, number, standard_nodeid, source, destination in (
+            ("HaltedToReady", 1, 2408, "Halted", "Ready"),
+            ("ReadyToRunning", 2, 2410, "Ready", "Running"),
+            ("RunningToHalted", 3, 2412, "Running", "Halted"),
+            ("RunningToReady", 4, 2414, "Running", "Ready"),
+            ("RunningToSuspended", 5, 2416, "Running", "Suspended"),
+            ("SuspendedToRunning", 6, 2418, "Suspended", "Running"),
+            ("SuspendedToHalted", 7, 2420, "Suspended", "Halted"),
+            ("SuspendedToReady", 8, 2422, "Suspended", "Ready"),
+            ("ReadyToHalted", 9, 2424, "Ready", "Halted"),
         ):
             await self._initialize_transition(
                 name,
                 number,
+                standard_nodeid,
                 self._states_by_name[source],
                 self._states_by_name[destination],
-                optionals,
             )
         for name in ("Start", "Suspend", "Resume", "Halt", "Reset"):
             try:
@@ -1155,14 +1079,8 @@ class ProgramStateMachine(FiniteStateMachine):
         )
         for name, number, standard_nodeid in states:
             state_id = ua.NodeId(standard_nodeid, 0)
-            try:
-                node = await self._state_machine_node.get_child_from_string(f"0:{name}")
-                await (await node.get_child_from_string("0:StateNumber")).write_value(number, ua.VariantType.UInt32)
-                state = State(state_id, name, number, node=node)
-                self._states[state_id] = state
-            except ua.UaStatusCodeError:
-                state = State(state_id, name, number)
-                await self.add_state(state)
+            state = State(state_id, name, number)
+            self._states[state_id] = state
             self._states_by_name[name] = state
         await self.set_available_states(
             [nodeid for state in self._states_by_name.values() if (nodeid := _state_nodeid(state)) is not None]
@@ -1179,85 +1097,45 @@ class ProgramStateMachine(FiniteStateMachine):
 
     async def _change_program_state(
         self,
-        destination: State,
-        transition: Transition | None,
+        destination_name: str,
+        allowed_from_names: tuple[str, ...],
         event_msg: str,
         intermediate_result: str,
-    ) -> None:
-        setattr(self._evgen.event, "IntermediateResult", ua.Variant(intermediate_result, ua.VariantType.String))
-        try:
-            await self.change_state(destination, transition, event_msg=event_msg)
-        finally:
-            setattr(self._evgen.event, "IntermediateResult", None)
+    ) -> str:
+        """Check the current state and change it atomically, inside _change_lock."""
+        async with self._change_lock:
+            from_state = await self.read_current_state()
+            if from_state.name not in allowed_from_names:
+                raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
+            destination = self._states_by_name[destination_name]
+            transition = self._get_transition(from_state, destination)
+            setattr(self._evgen.event, "IntermediateResult", ua.Variant(intermediate_result, ua.VariantType.String))
+            try:
+                await self._change_state_locked(destination, transition, event_msg)
+            finally:
+                setattr(self._evgen.event, "IntermediateResult", None)
+            from_name = from_state.name or "Unknown"
+            self._record_transition(from_name, destination_name)
+            return from_name
 
     async def start(self, parent: ua.NodeId) -> list[Any]:
-        current_state = await self.read_current_state()
-        if current_state.name != "Ready":
-            raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        running = self._states_by_name["Running"]
-        await self._change_program_state(
-            running,
-            self._get_transition(current_state, running),
-            "Program started",
-            "Running",
-        )
-        self._record_transition("Ready", "Running")
+        await self._change_program_state("Running", ("Ready",), "Program started", "Running")
         return []
 
     async def suspend(self, parent: ua.NodeId) -> list[Any]:
-        current_state = await self.read_current_state()
-        if current_state.name != "Running":
-            raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        suspended = self._states_by_name["Suspended"]
-        await self._change_program_state(
-            suspended,
-            self._get_transition(current_state, suspended),
-            "Program suspended",
-            "Suspended",
-        )
-        self._record_transition("Running", "Suspended")
+        await self._change_program_state("Suspended", ("Running",), "Program suspended", "Suspended")
         return []
 
     async def resume(self, parent: ua.NodeId) -> list[Any]:
-        current_state = await self.read_current_state()
-        if current_state.name != "Suspended":
-            raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        running = self._states_by_name["Running"]
-        await self._change_program_state(
-            running,
-            self._get_transition(current_state, running),
-            "Program resumed",
-            "Running",
-        )
-        self._record_transition("Suspended", "Running")
+        await self._change_program_state("Running", ("Suspended",), "Program resumed", "Running")
         return []
 
     async def halt(self, parent: ua.NodeId) -> list[Any]:
-        current_state = await self.read_current_state()
-        if current_state.name not in ("Running", "Ready", "Suspended"):
-            raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        from_name = current_state.name or "Unknown"
-        halted = self._states_by_name["Halted"]
-        await self._change_program_state(
-            halted,
-            self._get_transition(current_state, halted),
-            "Program halted",
-            "Halted",
-        )
-        self._record_transition(from_name, "Halted")
+        await self._change_program_state("Halted", ("Running", "Ready", "Suspended"), "Program halted", "Halted")
         return []
 
     async def reset(self, parent: ua.NodeId) -> list[Any]:
-        current_state = await self.read_current_state()
-        if current_state.name != "Halted":
-            raise ua.UaStatusCodeError(ua.StatusCodes.BadInvalidState)
-        ready = self._states_by_name["Ready"]
-        await self._change_program_state(
-            ready,
-            self._get_transition(current_state, ready),
-            "Program reset",
-            "Ready",
-        )
+        await self._change_program_state("Ready", ("Halted",), "Program reset", "Ready")
         self.execution_history.clear()
         self.intermediate_result = None
         return []
@@ -1311,20 +1189,20 @@ class ShelvedStateMachine(FiniteStateMachine):
                 self._states_by_name[to_name],
             )
         self.transition_map = transition_map
-        for name, number, source, destination in (
-            ("UnshelvedToTimedShelved", 12, "Unshelved", "TimedShelved"),
-            ("TimedShelvedToUnshelved", 21, "TimedShelved", "Unshelved"),
-            ("TimedShelvedToOneShotShelved", 23, "TimedShelved", "OneShotShelved"),
-            ("UnshelvedToOneShotShelved", 13, "Unshelved", "OneShotShelved"),
-            ("OneShotShelvedToUnshelved", 31, "OneShotShelved", "Unshelved"),
-            ("OneShotShelvedToTimedShelved", 32, "OneShotShelved", "TimedShelved"),
+        for name, number, standard_nodeid, source, destination in (
+            ("UnshelvedToTimedShelved", 12, 2935, "Unshelved", "TimedShelved"),
+            ("TimedShelvedToUnshelved", 21, 2940, "TimedShelved", "Unshelved"),
+            ("TimedShelvedToOneShotShelved", 23, 2942, "TimedShelved", "OneShotShelved"),
+            ("UnshelvedToOneShotShelved", 13, 2936, "Unshelved", "OneShotShelved"),
+            ("OneShotShelvedToUnshelved", 31, 2943, "OneShotShelved", "Unshelved"),
+            ("OneShotShelvedToTimedShelved", 32, 2945, "OneShotShelved", "TimedShelved"),
         ):
             await self._initialize_transition(
                 name,
                 number,
+                standard_nodeid,
                 self._states_by_name[source],
                 self._states_by_name[destination],
-                optionals,
             )
         for name in ("Unshelve", "OneShotShelve", "TimedShelve"):
             try:
@@ -1342,14 +1220,8 @@ class ShelvedStateMachine(FiniteStateMachine):
         )
         for name, number, standard_nodeid in states:
             state_id = ua.NodeId(standard_nodeid, 0)
-            try:
-                node = await self._state_machine_node.get_child_from_string(f"0:{name}")
-                await (await node.get_child_from_string("0:StateNumber")).write_value(number, ua.VariantType.UInt32)
-                state = State(state_id, name, number, node=node)
-                self._states[state_id] = state
-            except ua.UaStatusCodeError:
-                state = State(state_id, name, number)
-                await self.add_state(state)
+            state = State(state_id, name, number)
+            self._states[state_id] = state
             self._states_by_name[name] = state
         await self.set_available_states(
             [nodeid for state in self._states_by_name.values() if (nodeid := _state_nodeid(state)) is not None]
