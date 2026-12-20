@@ -18,6 +18,8 @@ from asyncua.ua.ua_binary import test_bit
 from .address_space import AddressSpace
 
 if TYPE_CHECKING:
+    from asyncua.common.events import Event
+
     from .internal_subscription import InternalSubscription
 
 
@@ -352,7 +354,7 @@ class MonitoredItemService:
             return True
         return False
 
-    async def trigger_event(self, event: Any, mid: int | None = None) -> bool:
+    async def trigger_event(self, event: Event, mid: int | None = None) -> bool:
         if event.emitting_node not in self._monitored_events:
             self.logger.debug("%s has NO subscription for events %s from node: %s", self, event, event.emitting_node)
             return False
@@ -366,7 +368,7 @@ class MonitoredItemService:
                 await self._trigger_event(event, mid)
         return True
 
-    async def _trigger_event(self, event: Any, mid: int) -> None:
+    async def _trigger_event(self, event: Event, mid: int) -> None:
         if mid not in self._monitored_items:
             self.logger.debug(
                 "Could not find monitored items for id %s for event %s in subscription %s", mid, event, self
@@ -391,7 +393,7 @@ class WhereClauseEvaluator:
         self.elements = whereclause.Elements
         self._aspace = aspace
 
-    def eval(self, event: Any) -> bool:
+    def eval(self, event: Event) -> bool:
         if not self.elements:
             return True
         try:
@@ -403,7 +405,7 @@ class WhereClauseEvaluator:
             return False
         return bool(res)
 
-    def _eval_el(self, index: int, event: Any) -> Any:
+    def _eval_el(self, index: int, event: Event) -> Any:
         el = self.elements[index]
         ops = el.FilterOperands
         if el.FilterOperator == ua.FilterOperator.Equals:
@@ -441,7 +443,7 @@ class WhereClauseEvaluator:
     def _like_operator(self, string: str, pattern: str) -> bool:
         raise NotImplementedError
 
-    def _eval_op(self, op: Any, event: Any) -> Any:
+    def _eval_op(self, op: ua.ExtensionObjectField[ua.FilterOperand], event: Event) -> Any:
         if isinstance(op, ua.ElementOperand):
             return self._eval_el(op.Index, event)
         if isinstance(op, ua.AttributeOperand):
