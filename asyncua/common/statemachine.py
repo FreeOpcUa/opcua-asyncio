@@ -1147,7 +1147,20 @@ class ProgramStateMachine(FiniteStateMachine):
 
 
 class ShelvedStateMachine(FiniteStateMachine):
-    """Alarm shelving state machine with timed and one-shot shelving."""
+    """
+    Alarm shelving state machine with timed and one-shot shelving.
+
+    Every shelving transition emits a TransitionEvent (OPC 10000-16 section
+    4.4.2 requires an event on significant state changes). The
+    AuditConditionShelvingEventType (i=11093) audit events that the standard
+    shelving methods declare via AlwaysGeneratesEvent are not emitted here:
+    they carry AlarmConditionType context fields and belong to the condition
+    instance, not to this standalone machine.
+
+    The optional "Shelving2" method variants of ShelvedStateMachineType
+    (TimedShelve2 i=24756, Unshelve2 i=24758, OneShotShelve2 i=24760) are
+    not implemented.
+    """
 
     def __init__(
         self,
@@ -1232,7 +1245,7 @@ class ShelvedStateMachine(FiniteStateMachine):
     async def unshelve(self, parent: ua.NodeId) -> list[Any]:
         unshelved = self._states_by_name["Unshelved"]
         from_state = await self.read_current_state()
-        await self.change_state(unshelved, self._get_transition(from_state, unshelved))
+        await self.change_state(unshelved, self._get_transition(from_state, unshelved), event_msg="Alarm unshelved")
         self._cancel_shelve_task()
         if self._unshelve_time_node:
             await self._unshelve_time_node.write_value(0.0, ua.VariantType.Double)
@@ -1241,7 +1254,9 @@ class ShelvedStateMachine(FiniteStateMachine):
     async def oneShotShelve(self, parent: ua.NodeId) -> list[Any]:
         one_shot = self._states_by_name["OneShotShelved"]
         from_state = await self.read_current_state()
-        await self.change_state(one_shot, self._get_transition(from_state, one_shot))
+        await self.change_state(
+            one_shot, self._get_transition(from_state, one_shot), event_msg="Alarm one-shot shelved"
+        )
         self._cancel_shelve_task()
         if self._unshelve_time_node:
             await self._unshelve_time_node.write_value(0.0, ua.VariantType.Double)
@@ -1253,7 +1268,9 @@ class ShelvedStateMachine(FiniteStateMachine):
             duration_ms = args[0].Value if isinstance(args[0], ua.Variant) else args[0]
         timed_shelved = self._states_by_name["TimedShelved"]
         from_state = await self.read_current_state()
-        await self.change_state(timed_shelved, self._get_transition(from_state, timed_shelved))
+        await self.change_state(
+            timed_shelved, self._get_transition(from_state, timed_shelved), event_msg="Alarm timed shelved"
+        )
         self._cancel_shelve_task()
         if duration_ms is not None:
             duration_ms = max(0.0, float(duration_ms))
@@ -1270,7 +1287,9 @@ class ShelvedStateMachine(FiniteStateMachine):
             await self._unshelve_time_node.write_value(0.0, ua.VariantType.Double)
         unshelved = self._states_by_name["Unshelved"]
         from_state = await self.read_current_state()
-        await self.change_state(unshelved, self._get_transition(from_state, unshelved))
+        await self.change_state(
+            unshelved, self._get_transition(from_state, unshelved), event_msg="Timed shelving expired"
+        )
 
     def _cancel_shelve_task(self) -> None:
         if self._shelve_task is not None:

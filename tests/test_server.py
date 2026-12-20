@@ -1579,6 +1579,42 @@ async def test_shelved_state_machine_rejected_timed_shelve_keeps_timer(server: S
     assert shelved._current_state.name == "Unshelved"
 
 
+async def test_shelved_state_machine_emits_transition_events(server: Server) -> None:
+    idx = await server.register_namespace("http://test.shelved.statemachine.events")
+    shelved = asyncua.ShelvedStateMachine(server, server.nodes.objects, idx, "EventShelved")
+    await shelved.install(optionals=True)
+
+    captured: list[str] = []
+    evgen = shelved._evgen
+    original_trigger = evgen.trigger
+
+    async def spy_trigger(*args, **kwargs) -> None:
+        captured.append(evgen.event.Message.Text)
+        await original_trigger(*args, **kwargs)
+
+    evgen.trigger = spy_trigger
+    try:
+        await shelved.timedShelve(server.nodes.objects.nodeid, ua.Variant(100, ua.VariantType.UInt32))
+        assert shelved._current_state.name == "TimedShelved"
+        await shelved.unshelve(server.nodes.objects.nodeid)
+        assert shelved._current_state.name == "Unshelved"
+        await shelved.timedShelve(server.nodes.objects.nodeid, ua.Variant(50, ua.VariantType.UInt32))
+        await asyncio.sleep(0.15)
+        assert shelved._current_state.name == "Unshelved"
+        await shelved.oneShotShelve(server.nodes.objects.nodeid)
+        assert shelved._current_state.name == "OneShotShelved"
+    finally:
+        evgen.trigger = original_trigger
+
+    assert captured == [
+        "Alarm timed shelved",
+        "Alarm unshelved",
+        "Alarm timed shelved",
+        "Timed shelving expired",
+        "Alarm one-shot shelved",
+    ]
+
+
 @pytest.mark.parametrize(
     "nodeid",
     [
