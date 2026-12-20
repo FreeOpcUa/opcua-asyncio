@@ -32,6 +32,12 @@ def with_source_timestamp(datavalue: ua.DataValue) -> ua.DataValue:
     return dataclasses.replace(datavalue, SourceTimestamp=datavalue.ServerTimestamp or datetime.now(UTC))
 
 
+def _source_timestamp(datavalue: ua.DataValue) -> datetime:
+    if datavalue.SourceTimestamp is None:
+        raise ValueError("Historized DataValue has no SourceTimestamp")
+    return datavalue.SourceTimestamp
+
+
 class UaNodeAlreadyHistorizedError(ua.UaError):
     pass
 
@@ -154,7 +160,7 @@ class HistoryDict(HistoryStorageInterface):
         data.append(with_source_timestamp(datavalue))
         now = datetime.now(UTC)
         if period:
-            while len(data) and now - data[0].SourceTimestamp > period:  # type: ignore[operator]
+            while len(data) and now - _source_timestamp(data[0]) > period:
                 data.pop(0)
         if count and len(data) > count:
             data.pop(0)
@@ -178,15 +184,15 @@ class HistoryDict(HistoryStorageInterface):
             results = [
                 dv
                 for dv in reversed(self._datachanges[node_id])
-                if end == ua.get_win_epoch() or dv.SourceTimestamp <= end  # type: ignore[operator]
+                if end == ua.get_win_epoch() or _source_timestamp(dv) <= end
             ]
         elif end == ua.get_win_epoch():
-            results = [dv for dv in self._datachanges[node_id] if start <= dv.SourceTimestamp]  # type: ignore[operator]
+            results = [dv for dv in self._datachanges[node_id] if start <= _source_timestamp(dv)]
         elif start > end:
-            results = [dv for dv in reversed(self._datachanges[node_id]) if end <= dv.SourceTimestamp <= start]  # type: ignore[operator]
+            results = [dv for dv in reversed(self._datachanges[node_id]) if end <= _source_timestamp(dv) <= start]
 
         else:
-            results = [dv for dv in self._datachanges[node_id] if start <= dv.SourceTimestamp <= end]  # type: ignore[operator]
+            results = [dv for dv in self._datachanges[node_id] if start <= _source_timestamp(dv) <= end]
 
         if nb_values and len(results) > nb_values:
             results = results[:nb_values]
@@ -196,8 +202,8 @@ class HistoryDict(HistoryStorageInterface):
             results = results[: self.max_history_data_response_size]
         return results, cont
 
-    async def new_historized_event(  # type: ignore[override]
-        self, source_id: ua.NodeId, evtypes: list[ua.NodeId], period: timedelta | None, count: int = 0
+    async def new_historized_event(
+        self, source_id: ua.NodeId, evtypes: list[Node], period: timedelta | None, count: int = 0
     ) -> None:
         self._events.setdefault(source_id, [])
         self._events_periods[source_id] = period, count
