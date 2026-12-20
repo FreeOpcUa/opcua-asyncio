@@ -35,10 +35,12 @@ def _child_node(field: str) -> ua.NodeId:
     return ua.NodeId(getattr(ua.ObjectIds, f"Server_ServerDiagnostics_ServerDiagnosticsSummary_{field}"))
 
 
-async def _start_server(port: int) -> Server:
+async def _start_server(port: int, enable_diagnostics: bool = False) -> Server:
     srv = Server()
     await srv.init()
     srv.set_endpoint(f"opc.tcp://127.0.0.1:{port}")
+    if enable_diagnostics:
+        await srv.enable_diagnostics()
     await srv.start()
     return srv
 
@@ -65,7 +67,7 @@ async def _wait_for_field(srv: Server, field: str, expected: Any, timeout: float
     await _wait_until(predicate, timeout)
 
 
-async def test_initial_state_is_zeroed() -> None:
+async def test_initial_state_is_zeroed_and_disabled() -> None:
     srv = await _start_server(find_free_port())
     try:
         summary = await _read_summary(srv)
@@ -73,14 +75,41 @@ async def test_initial_state_is_zeroed() -> None:
             assert getattr(summary, field) == 0, field
             assert await srv.get_node(_child_node(field)).read_value() == 0, field
         enabled = await srv.get_node(_ENABLED_FLAG_NODE).read_value()
-        assert enabled is True
+        assert enabled is False
+        assert srv.iserver.diagnostics.enabled is False
     finally:
+        await srv.stop()
+
+
+async def test_local_enable_disable_api() -> None:
+    port = find_free_port()
+    srv = await _start_server(port, enable_diagnostics=True)
+    client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
+    try:
+        assert await srv.get_node(_ENABLED_FLAG_NODE).read_value() is True
+        await client.connect()
+        await _wait_for_field(srv, "CumulatedSessionCount", 1)
+        await srv.disable_diagnostics()
+        assert await srv.get_node(_ENABLED_FLAG_NODE).read_value() is False
+        assert srv.iserver.diagnostics.enabled is False
+        client2 = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
+        await client2.connect()
+        await asyncio.sleep(1.5)
+        assert srv.iserver.diagnostics._cumulated_session_count == 1
+        await srv.enable_diagnostics()
+        await _wait_for_field(srv, "CurrentSessionCount", 2)
+        summary = await _read_summary(srv)
+        assert summary.CumulatedSessionCount == 0
+        await client2.disconnect()
+        await _wait_for_field(srv, "CurrentSessionCount", 1)
+    finally:
+        await client.disconnect()
         await srv.stop()
 
 
 async def test_session_lifecycle_counters() -> None:
     port = find_free_port()
-    srv = await _start_server(port)
+    srv = await _start_server(port, enable_diagnostics=True)
     client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
     try:
         await client.connect()
@@ -98,7 +127,7 @@ async def test_session_lifecycle_counters() -> None:
 
 async def test_transport_loss_without_close_counts_as_abort() -> None:
     port = find_free_port()
-    srv = await _start_server(port)
+    srv = await _start_server(port, enable_diagnostics=True)
     client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
     await client.connect()
     try:
@@ -121,7 +150,7 @@ async def test_transport_loss_without_close_counts_as_abort() -> None:
 
 async def test_idle_session_counts_as_timeout() -> None:
     port = find_free_port()
-    srv = await _start_server(port)
+    srv = await _start_server(port, enable_diagnostics=True)
     srv.iserver.min_session_timeout_ms = 100
     client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5, watchdog_intervall=0.3)
     client.session_timeout = 500
@@ -157,7 +186,7 @@ class _DenyAllUserManager:
 
 async def test_rejected_activation_counts_as_security_rejection() -> None:
     port = find_free_port()
-    srv = await _start_server(port)
+    srv = await _start_server(port, enable_diagnostics=True)
     srv.iserver.set_user_manager(_DenyAllUserManager())
     client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
     try:
@@ -186,7 +215,7 @@ async def test_rejected_activation_counts_as_security_rejection() -> None:
 
 async def test_subscription_counters() -> None:
     port = find_free_port()
-    srv = await _start_server(port)
+    srv = await _start_server(port, enable_diagnostics=True)
     client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
     try:
         await client.connect()
@@ -207,44 +236,58 @@ async def test_subscription_counters() -> None:
         await srv.stop()
 
 
-async def test_enabled_flag_reset_and_disable() -> None:
+async def test_enabled_flag_reset_and_disable_via_wire() -> None:
     port = find_free_port()
     srv = await _start_server(port)
     client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
     client2: Client | None = None
+    client3: Client | None = None
     flag_node = srv.get_node(_ENABLED_FLAG_NODE)
     try:
         await client.connect()
-        await _wait_for_field(srv, "CumulatedSessionCount", 1)
+        assert srv.iserver.diagnostics._cumulated_session_count == 0
         await flag_node.write_value(True)
-        await _wait_for_field(srv, "CumulatedSessionCount", 0)
+        await _wait_for_field(srv, "CurrentSessionCount", 1)
         summary = await _read_summary(srv)
-        assert summary.CurrentSessionCount == 1
-        await flag_node.write_value(False)
-        assert srv.iserver.diagnostics.enabled is False
+        assert summary.CumulatedSessionCount == 0
         client2 = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
         await client2.connect()
+        await _wait_for_field(srv, "CumulatedSessionCount", 1)
+        await _wait_for_field(srv, "CurrentSessionCount", 2)
+        await flag_node.write_value(True)
+
+        async def cumulated_is_zero() -> bool:
+            return (await _read_summary(srv)).CumulatedSessionCount == 0
+
+        await _wait_until(cumulated_is_zero)
+        summary = await _read_summary(srv)
+        assert summary.CurrentSessionCount == 2
+        await flag_node.write_value(False)
+        assert srv.iserver.diagnostics.enabled is False
+        client3 = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
+        await client3.connect()
         await asyncio.sleep(1.5)
         assert srv.iserver.diagnostics._cumulated_session_count == 0
         await flag_node.write_value(True)
-        await _wait_for_field(srv, "CurrentSessionCount", 2)
+        await _wait_for_field(srv, "CurrentSessionCount", 3)
         summary = await _read_summary(srv)
         assert summary.CumulatedSessionCount == 0
-        await client2.disconnect()
-        await _wait_for_field(srv, "CurrentSessionCount", 1)
+        await client3.disconnect()
+        await _wait_for_field(srv, "CurrentSessionCount", 2)
     finally:
         await client.disconnect()
-        if client2 is not None:
-            try:
-                await client2.disconnect()
-            except Exception:
-                pass
+        for extra in (client2, client3):
+            if extra is not None:
+                try:
+                    await extra.disconnect()
+                except Exception:
+                    pass
         await srv.stop()
 
 
 async def test_datachange_notification_on_summary_child() -> None:
     port = find_free_port()
-    srv = await _start_server(port)
+    srv = await _start_server(port, enable_diagnostics=True)
     client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
     client2: Client | None = None
     try:
@@ -287,9 +330,21 @@ def _fake_subscription(interval: float) -> Any:
     return sub
 
 
+def test_diagnostics_disabled_by_default() -> None:
+    diag = ServerDiagnostics(_fake_subscription_service())
+    assert diag.enabled is False
+    diag.on_session_created(_fake_session(1))
+    diag.on_request_rejected(ua.StatusCode(ua.StatusCodes.BadInternalError), ua.NodeId(1))
+    summary = diag.snapshot()
+    assert summary.CumulatedSessionCount == 0
+    assert summary.RejectedRequestsCount == 0
+    assert summary.CurrentSessionCount == 1
+
+
 def test_snapshot_counts_and_inclusion_rules() -> None:
     service = _fake_subscription_service()
     diag = ServerDiagnostics(service)
+    diag.on_enabled_flag_written(True)
     session = _fake_session(1)
     diag.on_session_created(session)
     diag.on_session_created(_fake_session(2))
@@ -332,8 +387,6 @@ def test_snapshot_counts_and_inclusion_rules() -> None:
 def test_disabled_freezes_counters_but_keeps_registry() -> None:
     service = _fake_subscription_service()
     diag = ServerDiagnostics(service)
-    diag.on_enabled_flag_written(False)
-    assert diag.enabled is False
     session = _fake_session(1)
     diag.on_session_created(session)
     diag.on_request_rejected(ua.StatusCode(ua.StatusCodes.BadUserAccessDenied), ua.NodeId(1))
@@ -352,6 +405,7 @@ def test_disabled_freezes_counters_but_keeps_registry() -> None:
 def test_reset_on_enabled_flag_write() -> None:
     service = _fake_subscription_service()
     diag = ServerDiagnostics(service)
+    diag.on_enabled_flag_written(True)
     diag.on_session_created(_fake_session(1))
     diag.on_request_rejected(ua.StatusCode(ua.StatusCodes.BadInternalError), ua.NodeId(1))
     diag.on_enabled_flag_written(True)

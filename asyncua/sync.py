@@ -841,6 +841,12 @@ class Server:
         return self.aio_obj.disable_clock(val)
 
     @syncmethod
+    def enable_diagnostics(self) -> None: ...
+
+    @syncmethod
+    def disable_diagnostics(self) -> None: ...
+
+    @syncmethod
     def register_namespace(self, uri: str) -> int: ...
 
     @syncmethod

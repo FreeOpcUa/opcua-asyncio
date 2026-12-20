@@ -68,7 +68,7 @@ class ServerDiagnostics:
     def __init__(self, subscription_service: SubscriptionService) -> None:
         self._subscription_service = subscription_service
         self._sessions: dict[ua.NodeId, InternalSession] = {}
-        self.enabled: bool = True
+        self.enabled: bool = False
         self._cumulated_session_count = 0
         self._security_rejected_session_count = 0
         self._rejected_session_count = 0

@@ -115,6 +115,7 @@ class InternalServer:
         self.server_status_node = Node(self.isession, ua.NodeId(ua.ObjectIds.Server_ServerStatus))
         self.time_task: asyncio.Task[None] | None = None
         self.diagnostics_task: asyncio.Task[None] | None = None
+        self._diagnostics_start_enabled: bool = False
         self._time_task_stop = False
         self.match_discovery_endpoint_url: bool = True
         self.match_discovery_source_ip: bool = True
@@ -272,8 +273,38 @@ class InternalServer:
     async def _init_diagnostics_nodes(self) -> None:
         await self._write_diagnostics_snapshot()
         enabled_flag = ua.NodeId(ua.ObjectIds.Server_ServerDiagnostics_EnabledFlag)
-        await self.write_attribute_value(enabled_flag, ua.DataValue(ua.Variant(True, ua.VariantType.Boolean)))
+        variant = ua.Variant(self._diagnostics_start_enabled, ua.VariantType.Boolean)
+        await self.write_attribute_value(enabled_flag, ua.DataValue(variant))
+        if self._diagnostics_start_enabled:
+            self.diagnostics.on_enabled_flag_written(True)
         self.set_attribute_value_setter(enabled_flag, self._on_enabled_flag_written)
+
+    async def enable_diagnostics(self) -> None:
+        """
+        Start collecting diagnostics data. Same effect as writing TRUE to the
+        EnabledFlag node from a client: resets all counters (Part 5 §6.3.3).
+        Before start() the request is remembered and applied while initializing
+        the diagnostics nodes.
+        """
+        if self.diagnostics_task is None:
+            self._diagnostics_start_enabled = True
+            return
+        await self._set_diagnostics_enabled_flag(True)
+
+    async def disable_diagnostics(self) -> None:
+        """
+        Stop collecting diagnostics data and freeze the diagnostic nodes at
+        their current values. Same effect as writing FALSE to the EnabledFlag
+        node from a client.
+        """
+        if self.diagnostics_task is None:
+            self._diagnostics_start_enabled = False
+            return
+        await self._set_diagnostics_enabled_flag(False)
+
+    async def _set_diagnostics_enabled_flag(self, enabled: bool) -> None:
+        enabled_flag = ua.NodeId(ua.ObjectIds.Server_ServerDiagnostics_EnabledFlag)
+        await self.write_attribute_value(enabled_flag, ua.DataValue(ua.Variant(enabled, ua.VariantType.Boolean)))
 
     def _on_enabled_flag_written(self, node: NodeData, attr: ua.AttributeIds, value: ua.DataValue) -> None:
         node.attributes[attr].value = value
