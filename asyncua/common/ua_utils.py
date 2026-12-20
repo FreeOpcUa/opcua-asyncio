@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Sequence
 from dataclasses import fields
 from datetime import datetime
 from enum import Enum, IntEnum, IntFlag
@@ -19,6 +20,7 @@ from ..ua.ua_binary import get_string_encoding
 
 if TYPE_CHECKING:
     from asyncua.common.node import Node
+    from asyncua.server.server import Server
 
 _logger = logging.getLogger(__name__)
 
@@ -282,7 +284,9 @@ async def get_base_data_type(datatype: Node) -> Node:
     raise ua.UaError(f"Datatype must be a subtype of builtin types {datatype!s}")
 
 
-async def get_nodes_of_namespace(server: Any, namespaces: list[str | int] | None = None) -> list[Node]:
+async def get_nodes_of_namespace(
+    server: Server, namespaces: Sequence[str | int] | str | int | None = None
+) -> list[Node]:
     """
     Get the nodes of one or more namespaces .
     Args:
@@ -293,7 +297,6 @@ async def get_nodes_of_namespace(server: Any, namespaces: list[str | int] | None
     """
     if namespaces is None:
         namespaces = []
-    assert namespaces is not None
     ns_available = await server.get_namespace_array()
 
     if not namespaces:
