@@ -11,7 +11,7 @@ import uuid
 from dataclasses import fields, is_dataclass
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar, get_type_hints
+from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar, get_type_hints
 
 import asyncua
 from asyncua import ua
@@ -43,6 +43,9 @@ _logger = logging.getLogger(__name__)
 
 _NsT = TypeVar("_NsT", ua.NodeId, ua.QualifiedName)
 _T = TypeVar("_T")
+
+
+RefSpecKey: TypeAlias = tuple[ua.NodeId, ua.NodeId, ua.NodeId]
 
 
 def _require(value: object, expected: type[_T]) -> _T:
@@ -242,7 +245,6 @@ class XmlImporter:
         }
         dangling_refs_to_missing_nodes = set(new_nodes)
 
-        RefSpecKey = tuple[ua.NodeId, ua.NodeId, ua.NodeId]  # (source_node_id, target_node_id, ref_type_id)
         node_reference_map: dict[RefSpecKey, ua.ReferenceDescription] = {}
 
         for new_node_id in new_nodes:
@@ -374,29 +376,27 @@ class XmlImporter:
         # These nodes will be added to the local server namespace.
         if obj.NamespaceIndex > 1 and obj.NamespaceIndex not in self.namespaces:
             raise UaError(f"Namespace index '{obj.NamespaceIndex}' referenced by '{obj}' is not defined in xml")
+        if obj.NamespaceIndex not in self.namespaces:
+            return obj
         if isinstance(obj, ua.NodeId):
-            if obj.NamespaceIndex in self.namespaces:
-                obj = ua.NodeId(
-                    Identifier=obj.Identifier,
-                    NamespaceIndex=self.namespaces[obj.NamespaceIndex],
-                    NodeIdType=obj.NodeIdType,
-                )
-        if isinstance(obj, ua.QualifiedName):
-            if obj.NamespaceIndex in self.namespaces:
-                obj = ua.QualifiedName(Name=obj.Name, NamespaceIndex=self.namespaces[obj.NamespaceIndex])
-        return obj
+            return ua.NodeId(
+                Identifier=obj.Identifier,
+                NamespaceIndex=self.namespaces[obj.NamespaceIndex],
+                NodeIdType=obj.NodeIdType,
+            )
+        return ua.QualifiedName(Name=obj.Name, NamespaceIndex=self.namespaces[obj.NamespaceIndex])
 
     def _get_add_node_item(self, obj: NodeData, no_namespace_migration: bool = False) -> ua.AddNodesItem:
         node = ua.AddNodesItem()
         node.NodeClass = getattr(ua.NodeClass, _require(obj.nodetype, str)[2:])
         if no_namespace_migration:
-            node.RequestedNewNodeId = obj.nodeid
-            node.BrowseName = obj.browsename
+            node.RequestedNewNodeId = _require(obj.nodeid, ua.NodeId)
+            node.BrowseName = _require(obj.browsename, ua.QualifiedName)
             if obj.parent and obj.parentlink:
-                node.ParentNodeId = obj.parent
-                node.ReferenceTypeId = obj.parentlink
+                node.ParentNodeId = _require(obj.parent, ua.NodeId)
+                node.ReferenceTypeId = _require(obj.parentlink, ua.NodeId)
             if obj.typedef:
-                node.TypeDefinition = obj.typedef
+                node.TypeDefinition = _require(obj.typedef, ua.NodeId)
         else:
             node.RequestedNewNodeId = self._migrate_ns(_require(obj.nodeid, ua.NodeId))
             node.BrowseName = self._migrate_ns(_require(obj.browsename, ua.QualifiedName))
@@ -470,7 +470,7 @@ class XmlImporter:
             attrs.Description = ua.LocalizedText(obj.desc)
         attrs.DisplayName = ua.LocalizedText(obj.displayname)
         if obj.datatype is not None:
-            attrs.DataType = obj.datatype
+            attrs.DataType = _require(obj.datatype, ua.NodeId)
         if obj.value is not None:
             attrs.Value = await self._add_variable_value(
                 obj,
@@ -665,7 +665,7 @@ class XmlImporter:
             attrs.Description = ua.LocalizedText(obj.desc)
         attrs.DisplayName = ua.LocalizedText(obj.displayname)
         if obj.datatype is not None:
-            attrs.DataType = obj.datatype
+            attrs.DataType = _require(obj.datatype, ua.NodeId)
         if obj.value:
             attrs.Value = await self._add_variable_value(
                 obj,
@@ -785,15 +785,13 @@ class XmlImporter:
         for data in obj.refs:
             ref = ua.AddReferencesItem()
             ref.IsForward = data.forward
-            ref.ReferenceTypeId = data.reftype
-            ref.SourceNodeId = obj.nodeid
-            ref.TargetNodeId = data.target
+            ref.ReferenceTypeId = _require(data.reftype, ua.NodeId)
+            ref.SourceNodeId = _require(obj.nodeid, ua.NodeId)
+            ref.TargetNodeId = _require(data.target, ua.NodeId)
             refs.append(ref)
         await self._add_references(refs)
 
-    def _get_edef(self, obj: NodeData) -> ua.EnumDefinition | None:
-        if not obj.definitions:
-            return None
+    def _get_edef(self, obj: NodeData) -> ua.EnumDefinition:
         edef = ua.EnumDefinition()
         for field in obj.definitions:
             f = ua.EnumField()
@@ -807,22 +805,20 @@ class XmlImporter:
             edef.Fields.append(f)
         return edef
 
-    def _get_sdef(self, obj: NodeData) -> ua.StructureDefinition | None:
-        if not obj.definitions:
-            return None
+    def _get_sdef(self, obj: NodeData) -> ua.StructureDefinition:
         sdef = ua.StructureDefinition()
         if obj.parent:
-            sdef.BaseDataType = obj.parent
+            sdef.BaseDataType = _require(obj.parent, ua.NodeId)
         for refdata in obj.refs:
             if refdata.reftype == self.session.nodes.HasEncoding.nodeid:
                 # supposing that default encoding is the first one...
-                sdef.DefaultEncodingId = refdata.target
+                sdef.DefaultEncodingId = _require(refdata.target, ua.NodeId)
                 break
         optional = False
         for field in obj.definitions:
             f = ua.StructureField()
             f.Name = field.name
-            f.DataType = field.datatype
+            f.DataType = _require(field.datatype, ua.NodeId)
             f.ValueRank = field.valuerank
             f.IsOptional = field.optional
             f.MaxStringLength = field.max_str_len
