@@ -146,9 +146,8 @@ class DataSetWriter(PubSubInformationModel):
         )
         return cls(dsw_cfg)
 
-    def generate_promoted_fields(self) -> list[Variant]:  # type: ignore[empty-body]
-        # @TODO
-        pass
+    def generate_promoted_fields(self) -> list[Variant]:
+        return []
 
     async def generate_uadp_dataset(self, pds: PublishedDataSet | PublishedDataItems) -> UadpDataSetMessage:
         msg_cfg = self._cfg.MessageSettings
