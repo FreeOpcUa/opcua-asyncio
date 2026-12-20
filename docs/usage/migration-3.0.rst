@@ -424,6 +424,8 @@ Client and Server
       - take one ``Node``; loop over several nodes
     * - ``session.add_nodes(nodestoadd=...)``, ``read(params=...)``, ``call(methodstocall=...)`` and the other service methods of ``UaClient``, ``UaSession`` and ``InternalSession``
       - the argument holding the request parameters is named ``parameters`` in every service method
+    * - a secure channel accepted a ``ClientNonce`` or ``ServerNonce`` of any length, or none
+      - opening or renewing the channel fails with ``BadNonceInvalid`` when the nonce length does not match the security policy
 
 .. code-block:: python
 

@@ -1790,6 +1790,22 @@ def _connection(limits: TransportLimits) -> SecureConnection:
     return connection
 
 
+@pytest.mark.parametrize("nonce", [None, b"", bytes(16)])
+def test_set_channel_rejects_nonce_of_wrong_length(nonce: bytes | None) -> None:
+    policy = SecurityPolicyNone()
+    policy.secure_channel_nonce_length = 32
+    connection = SecureConnection(policy, TransportLimits())
+    result = ua.OpenSecureChannelResult(ServerNonce=nonce)
+    with pytest.raises(ua.uaerrors.BadNonceInvalid):
+        connection.set_channel(result, ua.SecurityTokenRequestType.Issue, bytes(32))
+
+
+def test_set_channel_accepts_null_nonce_without_security() -> None:
+    connection = SecureConnection(SecurityPolicyNone(), TransportLimits())
+    connection.set_channel(ua.OpenSecureChannelResult(), ua.SecurityTokenRequestType.Issue, b"")
+    assert connection.remote_nonce == b""
+
+
 def test_incomplete_message_is_capped_by_max_message_size():
     limits = TransportLimits(max_recv_buffer=1024, max_chunk_count=1000, max_message_size=4096)
     connection = _connection(limits)
