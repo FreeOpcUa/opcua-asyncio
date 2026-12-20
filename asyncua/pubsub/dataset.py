@@ -135,7 +135,7 @@ class DataSetField:
         return self._meta.Name
 
     @property
-    def ArrayDimensions(self) -> list[UInt32]:
+    def ArrayDimensions(self) -> list[UInt32] | None:
         return self._meta.ArrayDimensions
 
     @property
