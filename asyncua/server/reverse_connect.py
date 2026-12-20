@@ -72,8 +72,8 @@ class OPCUAReverseProtocol(OPCUAProtocol):
         hello = ua.ReverseHello(ServerUri=self.server_uri, EndpointUrl=self.server_endpoint_url)
         self.transport.write(uatcp_to_binary(ua.MessageType.ReverseHello, hello))
 
-    def connection_lost(self, ex: BaseException | None) -> None:
-        super().connection_lost(ex)
+    def connection_lost(self, exc: BaseException | None) -> None:
+        super().connection_lost(exc)
         self.closed_event.set()
 
 

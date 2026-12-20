@@ -40,7 +40,7 @@ class AbstractSession(ABC):
         """
 
     @abstractmethod
-    async def translate_browsepaths_to_nodeids(self, browse_paths: list[ua.BrowsePath]) -> list[ua.BrowsePathResult]:
+    async def translate_browsepaths_to_nodeids(self, parameters: list[ua.BrowsePath]) -> list[ua.BrowsePathResult]:
         """
         https://reference.opcfoundation.org/Core/Part4/v104/5.8.4/
 
@@ -96,7 +96,7 @@ class AbstractSession(ABC):
         """
 
     @abstractmethod
-    async def history_read(self, params: ua.HistoryReadParameters) -> list[ua.HistoryReadResult]:
+    async def history_read(self, parameters: ua.HistoryReadParameters) -> list[ua.HistoryReadResult]:
         """
         https://reference.opcfoundation.org/Core/Part4/v104/5.10.3/
 
@@ -109,7 +109,7 @@ class AbstractSession(ABC):
         """
 
     @abstractmethod
-    async def history_update(self, params: ua.HistoryUpdateParameters) -> list[ua.HistoryUpdateResult]:
+    async def history_update(self, parameters: ua.HistoryUpdateParameters) -> list[ua.HistoryUpdateResult]:
         """
         https://reference.opcfoundation.org/Core/Part4/v104/5.10.5/
 
@@ -124,7 +124,7 @@ class AbstractSession(ABC):
     # NodeManagement Service Set: https://reference.opcfoundation.org/Core/Part4/v104/5.7.1/
 
     @abstractmethod
-    async def add_nodes(self, nodestoadd: list[ua.AddNodesItem]) -> list[ua.AddNodesResult]:
+    async def add_nodes(self, parameters: list[ua.AddNodesItem]) -> list[ua.AddNodesResult]:
         """
         https://reference.opcfoundation.org/Core/Part4/v104/5.7.2/
 
@@ -134,7 +134,7 @@ class AbstractSession(ABC):
         """
 
     @abstractmethod
-    async def add_references(self, refs: list[ua.AddReferencesItem]) -> list[ua.StatusCode]:
+    async def add_references(self, parameters: list[ua.AddReferencesItem]) -> list[ua.StatusCode]:
         """
         https://reference.opcfoundation.org/Core/Part4/v104/5.7.3/
 
@@ -144,7 +144,7 @@ class AbstractSession(ABC):
         """
 
     @abstractmethod
-    async def delete_nodes(self, params: ua.DeleteNodesParameters) -> list[ua.StatusCode]:
+    async def delete_nodes(self, parameters: ua.DeleteNodesParameters) -> list[ua.StatusCode]:
         """
         https://reference.opcfoundation.org/Core/Part4/v104/5.7.4/
 
@@ -152,7 +152,7 @@ class AbstractSession(ABC):
         """
 
     @abstractmethod
-    async def delete_references(self, refs: list[ua.DeleteReferencesItem]) -> list[ua.StatusCode]:
+    async def delete_references(self, parameters: list[ua.DeleteReferencesItem]) -> list[ua.StatusCode]:
         """
         https://reference.opcfoundation.org/Core/Part4/v104/5.7.5/
 
@@ -162,7 +162,7 @@ class AbstractSession(ABC):
     # Method Service Set: https://reference.opcfoundation.org/Core/Part4/v104/5.11.1/
 
     @abstractmethod
-    async def call(self, methodstocall: list[ua.CallMethodRequest]) -> list[ua.CallMethodResult]:
+    async def call(self, parameters: list[ua.CallMethodRequest]) -> list[ua.CallMethodResult]:
         """
         https://reference.opcfoundation.org/Core/Part4/v104/5.11.2/
 
@@ -174,7 +174,7 @@ class AbstractSession(ABC):
     @abstractmethod
     async def create_subscription(
         self,
-        params: ua.CreateSubscriptionParameters,
+        parameters: ua.CreateSubscriptionParameters,
         callback: Callable[..., Any],
     ) -> ua.CreateSubscriptionResult:
         """
@@ -199,7 +199,7 @@ class AbstractSession(ABC):
 
     @abstractmethod
     async def create_monitored_items(
-        self, params: ua.CreateMonitoredItemsParameters
+        self, parameters: ua.CreateMonitoredItemsParameters
     ) -> list[ua.MonitoredItemCreateResult]:
         """
         https://reference.opcfoundation.org/Core/Part4/v104/5.12.2/
@@ -214,7 +214,7 @@ class AbstractSession(ABC):
 
     @abstractmethod
     async def modify_monitored_items(
-        self, params: ua.ModifyMonitoredItemsParameters
+        self, parameters: ua.ModifyMonitoredItemsParameters
     ) -> list[ua.MonitoredItemModifyResult]:
         """
         https://reference.opcfoundation.org/Core/Part4/v104/5.12.3/
@@ -225,7 +225,7 @@ class AbstractSession(ABC):
         """
 
     @abstractmethod
-    async def delete_monitored_items(self, params: ua.DeleteMonitoredItemsParameters) -> list[ua.StatusCode]:
+    async def delete_monitored_items(self, parameters: ua.DeleteMonitoredItemsParameters) -> list[ua.StatusCode]:
         """
         https://reference.opcfoundation.org/Core/Part4/v104/5.12.6/
 
@@ -234,7 +234,7 @@ class AbstractSession(ABC):
         """
 
     @abstractmethod
-    async def transfer_subscriptions(self, params: ua.TransferSubscriptionsParameters) -> list[ua.TransferResult]:
+    async def transfer_subscriptions(self, parameters: ua.TransferSubscriptionsParameters) -> list[ua.TransferResult]:
         """
         https://reference.opcfoundation.org/Core/Part4/v104/5.13.7/
 

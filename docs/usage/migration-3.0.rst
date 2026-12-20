@@ -422,6 +422,8 @@ Client and Server
       - returns ``None``, like ``write_values``
     * - ``server.historize_node_data_change(node_or_list)``, same for ``dehistorize_node_data_change``, ``historize_node_event``, ``dehistorize_node_event``
       - take one ``Node``; loop over several nodes
+    * - ``session.add_nodes(nodestoadd=...)``, ``read(params=...)``, ``call(methodstocall=...)`` and the other service methods of ``UaClient``, ``UaSession`` and ``InternalSession``
+      - the argument holding the request parameters is named ``parameters`` in every service method
 
 .. code-block:: python
 
