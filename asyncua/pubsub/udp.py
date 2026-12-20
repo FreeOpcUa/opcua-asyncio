@@ -189,9 +189,9 @@ class OpcUdp(asyncio.DatagramProtocol):
     def connection_made(self, transport: asyncio.DatagramTransport) -> None:  # type: ignore[override]
         self.transport = transport
 
-    def datagram_received(self, data: bytes, source: tuple[str, int]) -> None:
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
         try:
-            logger.debug("Received Datagram from %s - %s", source, data)
+            logger.debug("Received Datagram from %s - %s", addr, data)
             buffer = Buffer(data)
             msg = UadpNetworkMessage.from_binary(buffer)
             logger.debug(msg)

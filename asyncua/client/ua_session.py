@@ -210,10 +210,10 @@ class UaSession(AbstractSession):
         response.ResponseHeader.ServiceResult.check()
         return response.Parameters.Results
 
-    async def translate_browsepaths_to_nodeids(self, browse_paths: list[ua.BrowsePath]) -> list[ua.BrowsePathResult]:
+    async def translate_browsepaths_to_nodeids(self, parameters: list[ua.BrowsePath]) -> list[ua.BrowsePathResult]:
         self.logger.debug("translate_browsepath_to_nodeid")
         request = ua.TranslateBrowsePathsToNodeIdsRequest()
-        request.Parameters.BrowsePaths = browse_paths
+        request.Parameters.BrowsePaths = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.TranslateBrowsePathsToNodeIdsResponse, data)
         self.logger.debug(response)
@@ -251,30 +251,30 @@ class UaSession(AbstractSession):
         response.ResponseHeader.ServiceResult.check()
         return response.Results
 
-    async def write(self, params: ua.WriteParameters) -> list[ua.StatusCode]:
+    async def write(self, parameters: ua.WriteParameters) -> list[ua.StatusCode]:
         self.logger.debug("write")
         request = ua.WriteRequest()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.WriteResponse, data)
         self.logger.debug(response)
         response.ResponseHeader.ServiceResult.check()
         return response.Results
 
-    async def history_read(self, params: ua.HistoryReadParameters) -> list[ua.HistoryReadResult]:
+    async def history_read(self, parameters: ua.HistoryReadParameters) -> list[ua.HistoryReadResult]:
         self.logger.info("history_read")
         request = ua.HistoryReadRequest()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.HistoryReadResponse, data)
         self.logger.debug(response)
         response.ResponseHeader.ServiceResult.check()
         return response.Results
 
-    async def history_update(self, params: ua.HistoryUpdateParameters) -> list[ua.HistoryUpdateResult]:
+    async def history_update(self, parameters: ua.HistoryUpdateParameters) -> list[ua.HistoryUpdateResult]:
         self.logger.info("history_update")
         request = ua.HistoryUpdateRequest()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.HistoryUpdateResponse, data)
         self.logger.debug(response)
@@ -315,40 +315,40 @@ class UaSession(AbstractSession):
 
     # --- NodeManagement Service Set ---
 
-    async def add_nodes(self, nodestoadd: list[ua.AddNodesItem]) -> list[ua.AddNodesResult]:
+    async def add_nodes(self, parameters: list[ua.AddNodesItem]) -> list[ua.AddNodesResult]:
         self.logger.info("add_nodes")
         request = ua.AddNodesRequest()
-        request.Parameters.NodesToAdd = nodestoadd
+        request.Parameters.NodesToAdd = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.AddNodesResponse, data)
         self.logger.debug(response)
         response.ResponseHeader.ServiceResult.check()
         return response.Results
 
-    async def add_references(self, refs: list[ua.AddReferencesItem]) -> list[ua.StatusCode]:
+    async def add_references(self, parameters: list[ua.AddReferencesItem]) -> list[ua.StatusCode]:
         self.logger.info("add_references")
         request = ua.AddReferencesRequest()
-        request.Parameters.ReferencesToAdd = refs
+        request.Parameters.ReferencesToAdd = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.AddReferencesResponse, data)
         self.logger.debug(response)
         response.ResponseHeader.ServiceResult.check()
         return response.Results
 
-    async def delete_references(self, refs: list[ua.DeleteReferencesItem]) -> list[ua.StatusCode]:
+    async def delete_references(self, parameters: list[ua.DeleteReferencesItem]) -> list[ua.StatusCode]:
         self.logger.info("delete")
         request = ua.DeleteReferencesRequest()
-        request.Parameters.ReferencesToDelete = refs
+        request.Parameters.ReferencesToDelete = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.DeleteReferencesResponse, data)
         self.logger.debug(response)
         response.ResponseHeader.ServiceResult.check()
         return response.Parameters.Results
 
-    async def delete_nodes(self, params: ua.DeleteNodesParameters) -> list[ua.StatusCode]:
+    async def delete_nodes(self, parameters: ua.DeleteNodesParameters) -> list[ua.StatusCode]:
         self.logger.info("delete_nodes")
         request = ua.DeleteNodesRequest()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.DeleteNodesResponse, data)
         self.logger.debug(response)
@@ -357,9 +357,9 @@ class UaSession(AbstractSession):
 
     # --- Method Service Set ---
 
-    async def call(self, methodstocall: list[ua.CallMethodRequest]) -> list[ua.CallMethodResult]:
+    async def call(self, parameters: list[ua.CallMethodRequest]) -> list[ua.CallMethodResult]:
         request = ua.CallRequest()
-        request.Parameters.MethodsToCall = methodstocall
+        request.Parameters.MethodsToCall = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.CallResponse, data)
         self.logger.debug(response)
@@ -369,11 +369,11 @@ class UaSession(AbstractSession):
     # --- Subscription Service Set ---
 
     async def create_subscription(
-        self, params: ua.CreateSubscriptionParameters, callback: Callable[..., Any]
+        self, parameters: ua.CreateSubscriptionParameters, callback: Callable[..., Any]
     ) -> ua.CreateSubscriptionResult:
         self.logger.debug("create_subscription")
         request = ua.CreateSubscriptionRequest()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.CreateSubscriptionResponse, data)
         response.ResponseHeader.ServiceResult.check()
@@ -386,13 +386,13 @@ class UaSession(AbstractSession):
         if self._subscription_callbacks and (self._publish_task is None or self._publish_task.done()):
             self._publish_task = asyncio.create_task(self._publish_loop())
 
-    async def update_subscription(self, params: ua.ModifySubscriptionParameters) -> ua.ModifySubscriptionResult:
+    async def update_subscription(self, parameters: ua.ModifySubscriptionParameters) -> ua.ModifySubscriptionResult:
         request = ua.ModifySubscriptionRequest()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.ModifySubscriptionResponse, data)
         response.ResponseHeader.ServiceResult.check()
-        self.logger.info("update_subscription success SubscriptionId %s", params.SubscriptionId)
+        self.logger.info("update_subscription success SubscriptionId %s", parameters.SubscriptionId)
         return response.Parameters
 
     modify_subscription = update_subscription  # legacy support
@@ -415,10 +415,10 @@ class UaSession(AbstractSession):
                 self.logger.warning("delete_subscriptions failed for %s: %s", sid, status)
         return response.Results
 
-    async def transfer_subscriptions(self, params: ua.TransferSubscriptionsParameters) -> list[ua.TransferResult]:
-        self.logger.info("transfer_subscriptions %s", list(params.SubscriptionIds))
+    async def transfer_subscriptions(self, parameters: ua.TransferSubscriptionsParameters) -> list[ua.TransferResult]:
+        self.logger.info("transfer_subscriptions %s", list(parameters.SubscriptionIds))
         request = ua.TransferSubscriptionsRequest()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.TransferSubscriptionsResponse, data)
         response.ResponseHeader.ServiceResult.check()
@@ -514,21 +514,21 @@ class UaSession(AbstractSession):
     # --- MonitoredItem Service Set ---
 
     async def create_monitored_items(
-        self, params: ua.CreateMonitoredItemsParameters
+        self, parameters: ua.CreateMonitoredItemsParameters
     ) -> list[ua.MonitoredItemCreateResult]:
         self.logger.info("create_monitored_items")
         request = ua.CreateMonitoredItemsRequest()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.CreateMonitoredItemsResponse, data)
         self.logger.debug(response)
         response.ResponseHeader.ServiceResult.check()
         return response.Results
 
-    async def delete_monitored_items(self, params: ua.DeleteMonitoredItemsParameters) -> list[ua.StatusCode]:
+    async def delete_monitored_items(self, parameters: ua.DeleteMonitoredItemsParameters) -> list[ua.StatusCode]:
         self.logger.info("delete_monitored_items")
         request = ua.DeleteMonitoredItemsRequest()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.DeleteMonitoredItemsResponse, data)
         self.logger.debug(response)
@@ -536,31 +536,31 @@ class UaSession(AbstractSession):
         return response.Results
 
     async def modify_monitored_items(
-        self, params: ua.ModifyMonitoredItemsParameters
+        self, parameters: ua.ModifyMonitoredItemsParameters
     ) -> list[ua.MonitoredItemModifyResult]:
         self.logger.info("modify_monitored_items")
         request = ua.ModifyMonitoredItemsRequest()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.ModifyMonitoredItemsResponse, data)
         self.logger.debug(response)
         response.ResponseHeader.ServiceResult.check()
         return response.Results
 
-    async def set_monitoring_mode(self, params: ua.SetMonitoringModeParameters) -> list[ua.uatypes.StatusCode]:
+    async def set_monitoring_mode(self, parameters: ua.SetMonitoringModeParameters) -> list[ua.uatypes.StatusCode]:
         self.logger.info("set_monitoring_mode")
         request = ua.SetMonitoringModeRequest()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.SetMonitoringModeResponse, data)
         self.logger.debug(response)
         response.ResponseHeader.ServiceResult.check()
         return response.Parameters.Results
 
-    async def set_publishing_mode(self, params: ua.SetPublishingModeParameters) -> list[ua.uatypes.StatusCode]:
+    async def set_publishing_mode(self, parameters: ua.SetPublishingModeParameters) -> list[ua.uatypes.StatusCode]:
         self.logger.info("set_publishing_mode")
         request = ua.SetPublishingModeRequest()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.SetPublishingModeResponse, data)
         self.logger.debug(response)

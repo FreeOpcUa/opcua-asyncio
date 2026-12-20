@@ -71,8 +71,8 @@ class OPCUAProtocol(asyncio.Protocol):
         if self.iserver.max_pending_activation_seconds > 0:
             self._activation_watchdog_task = asyncio.create_task(self._activation_watchdog())
 
-    def connection_lost(self, ex: BaseException | None) -> None:
-        _logger.info("Lost connection from %s, %s", self.peer_name, ex)
+    def connection_lost(self, exc: BaseException | None) -> None:
+        _logger.info("Lost connection from %s, %s", self.peer_name, exc)
         if self.transport is not None:
             self.transport.close()
             self.iserver.asyncio_transports.remove(self.transport)

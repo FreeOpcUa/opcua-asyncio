@@ -85,21 +85,21 @@ class InternalSession(AbstractSession):
         )
 
     async def get_endpoints(
-        self, params: ua.GetEndpointsParameters | None = None, sockname: tuple[str, int] | None = None
+        self, parameters: ua.GetEndpointsParameters | None = None, sockname: tuple[str, int] | None = None
     ) -> list[ua.EndpointDescription]:
-        return await self.iserver.get_endpoints(params, sockname)
+        return await self.iserver.get_endpoints(parameters, sockname)
 
     def is_activated(self) -> bool:
         return self.state == SessionState.Activated
 
     async def create_session(
-        self, params: ua.CreateSessionParameters, sockname: tuple[str, int] | None = None
+        self, parameters: ua.CreateSessionParameters, sockname: tuple[str, int] | None = None
     ) -> ua.CreateSessionResult:
         self.logger.info("Create session request")
         result = ua.CreateSessionResult()
         result.SessionId = self.session_id
         result.AuthenticationToken = self.auth_token
-        requested_timeout_ms = float(params.RequestedSessionTimeout or 0)
+        requested_timeout_ms = float(parameters.RequestedSessionTimeout or 0)
         revised_ms = min(
             max(requested_timeout_ms, self.iserver.min_session_timeout_ms),
             self.iserver.max_session_timeout_ms,
@@ -109,19 +109,19 @@ class InternalSession(AbstractSession):
         result.RevisedSessionTimeout = revised_ms
         result.MaxRequestMessageSize = 65536
         self.session_timeout = result.RevisedSessionTimeout / 1000
-        self.client_application_uri = params.ClientDescription.ApplicationUri
+        self.client_application_uri = parameters.ClientDescription.ApplicationUri
 
-        if self.iserver.certificate_validator and params.ClientCertificate:
+        if self.iserver.certificate_validator and parameters.ClientCertificate:
             await self.iserver.certificate_validator(
-                x509.load_der_x509_certificate(params.ClientCertificate), params.ClientDescription
+                x509.load_der_x509_certificate(parameters.ClientCertificate), parameters.ClientDescription
             )
 
         self.nonce = create_nonce(32)
         result.ServerNonce = self.nonce
 
         ep_params = ua.GetEndpointsParameters()
-        ep_params.EndpointUrl = params.EndpointUrl
-        result.ServerEndpoints = await self.get_endpoints(params=ep_params, sockname=sockname)
+        ep_params.EndpointUrl = parameters.EndpointUrl
+        result.ServerEndpoints = await self.get_endpoints(parameters=ep_params, sockname=sockname)
         return result
 
     async def close_session(self, delete_subs: bool = True) -> None:
@@ -182,7 +182,7 @@ class InternalSession(AbstractSession):
 
     async def activate_session(
         self,
-        params: ua.ActivateSessionParameters,
+        parameters: ua.ActivateSessionParameters,
         peer_certificate: bytes | None,
         require_same_user: bool = False,
         security_mode: ua.MessageSecurityMode = ua.MessageSecurityMode.None_,
@@ -194,9 +194,9 @@ class InternalSession(AbstractSession):
         first_activation = self.state == SessionState.Created
         if first_activation and InternalSession._current_connections >= InternalSession.max_connections:
             raise ServiceError(ua.StatusCodes.BadMaxConnectionsReached)
-        for _ in params.ClientSoftwareCertificates:
+        for _ in parameters.ClientSoftwareCertificates:
             result.Results.append(ua.StatusCode())
-        id_token = params.UserIdentityToken
+        id_token = parameters.UserIdentityToken
         if isinstance(id_token, ua.ExtensionObject) and id_token.TypeId == ua.NodeId(ua.ObjectIds.Null):
             # https://reference.opcfoundation.org/Core/Part4/v104/docs/5.6.3
             # Null or empty user token shall always be interpreted as anonymous.
@@ -210,7 +210,7 @@ class InternalSession(AbstractSession):
                 if isinstance(id_token, ua.UserNameIdentityToken):
                     username, password = self.iserver.decrypt_user_token(self, id_token)
                 elif isinstance(id_token, ua.X509IdentityToken):
-                    peer_certificate = self.iserver.verify_x509_token(self, id_token, params.UserTokenSignature)
+                    peer_certificate = self.iserver.verify_x509_token(self, id_token, parameters.UserTokenSignature)
                     username, password = None, None
                 else:
                     username, password = None, None
@@ -242,43 +242,43 @@ class InternalSession(AbstractSession):
         self.logger.info("Activated internal session %s for user %s", self.name, self.user)
         return result
 
-    async def read(self, params: ua.ReadParameters) -> list[ua.DataValue]:
+    async def read(self, parameters: ua.ReadParameters) -> list[ua.DataValue]:
         if self.user is None:
             user = User()
         else:
             user = self.user
         await self.iserver.callback_service.dispatch(
-            CallbackType.PreRead, ServerItemCallback(params, None, user, self.external)
+            CallbackType.PreRead, ServerItemCallback(parameters, None, user, self.external)
         )
-        results = self.iserver.attribute_service.read(params, user=user)
+        results = self.iserver.attribute_service.read(parameters, user=user)
         await self.iserver.callback_service.dispatch(
-            CallbackType.PostRead, ServerItemCallback(params, results, user, self.external)
+            CallbackType.PostRead, ServerItemCallback(parameters, results, user, self.external)
         )
         return results
 
-    async def history_read(self, params: ua.HistoryReadParameters) -> list[ua.HistoryReadResult]:
-        return await self.iserver.history_manager.read_history(params)
+    async def history_read(self, parameters: ua.HistoryReadParameters) -> list[ua.HistoryReadResult]:
+        return await self.iserver.history_manager.read_history(parameters)
 
-    async def history_update(self, params: ua.HistoryUpdateParameters) -> list[ua.HistoryUpdateResult]:
-        return self.iserver.history_manager.update_history(params)
+    async def history_update(self, parameters: ua.HistoryUpdateParameters) -> list[ua.HistoryUpdateResult]:
+        return self.iserver.history_manager.update_history(parameters)
 
-    async def write(self, params: ua.WriteParameters) -> list[ua.StatusCode]:
+    async def write(self, parameters: ua.WriteParameters) -> list[ua.StatusCode]:
         if self.user is None:
             user = User()
         else:
             user = self.user
         await self.iserver.callback_service.dispatch(
-            CallbackType.PreWrite, ServerItemCallback(params, None, user, self.external)
+            CallbackType.PreWrite, ServerItemCallback(parameters, None, user, self.external)
         )
-        write_result = await self.iserver.attribute_service.write(params, user=user)
+        write_result = await self.iserver.attribute_service.write(parameters, user=user)
         await self.iserver.callback_service.dispatch(
-            CallbackType.PostWrite, ServerItemCallback(params, write_result, user, self.external)
+            CallbackType.PostWrite, ServerItemCallback(parameters, write_result, user, self.external)
         )
         return write_result
 
-    async def browse(self, params: ua.BrowseParameters) -> list[ua.BrowseResult]:
-        results = self.iserver.view_service.browse(params)
-        page_size = params.RequestedMaxReferencesPerNode
+    async def browse(self, parameters: ua.BrowseParameters) -> list[ua.BrowseResult]:
+        results = self.iserver.view_service.browse(parameters)
+        page_size = parameters.RequestedMaxReferencesPerNode
         return [self._browse_continuation_points.first_page(result, page_size) for result in results]
 
     async def browse_next(self, parameters: ua.BrowseNextParameters) -> list[ua.BrowseResult]:
@@ -295,79 +295,82 @@ class InternalSession(AbstractSession):
     async def unregister_nodes(self, nodes: list[ua.NodeId]) -> None:
         self.logger.info("Node registration not implemented")
 
-    async def translate_browsepaths_to_nodeids(self, params: list[ua.BrowsePath]) -> list[ua.BrowsePathResult]:
-        return self.iserver.view_service.translate_browsepaths_to_nodeids(params)
+    async def translate_browsepaths_to_nodeids(self, parameters: list[ua.BrowsePath]) -> list[ua.BrowsePathResult]:
+        return self.iserver.view_service.translate_browsepaths_to_nodeids(parameters)
 
-    async def add_nodes(self, params: list[ua.AddNodesItem]) -> list[ua.AddNodesResult]:
-        return self.iserver.node_mgt_service.add_nodes(params, self.user)
+    async def add_nodes(self, parameters: list[ua.AddNodesItem]) -> list[ua.AddNodesResult]:
+        return self.iserver.node_mgt_service.add_nodes(parameters, self.user)
 
-    async def delete_nodes(self, params: ua.DeleteNodesParameters) -> list[ua.StatusCode]:
-        return await self.iserver.node_mgt_service.delete_nodes(params, self.user)
+    async def delete_nodes(self, parameters: ua.DeleteNodesParameters) -> list[ua.StatusCode]:
+        return await self.iserver.node_mgt_service.delete_nodes(parameters, self.user)
 
-    async def add_references(self, params: list[ua.AddReferencesItem]) -> list[ua.StatusCode]:
-        return self.iserver.node_mgt_service.add_references(params, self.user)
+    async def add_references(self, parameters: list[ua.AddReferencesItem]) -> list[ua.StatusCode]:
+        return self.iserver.node_mgt_service.add_references(parameters, self.user)
 
-    async def delete_references(self, params: list[ua.DeleteReferencesItem]) -> list[ua.StatusCode]:
-        return self.iserver.node_mgt_service.delete_references(params, self.user)
+    async def delete_references(self, parameters: list[ua.DeleteReferencesItem]) -> list[ua.StatusCode]:
+        return self.iserver.node_mgt_service.delete_references(parameters, self.user)
 
     def add_method_callback(self, methodid: ua.NodeId, callback: Callable[..., Any]) -> ua.StatusCode:
         return self.aspace.add_method_callback(methodid, callback)
 
-    async def call(self, params: list[ua.CallMethodRequest]) -> list[ua.CallMethodResult]:
+    async def call(self, parameters: list[ua.CallMethodRequest]) -> list[ua.CallMethodResult]:
         """COROUTINE"""
-        return await self.iserver.method_service.call(params)
+        return await self.iserver.method_service.call(parameters)
 
     async def create_subscription(
         self,
-        params: ua.CreateSubscriptionParameters,
+        parameters: ua.CreateSubscriptionParameters,
         callback: Callable[..., Any],
         request_callback: Callable[..., Any] | None = None,
     ) -> ua.CreateSubscriptionResult:
         result = await self.subscription_service.create_subscription(
-            params, callback, self.session_id, request_callback=request_callback, user_identity=self.user_identity
+            parameters, callback, self.session_id, request_callback=request_callback, user_identity=self.user_identity
         )
         return result
 
     async def create_monitored_items(
-        self, params: ua.CreateMonitoredItemsParameters
+        self, parameters: ua.CreateMonitoredItemsParameters
     ) -> list[ua.MonitoredItemCreateResult]:
         """Returns Future"""
         subscription_result = await self.subscription_service.create_monitored_items(
-            params,
+            parameters,
             self.session_id,
             lambda readvalue: self.iserver.attribute_service.read_denial(readvalue, self.user),
         )
         await self.iserver.callback_service.dispatch(
-            CallbackType.ItemSubscriptionCreated, ServerItemCallback(params, subscription_result, None, self.external)
+            CallbackType.ItemSubscriptionCreated,
+            ServerItemCallback(parameters, subscription_result, None, self.external),
         )
         return subscription_result
 
     async def modify_monitored_items(
-        self, params: ua.ModifyMonitoredItemsParameters
+        self, parameters: ua.ModifyMonitoredItemsParameters
     ) -> list[ua.MonitoredItemModifyResult]:
-        subscription_result = self.subscription_service.modify_monitored_items(params, self.session_id)
+        subscription_result = self.subscription_service.modify_monitored_items(parameters, self.session_id)
         await self.iserver.callback_service.dispatch(
-            CallbackType.ItemSubscriptionModified, ServerItemCallback(params, subscription_result, None, self.external)
+            CallbackType.ItemSubscriptionModified,
+            ServerItemCallback(parameters, subscription_result, None, self.external),
         )
         return subscription_result
 
-    async def set_monitoring_mode(self, params: ua.SetMonitoringModeParameters) -> list[ua.StatusCode]:
-        return await self.subscription_service.set_monitoring_mode(params, self.session_id)
+    async def set_monitoring_mode(self, parameters: ua.SetMonitoringModeParameters) -> list[ua.StatusCode]:
+        return await self.subscription_service.set_monitoring_mode(parameters, self.session_id)
 
-    async def set_publishing_mode(self, params: ua.SetPublishingModeParameters) -> list[ua.StatusCode]:
-        return await self.subscription_service.set_publishing_mode(params, self.session_id)
+    async def set_publishing_mode(self, parameters: ua.SetPublishingModeParameters) -> list[ua.StatusCode]:
+        return await self.subscription_service.set_publishing_mode(parameters, self.session_id)
 
-    def republish(self, params: ua.RepublishParameters) -> ua.NotificationMessage:
-        return self.subscription_service.republish(params, self.session_id)
+    def republish(self, parameters: ua.RepublishParameters) -> ua.NotificationMessage:
+        return self.subscription_service.republish(parameters, self.session_id)
 
-    async def delete_subscriptions(self, ids: list[int]) -> list[ua.StatusCode]:
-        return await self.subscription_service.delete_subscriptions(ids, self.session_id)
+    async def delete_subscriptions(self, subscription_ids: list[int]) -> list[ua.StatusCode]:
+        return await self.subscription_service.delete_subscriptions(subscription_ids, self.session_id)
 
-    async def delete_monitored_items(self, params: ua.DeleteMonitoredItemsParameters) -> list[ua.StatusCode]:
+    async def delete_monitored_items(self, parameters: ua.DeleteMonitoredItemsParameters) -> list[ua.StatusCode]:
         # This is an async method, dues to symmetry with client code
-        subscription_result = self.subscription_service.delete_monitored_items(params, self.session_id)
+        subscription_result = self.subscription_service.delete_monitored_items(parameters, self.session_id)
         await self.iserver.callback_service.dispatch(
-            CallbackType.ItemSubscriptionDeleted, ServerItemCallback(params, subscription_result, None, self.external)
+            CallbackType.ItemSubscriptionDeleted,
+            ServerItemCallback(parameters, subscription_result, None, self.external),
         )
 
         return subscription_result
@@ -375,10 +378,10 @@ class InternalSession(AbstractSession):
     def publish(self, acks: Iterable[ua.SubscriptionAcknowledgement] | None = None) -> tuple[int, list[ua.StatusCode]]:
         return self.subscription_service.publish(acks or [], self.session_id)
 
-    def modify_subscription(self, params: ua.ModifySubscriptionParameters) -> ua.ModifySubscriptionResult:
+    def modify_subscription(self, parameters: ua.ModifySubscriptionParameters) -> ua.ModifySubscriptionResult:
         # Sync because the underlying service is sync; the client-side UaSession
         # is async (RPC). Not part of AbstractSession because the shapes diverge.
-        return self.subscription_service.modify_subscription(params, self.session_id)
+        return self.subscription_service.modify_subscription(parameters, self.session_id)
 
     # The server-side override takes an extra `callback` (the per-connection
     # publish-response callback owned by the UaProcessor handling the transfer
@@ -387,10 +390,10 @@ class InternalSession(AbstractSession):
     # need, hence the signature divergence.
     async def transfer_subscriptions(  # type: ignore[override]
         self,
-        params: ua.TransferSubscriptionsParameters,
+        parameters: ua.TransferSubscriptionsParameters,
         callback: Callable[..., Any],
         request_callback: Callable[..., Any] | None = None,
     ) -> list[ua.TransferResult]:
         return await self.subscription_service.transfer_subscriptions(
-            params, self.session_id, callback, request_callback=request_callback, user_identity=self.user_identity
+            parameters, self.session_id, callback, request_callback=request_callback, user_identity=self.user_identity
         )

@@ -726,11 +726,11 @@ class UaClient:
             raise ConnectionError("Connection is not open")
         return await self.protocol.send_hello(url, max_messagesize, max_chunkcount)
 
-    async def open_secure_channel(self, params: ua.OpenSecureChannelParameters) -> OpenSecureChannelResult:
+    async def open_secure_channel(self, parameters: ua.OpenSecureChannelParameters) -> OpenSecureChannelResult:
         if self.protocol is None:
             raise ConnectionError("Connection is not open")
-        is_renew = params.RequestType == ua.SecurityTokenRequestType.Renew
-        result = await self.protocol.open_secure_channel(params)
+        is_renew = parameters.RequestType == ua.SecurityTokenRequestType.Renew
+        result = await self.protocol.open_secure_channel(parameters)
         if not is_renew:
             self._set_state(UaClientState.CHANNEL_OPEN)
         return result
@@ -804,30 +804,32 @@ class UaClient:
 
     # --- sessionless services ---
 
-    async def get_endpoints(self, params: ua.GetEndpointsParameters) -> list[ua.EndpointDescription]:
+    async def get_endpoints(self, parameters: ua.GetEndpointsParameters) -> list[ua.EndpointDescription]:
         self.logger.debug("get_endpoint")
         request = ua.GetEndpointsRequest()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.GetEndpointsResponse, data)
         self.logger.debug(response)
         response.ResponseHeader.ServiceResult.check()
         return response.Endpoints
 
-    async def find_servers(self, params: ua.FindServersParameters) -> list[ua.ApplicationDescription]:
+    async def find_servers(self, parameters: ua.FindServersParameters) -> list[ua.ApplicationDescription]:
         self.logger.debug("find_servers")
         request = ua.FindServersRequest()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.FindServersResponse, data)
         self.logger.debug(response)
         response.ResponseHeader.ServiceResult.check()
         return response.Servers
 
-    async def find_servers_on_network(self, params: ua.FindServersOnNetworkParameters) -> ua.FindServersOnNetworkResult:
+    async def find_servers_on_network(
+        self, parameters: ua.FindServersOnNetworkParameters
+    ) -> ua.FindServersOnNetworkResult:
         self.logger.debug("find_servers_on_network")
         request = ua.FindServersOnNetworkRequest()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.FindServersOnNetworkResponse, data)
         self.logger.debug(response)
@@ -852,20 +854,20 @@ class UaClient:
         self.logger.debug(response)
         response.ResponseHeader.ServiceResult.check()
 
-    async def register_server2(self, params: ua.RegisterServer2Parameters) -> list[ua.StatusCode]:
+    async def register_server2(self, parameters: ua.RegisterServer2Parameters) -> list[ua.StatusCode]:
         self.logger.debug("register_server2")
         request = ua.RegisterServer2Request()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.RegisterServer2Response, data)
         self.logger.debug(response)
         response.ResponseHeader.ServiceResult.check()
         return response.ConfigurationResults
 
-    async def unregister_server2(self, params: ua.RegisterServer2Parameters) -> list[ua.StatusCode]:
+    async def unregister_server2(self, parameters: ua.RegisterServer2Parameters) -> list[ua.StatusCode]:
         self.logger.debug("unregister_server2")
         request = ua.RegisterServer2Request()
-        request.Parameters = params
+        request.Parameters = parameters
         data = await self._send_request(request)
         response = struct_from_binary(ua.RegisterServer2Response, data)
         self.logger.debug(response)
@@ -880,8 +882,8 @@ class UaClient:
     async def browse_next(self, parameters: ua.BrowseNextParameters) -> list[ua.BrowseResult]:
         return await self.session.browse_next(parameters)
 
-    async def translate_browsepaths_to_nodeids(self, browse_paths: list[ua.BrowsePath]) -> list[ua.BrowsePathResult]:
-        return await self.session.translate_browsepaths_to_nodeids(browse_paths)
+    async def translate_browsepaths_to_nodeids(self, parameters: list[ua.BrowsePath]) -> list[ua.BrowsePathResult]:
+        return await self.session.translate_browsepaths_to_nodeids(parameters)
 
     async def register_nodes(self, nodes: list[ua.NodeId]) -> list[ua.NodeId]:
         return await self.session.register_nodes(nodes)
@@ -892,14 +894,14 @@ class UaClient:
     async def read(self, parameters: ua.ReadParameters) -> list[ua.DataValue]:
         return await self.session.read(parameters)
 
-    async def write(self, params: ua.WriteParameters) -> list[ua.StatusCode]:
-        return await self.session.write(params)
+    async def write(self, parameters: ua.WriteParameters) -> list[ua.StatusCode]:
+        return await self.session.write(parameters)
 
-    async def history_read(self, params: ua.HistoryReadParameters) -> list[ua.HistoryReadResult]:
-        return await self.session.history_read(params)
+    async def history_read(self, parameters: ua.HistoryReadParameters) -> list[ua.HistoryReadResult]:
+        return await self.session.history_read(parameters)
 
-    async def history_update(self, params: ua.HistoryUpdateParameters) -> list[ua.HistoryUpdateResult]:
-        return await self.session.history_update(params)
+    async def history_update(self, parameters: ua.HistoryUpdateParameters) -> list[ua.HistoryUpdateResult]:
+        return await self.session.history_update(parameters)
 
     async def read_attributes(self, nodeids: list[ua.NodeId], attr: ua.AttributeIds) -> list[ua.DataValue]:
         return await self.session.read_attributes(nodeids, attr)
@@ -912,36 +914,36 @@ class UaClient:
     ) -> list[ua.StatusCode]:
         return await self.session.write_attributes(nodeids, datavalues, attributeid)
 
-    async def add_nodes(self, nodestoadd: list[ua.AddNodesItem]) -> list[ua.AddNodesResult]:
-        return await self.session.add_nodes(nodestoadd)
+    async def add_nodes(self, parameters: list[ua.AddNodesItem]) -> list[ua.AddNodesResult]:
+        return await self.session.add_nodes(parameters)
 
-    async def add_references(self, refs: list[ua.AddReferencesItem]) -> list[ua.StatusCode]:
-        return await self.session.add_references(refs)
+    async def add_references(self, parameters: list[ua.AddReferencesItem]) -> list[ua.StatusCode]:
+        return await self.session.add_references(parameters)
 
-    async def delete_references(self, refs: list[ua.DeleteReferencesItem]) -> list[ua.StatusCode]:
-        return await self.session.delete_references(refs)
+    async def delete_references(self, parameters: list[ua.DeleteReferencesItem]) -> list[ua.StatusCode]:
+        return await self.session.delete_references(parameters)
 
-    async def delete_nodes(self, params: ua.DeleteNodesParameters) -> list[ua.StatusCode]:
-        return await self.session.delete_nodes(params)
+    async def delete_nodes(self, parameters: ua.DeleteNodesParameters) -> list[ua.StatusCode]:
+        return await self.session.delete_nodes(parameters)
 
-    async def call(self, methodstocall: list[ua.CallMethodRequest]) -> list[ua.CallMethodResult]:
-        return await self.session.call(methodstocall)
+    async def call(self, parameters: list[ua.CallMethodRequest]) -> list[ua.CallMethodResult]:
+        return await self.session.call(parameters)
 
     async def create_subscription(
-        self, params: ua.CreateSubscriptionParameters, callback: Callable[..., Any]
+        self, parameters: ua.CreateSubscriptionParameters, callback: Callable[..., Any]
     ) -> ua.CreateSubscriptionResult:
-        return await self.session.create_subscription(params, callback)
+        return await self.session.create_subscription(parameters, callback)
 
-    async def update_subscription(self, params: ua.ModifySubscriptionParameters) -> ua.ModifySubscriptionResult:
-        return await self.session.update_subscription(params)
+    async def update_subscription(self, parameters: ua.ModifySubscriptionParameters) -> ua.ModifySubscriptionResult:
+        return await self.session.update_subscription(parameters)
 
     modify_subscription = update_subscription  # legacy support
 
     async def delete_subscriptions(self, subscription_ids: list[int]) -> list[ua.StatusCode]:
         return await self.session.delete_subscriptions(subscription_ids)
 
-    async def transfer_subscriptions(self, params: ua.TransferSubscriptionsParameters) -> list[ua.TransferResult]:
-        return await self.session.transfer_subscriptions(params)
+    async def transfer_subscriptions(self, parameters: ua.TransferSubscriptionsParameters) -> list[ua.TransferResult]:
+        return await self.session.transfer_subscriptions(parameters)
 
     async def inform_subscriptions(self, status: ua.StatusCode) -> None:
         return await self.session.inform_subscriptions(status)
@@ -950,20 +952,20 @@ class UaClient:
         return await self.session.publish(acks)
 
     async def create_monitored_items(
-        self, params: ua.CreateMonitoredItemsParameters
+        self, parameters: ua.CreateMonitoredItemsParameters
     ) -> list[ua.MonitoredItemCreateResult]:
-        return await self.session.create_monitored_items(params)
+        return await self.session.create_monitored_items(parameters)
 
-    async def delete_monitored_items(self, params: ua.DeleteMonitoredItemsParameters) -> list[ua.StatusCode]:
-        return await self.session.delete_monitored_items(params)
+    async def delete_monitored_items(self, parameters: ua.DeleteMonitoredItemsParameters) -> list[ua.StatusCode]:
+        return await self.session.delete_monitored_items(parameters)
 
     async def modify_monitored_items(
-        self, params: ua.ModifyMonitoredItemsParameters
+        self, parameters: ua.ModifyMonitoredItemsParameters
     ) -> list[ua.MonitoredItemModifyResult]:
-        return await self.session.modify_monitored_items(params)
+        return await self.session.modify_monitored_items(parameters)
 
-    async def set_monitoring_mode(self, params: ua.SetMonitoringModeParameters) -> list[ua.uatypes.StatusCode]:
-        return await self.session.set_monitoring_mode(params)
+    async def set_monitoring_mode(self, parameters: ua.SetMonitoringModeParameters) -> list[ua.uatypes.StatusCode]:
+        return await self.session.set_monitoring_mode(parameters)
 
-    async def set_publishing_mode(self, params: ua.SetPublishingModeParameters) -> list[ua.uatypes.StatusCode]:
-        return await self.session.set_publishing_mode(params)
+    async def set_publishing_mode(self, parameters: ua.SetPublishingModeParameters) -> list[ua.uatypes.StatusCode]:
+        return await self.session.set_publishing_mode(parameters)
