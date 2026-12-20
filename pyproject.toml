@@ -118,6 +118,12 @@ disable_error_code = ["arg-type", "assignment"]
 module = ["asynctest.*", "wait_for2.*", "aiosqlite.*", "IPython.*"]
 ignore_missing_imports = true
 
+[[tool.ty.overrides]]
+include = ["asyncua/sync.py"]
+
+[tool.ty.overrides.rules]
+invalid-implicit-return-in-function-with-stub-body = "ignore"
+
 [tool.pytest.ini_options]
 log_cli = false
 log_level = "INFO"
