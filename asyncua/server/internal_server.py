@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from hmac import compare_digest
 from pathlib import Path
 from struct import unpack_from
-from typing import Any
+from typing import Any, TypeAlias
 from urllib.parse import urlparse
 
 from asyncua import ua
@@ -31,6 +31,8 @@ from .subscription_service import SubscriptionService
 from .user_managers import PermissiveUserManager, UserManager
 
 _logger = logging.getLogger(__name__)
+
+SockName: TypeAlias = tuple[str, int] | tuple[str, int, int, int]
 
 
 class ServerDesc:
@@ -277,7 +279,7 @@ class InternalServer:
         self,
         ep_url: str,
         params_ep_url: str | None = None,
-        sockname: tuple[str, int] | None = None,
+        sockname: SockName | None = None,
     ) -> str:
         url = urlparse(ep_url)
         if self.match_discovery_endpoint_url and params_ep_url:
@@ -293,7 +295,7 @@ class InternalServer:
         return url.geturl()
 
     async def get_endpoints(
-        self, params: ua.GetEndpointsParameters | None = None, sockname: tuple[str, int] | None = None
+        self, params: ua.GetEndpointsParameters | None = None, sockname: SockName | None = None
     ) -> list[ua.EndpointDescription]:
         self.logger.info("get endpoint")
         edps = []
@@ -312,7 +314,7 @@ class InternalServer:
         return edps
 
     def find_servers(
-        self, params: ua.FindServersParameters, sockname: tuple[str, int] | None = None
+        self, params: ua.FindServersParameters, sockname: SockName | None = None
     ) -> list[ua.ApplicationDescription]:
         servers = []
         params_server_uris = [uri.split(":") for uri in params.ServerUris] if params.ServerUris else []
