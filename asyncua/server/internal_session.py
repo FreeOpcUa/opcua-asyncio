@@ -214,7 +214,7 @@ class InternalSession(AbstractSession):
                     username, password = None, None
                 else:
                     username, password = None, None
-            except (ServiceError, ua.uaerrors.UaStatusCodeError):
+            except (ServiceError, ua.UaStatusCodeError):
                 raise
             except Exception:
                 raise ServiceError(ua.StatusCodes.BadIdentityTokenInvalid)

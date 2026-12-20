@@ -257,7 +257,7 @@ class UaProcessor:
             response.ResponseHeader.ServiceResult = ua.StatusCode(ua.StatusCodes.BadUserAccessDenied)
             self.send_response(requesthdr.RequestHandle, seqhdr, response)
             return True
-        except (ServiceError, ua.uaerrors.UaStatusCodeError) as e:
+        except (ServiceError, ua.UaStatusCodeError) as e:
             status = ua.StatusCode(e.code)
             response = ua.ServiceFault()
             response.ResponseHeader.ServiceResult = status
