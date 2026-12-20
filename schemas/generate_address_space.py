@@ -125,7 +125,7 @@ class CodeGenerator:
         self.parser = xmlparser.XMLParser()
         self.parser.parse_sync(self.input_path)
 
-        for node in self.parser.get_node_datas():
+        for node in self.parser.get_node_datas(include_design_tool_only=True):
             if node.nodetype == "UAObject":
                 self.make_object_code(node)
             elif node.nodetype == "UAObjectType":
