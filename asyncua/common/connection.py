@@ -274,7 +274,7 @@ class SecureConnection:
         if request_type == ua.SecurityTokenRequestType.Issue:
             self.security_token = params.SecurityToken
             self.local_nonce = client_nonce
-            self.remote_nonce = params.ServerNonce
+            self.remote_nonce = self._checked_remote_nonce(params.ServerNonce)
             self.security_policy.make_local_symmetric_key(self.remote_nonce, self.local_nonce)
             self.security_policy.make_remote_symmetric_key(
                 self.local_nonce, self.remote_nonce, self.security_token.RevisedLifetime
@@ -283,7 +283,7 @@ class SecureConnection:
         else:
             self.next_security_token = params.SecurityToken
             self.local_nonce = client_nonce
-            self.remote_nonce = params.ServerNonce
+            self.remote_nonce = self._checked_remote_nonce(params.ServerNonce)
 
         self._allow_prev_token = True
 
@@ -293,7 +293,7 @@ class SecureConnection:
         """
 
         self.local_nonce = ua.utils.create_nonce(self.security_policy.secure_channel_nonce_length)
-        self.remote_nonce = params.ClientNonce
+        self.remote_nonce = self._checked_remote_nonce(params.ClientNonce)
         response = ua.OpenSecureChannelResult()
         response.ServerNonce = self.local_nonce
 
@@ -319,6 +319,12 @@ class SecureConnection:
             response.SecurityToken = self.next_security_token
 
         return response
+
+    def _checked_remote_nonce(self, nonce: bytes | None) -> bytes:
+        expected_length = self.security_policy.secure_channel_nonce_length
+        if expected_length and (nonce is None or len(nonce) != expected_length):
+            raise ua.UaStatusCodeError(ua.StatusCodes.BadNonceInvalid)
+        return nonce or b""
 
     def close(self) -> None:
         self._open = False
