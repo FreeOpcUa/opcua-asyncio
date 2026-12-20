@@ -5,13 +5,13 @@ Instantiate a new node and its child nodes from a node type.
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 import asyncua
 from asyncua import ua
 
 from .copy_node_util import _rdesc_from_node, _read_and_copy_attrs
 from .node_factory import make_node
+from .session_interface import AbstractSession
 from .ua_utils import get_node_supertypes, is_child_present, require_type
 
 _logger = logging.getLogger(__name__)
@@ -73,7 +73,7 @@ async def instantiate(
 
 
 async def _instantiate_node(
-    session: Any,
+    session: AbstractSession,
     node_type: asyncua.Node,
     parentid: ua.NodeId,
     rdesc: ua.ReferenceDescription,
@@ -149,7 +149,7 @@ async def _instantiate_node(
                             )
                             continue
                     # if root node being instantiated has a String NodeId, create the children with a String NodeId
-                    if res.AddedNodeId.NodeIdType is ua.NodeIdType.String:
+                    if isinstance(res.AddedNodeId.Identifier, str):
                         inst_nodeid = res.AddedNodeId.Identifier + "." + c_rdesc.BrowseName.Name
                         nodeids = await _instantiate_node(
                             session,
