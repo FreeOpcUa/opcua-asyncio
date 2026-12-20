@@ -21,7 +21,7 @@ from asyncua.common.structures104 import (
     load_enum_xml_import,
 )
 from asyncua.common.utils import Buffer
-from asyncua.ua.ua_binary import struct_from_binary
+from asyncua.ua.ua_binary import Primitives, struct_from_binary
 from asyncua.ua.uatypes import (
     type_from_list,
     type_from_optional,
@@ -633,7 +633,7 @@ class XmlImporter:
             return ua.Variant([uuid.UUID(guid) for guid in obj.value], getattr(ua.VariantType, valuetype[6:]))
         if valuetype.startswith("ListOf"):
             vtype = valuetype[6:]
-            if hasattr(ua.ua_binary.Primitives, vtype):
+            if hasattr(Primitives, vtype):
                 return ua.Variant(obj.value, getattr(ua.VariantType, vtype))
             if vtype == "LocalizedText":
                 return ua.Variant.from_python(

@@ -718,9 +718,9 @@ class NodeId:
         return ";".join(string)
 
     def to_binary(self) -> bytes | bytearray:
-        import asyncua
+        from asyncua.ua.ua_binary import nodeid_to_binary
 
-        return asyncua.ua.ua_binary.nodeid_to_binary(self)
+        return nodeid_to_binary(self)
 
 
 _set_identifier = NodeId.__dict__["Identifier"].__set__

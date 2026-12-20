@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from asyncua import ua
 from asyncua.common.events import get_filter_from_event_type
 from asyncua.common.subscription import Subscription, SubscriptionHandler
+from asyncua.ua.ua_binary import Primitives, test_bit
 
 from ..common.utils import Buffer
 
@@ -412,7 +413,7 @@ class HistoryManager:
         access_level = aspace.read_attribute_value(nodeid, ua.AttributeIds.AccessLevel)
         if access_level.Value is None or not isinstance(access_level.Value.Value, int):
             return False
-        return bool(ua.ua_binary.test_bit(access_level.Value.Value, ua.AccessLevel.HistoryRead))
+        return bool(test_bit(access_level.Value.Value, ua.AccessLevel.HistoryRead))
 
     async def _read_datavalue_history(
         self, rv: ua.HistoryReadValueId, details: ua.ReadRawModifiedDetails
@@ -423,12 +424,12 @@ class HistoryManager:
             # but they also say we can use cont point as timestamp to enable stateless
             # implementation. This is contradictory, so we assume details is
             # send correctly with continuation point
-            starttime = ua.ua_binary.Primitives.DateTime.unpack(Buffer(rv.ContinuationPoint))
+            starttime = Primitives.DateTime.unpack(Buffer(rv.ContinuationPoint))
 
         dv, cont_time = await self.storage.read_node_history(
             rv.NodeId, starttime, details.EndTime, details.NumValuesPerNode
         )
-        cont = ua.ua_binary.Primitives.DateTime.pack(cont_time) if cont_time else None
+        cont = Primitives.DateTime.pack(cont_time) if cont_time else None
         # rv.IndexRange
         # rv.DataEncoding # xml or binary, seems spec say we can ignore that one
         return dv, cont
@@ -442,7 +443,7 @@ class HistoryManager:
             # but they also say we can use cont point as timestamp to enable stateless
             # implementation. This is contradictory, so we assume details is
             # send correctly with continuation point
-            starttime = ua.ua_binary.Primitives.DateTime.unpack(Buffer(rv.ContinuationPoint))
+            starttime = Primitives.DateTime.unpack(Buffer(rv.ContinuationPoint))
 
         evts, cont_time = await self.storage.read_event_history(
             rv.NodeId, starttime, details.EndTime, details.NumValuesPerNode, details.Filter
@@ -452,7 +453,7 @@ class HistoryManager:
             field_list = ua.HistoryEventFieldList()
             field_list.EventFields = ev.to_event_fields(details.Filter.SelectClauses)
             results.append(field_list)
-        cont = ua.ua_binary.Primitives.DateTime.pack(cont_time) if cont_time else None
+        cont = Primitives.DateTime.pack(cont_time) if cont_time else None
         return results, cont
 
     def update_history(self, params: ua.HistoryUpdateParameters) -> list[ua.HistoryUpdateResult]:
