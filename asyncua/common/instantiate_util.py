@@ -76,7 +76,7 @@ async def _instantiate_node(
     session: Any,
     node_type: asyncua.Node,
     parentid: ua.NodeId,
-    rdesc: Any,
+    rdesc: ua.ReferenceDescription,
     nodeid: ua.NodeId,
     bname: ua.QualifiedName,
     dname: ua.LocalizedText | None = None,

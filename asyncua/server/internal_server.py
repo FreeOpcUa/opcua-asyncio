@@ -329,7 +329,11 @@ class InternalServer:
             servers.append(serv)
         return servers
 
-    def register_server(self, server: Any, conf: Any = None) -> None:
+    def register_server(
+        self,
+        server: ua.RegisteredServer,
+        conf: list[ua.ExtensionObjectField[ua.DiscoveryConfiguration]] | None = None,
+    ) -> None:
         appdesc = ua.ApplicationDescription()
         appdesc.ApplicationUri = server.ServerUri
         appdesc.ProductUri = server.ProductUri
@@ -460,7 +464,9 @@ class InternalServer:
         """
         self.user_manager = _checked_user_manager(user_manager)
 
-    def decrypt_user_token(self, isession: Any, token: ua.UserNameIdentityToken) -> tuple[str | None, str | None]:
+    def decrypt_user_token(
+        self, isession: InternalSession, token: ua.UserNameIdentityToken
+    ) -> tuple[str | None, str | None]:
         """
         unpack the username and password for the benefit of the user defined user manager
         """
@@ -493,7 +499,9 @@ class InternalServer:
             raise ValueError("Encrypted password does not carry the server nonce of the session")
         return secret[4:password_end]
 
-    def verify_x509_token(self, isession: Any, token: ua.X509IdentityToken, signature: ua.SignatureData) -> bytes:
+    def verify_x509_token(
+        self, isession: InternalSession, token: ua.X509IdentityToken, signature: ua.SignatureData
+    ) -> bytes:
         """
         verify certificate signature
         """
