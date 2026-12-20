@@ -315,6 +315,8 @@ class InternalServer:
         our_application_uris = [edp.Server.ApplicationUri for edp in self.endpoints]
         for desc in self._known_servers.values():
             if params_server_uris:
+                if desc.Server.ApplicationUri is None:
+                    continue
                 serv_uri = desc.Server.ApplicationUri.split(":")
                 if not any(serv_uri[: len(uri)] == uri for uri in params_server_uris):
                     continue
