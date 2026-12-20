@@ -15,6 +15,7 @@ from ..ua.ua_binary import header_from_binary, header_to_binary, struct_from_bin
 
 if TYPE_CHECKING:
     from ..crypto.security_policies import CryptographyNone, SecurityPolicy, SecurityPolicyFactory
+    from ..server.internal_server import InternalServer
     from .utils import Buffer
 
 _logger = logging.getLogger("asyncua.uaprotocol")
@@ -286,7 +287,7 @@ class SecureConnection:
 
         self._allow_prev_token = True
 
-    def open(self, params: Any, server: Any) -> ua.OpenSecureChannelResult:
+    def open(self, params: Any, server: InternalServer) -> ua.OpenSecureChannelResult:
         """
         Called on server side to open secure channel.
         """

@@ -17,6 +17,8 @@ from .internal_subscription import InternalSubscription, UserIdentity
 from .monitored_item_service import ReadDenial
 
 if TYPE_CHECKING:
+    from asyncua.common.events import Event
+
     from .internal_server import InternalServer
 
 
@@ -232,7 +234,7 @@ class SubscriptionService:
             results.append(result)
         return results
 
-    async def trigger_event(self, event: Any, subscription_id: int | None = None) -> None:
+    async def trigger_event(self, event: Event, subscription_id: int | None = None) -> None:
         if hasattr(event, "Retain") and hasattr(event, "NodeId"):
             if event.Retain:
                 self._conditions[event.NodeId] = event
@@ -247,7 +249,7 @@ class SubscriptionService:
 
     @uamethod
     async def condition_refresh(
-        self, parent: Any, subscription_id: int, mid: int | None = None
+        self, parent: ua.NodeId, subscription_id: int, mid: int | None = None
     ) -> ua.StatusCode | None:
         if subscription_id not in self.subscriptions:
             return ua.StatusCode(ua.StatusCodes.BadSubscriptionIdInvalid)
