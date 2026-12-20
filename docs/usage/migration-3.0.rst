@@ -426,6 +426,8 @@ Client and Server
       - the argument holding the request parameters is named ``parameters`` in every service method
     * - a secure channel accepted a ``ClientNonce`` or ``ServerNonce`` of any length, or none
       - opening or renewing the channel fails with ``BadNonceInvalid`` when the nonce length does not match the security policy
+    * - ``ArrayDimensions`` of ``VariableAttributes``, ``StructureField``, ``FieldMetaData`` and the other generated structures typed ``list[UInt32]``
+      - typed ``list[UInt32] | None``; ``None`` is the null array used for scalars
 
 .. code-block:: python
 
