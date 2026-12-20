@@ -1008,7 +1008,7 @@ class AddressSpace:
             else:
                 return nodeid
 
-    def keys(self) -> Any:
+    def keys(self) -> collections.abc.KeysView[ua.NodeId]:
         return self._nodes.keys()
 
     def clear(self) -> None:
