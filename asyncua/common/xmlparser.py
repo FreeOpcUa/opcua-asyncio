@@ -190,13 +190,13 @@ class XMLParser:
                 break
         return aliases
 
-    def get_node_datas(self) -> list[NodeData]:
+    def get_node_datas(self, include_design_tool_only: bool = False) -> list[NodeData]:
         nodes = []
         for child in self._get_root():
             tag = self._tag_name(child.tag)
             if tag in ["Aliases", "NamespaceUris", "Extensions", "Models"]:  # these XML tags don't contain nodes
                 continue
-            if _to_bool(child.attrib.get("DesignToolOnly", "false")):
+            if not include_design_tool_only and _to_bool(child.attrib.get("DesignToolOnly", "false")):
                 continue
             nodes.append(self._parse_node(tag, child))
         return nodes
