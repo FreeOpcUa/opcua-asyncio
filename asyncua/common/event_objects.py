@@ -6,7 +6,7 @@ Model Uri:http://opcfoundation.org/UA/"
 Version:1.05.07"
 Publication date:2026-07-30T00:00:00Z"
 
-File creation Date:2026-12-07 09:07:43.960477+00:00"
+File creation Date:2026-12-20 10:22:42.555869+00:00"
 """
 from datetime import datetime
 from typing import Any
@@ -38,7 +38,7 @@ class BaseEvent(Event):
     ConditionSubClassId: list[ua.NodeId] | None
     ConditionSubClassName: list[ua.LocalizedText] | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         Event.__init__(self)
         self.add_property('EventId', None, ua.VariantType.ByteString)
         self.add_property('EventType', ua.NodeId(ua.ObjectIds.BaseEventType), ua.VariantType.NodeId)
@@ -66,7 +66,7 @@ class AuditEvent(BaseEvent):
     ClientUserId: str | None
     ClientApplicationUri: str | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditEventType)
         self.add_property('ActionTimeStamp', None, ua.VariantType.DateTime)
@@ -83,7 +83,7 @@ class AuditSecurityEvent(AuditEvent):
     """
     StatusCodeId: ua.StatusCode | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditSecurityEventType)
         self.add_property('StatusCodeId', None, ua.VariantType.StatusCode)
@@ -95,7 +95,7 @@ class AuditChannelEvent(AuditSecurityEvent):
     """
     SecureChannelId: str | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditChannelEventType)
         self.add_property('SecureChannelId', None, ua.VariantType.String)
@@ -113,7 +113,7 @@ class AuditOpenSecureChannelEvent(AuditChannelEvent):
     RequestedLifetime: float | None
     CertificateErrorEventId: bytes | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditOpenSecureChannelEventType)
         self.add_property('ClientCertificate', None, ua.VariantType.ByteString)
@@ -131,7 +131,7 @@ class AuditSessionEvent(AuditSecurityEvent):
     """
     SessionId: ua.NodeId | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditSessionEventType)
         self.add_property('SessionId', None, ua.VariantType.NodeId)
@@ -146,7 +146,7 @@ class AuditCreateSessionEvent(AuditSessionEvent):
     ClientCertificateThumbprint: str | None
     RevisedSessionTimeout: float | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditCreateSessionEventType)
         self.add_property('SecureChannelId', None, ua.VariantType.String)
@@ -164,7 +164,7 @@ class AuditActivateSessionEvent(AuditSessionEvent):
     SecureChannelId: str | None
     CurrentRoleIds: list[ua.NodeId] | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditActivateSessionEventType)
         self.add_property('ClientSoftwareCertificates', None, ua.VariantType.ExtensionObject)
@@ -179,7 +179,7 @@ class AuditCancelEvent(AuditSessionEvent):
     """
     RequestHandle: int | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditCancelEventType)
         self.add_property('RequestHandle', None, ua.VariantType.UInt32)
@@ -191,7 +191,7 @@ class AuditCertificateEvent(AuditSecurityEvent):
     """
     Certificate: bytes | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditCertificateEventType)
         self.add_property('Certificate', None, ua.VariantType.ByteString)
@@ -204,7 +204,7 @@ class AuditCertificateDataMismatchEvent(AuditCertificateEvent):
     InvalidHostname: str | None
     InvalidUri: str | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditCertificateDataMismatchEventType)
         self.add_property('InvalidHostname', None, ua.VariantType.String)
@@ -216,7 +216,7 @@ class AuditCertificateExpiredEvent(AuditCertificateEvent):
     AuditCertificateExpiredEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditCertificateExpiredEventType)
 
@@ -226,7 +226,7 @@ class AuditCertificateInvalidEvent(AuditCertificateEvent):
     AuditCertificateInvalidEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditCertificateInvalidEventType)
 
@@ -236,7 +236,7 @@ class AuditCertificateUntrustedEvent(AuditCertificateEvent):
     AuditCertificateUntrustedEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditCertificateUntrustedEventType)
 
@@ -246,7 +246,7 @@ class AuditCertificateRevokedEvent(AuditCertificateEvent):
     AuditCertificateRevokedEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditCertificateRevokedEventType)
 
@@ -256,7 +256,7 @@ class AuditCertificateMismatchEvent(AuditCertificateEvent):
     AuditCertificateMismatchEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditCertificateMismatchEventType)
 
@@ -266,7 +266,7 @@ class AuditNodeManagementEvent(AuditEvent):
     AuditNodeManagementEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditNodeManagementEventType)
 
@@ -277,7 +277,7 @@ class AuditAddNodesEvent(AuditNodeManagementEvent):
     """
     NodesToAdd: list[ua.AddNodesItem] | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditAddNodesEventType)
         self.add_property('NodesToAdd', None, ua.VariantType.ExtensionObject)
@@ -289,7 +289,7 @@ class AuditDeleteNodesEvent(AuditNodeManagementEvent):
     """
     NodesToDelete: list[ua.DeleteNodesItem] | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditDeleteNodesEventType)
         self.add_property('NodesToDelete', None, ua.VariantType.ExtensionObject)
@@ -301,7 +301,7 @@ class AuditAddReferencesEvent(AuditNodeManagementEvent):
     """
     ReferencesToAdd: list[ua.AddReferencesItem] | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditAddReferencesEventType)
         self.add_property('ReferencesToAdd', None, ua.VariantType.ExtensionObject)
@@ -313,7 +313,7 @@ class AuditDeleteReferencesEvent(AuditNodeManagementEvent):
     """
     ReferencesToDelete: list[ua.DeleteReferencesItem] | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditDeleteReferencesEventType)
         self.add_property('ReferencesToDelete', None, ua.VariantType.ExtensionObject)
@@ -324,7 +324,7 @@ class AuditUpdateEvent(AuditEvent):
     AuditUpdateEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditUpdateEventType)
 
@@ -338,7 +338,7 @@ class AuditWriteUpdateEvent(AuditUpdateEvent):
     OldValue: Any
     NewValue: Any
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditWriteUpdateEventType)
         self.add_property('AttributeId', None, ua.VariantType.UInt32)
@@ -353,7 +353,7 @@ class AuditHistoryUpdateEvent(AuditUpdateEvent):
     """
     ParameterDataTypeId: ua.NodeId | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditHistoryUpdateEventType)
         self.add_property('ParameterDataTypeId', None, ua.VariantType.NodeId)
@@ -368,7 +368,7 @@ class AuditUpdateMethodEvent(AuditEvent):
     InputArguments: Any
     OutputArguments: Any
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditUpdateMethodEventType)
         self.add_property('MethodId', None, ua.VariantType.NodeId)
@@ -382,7 +382,7 @@ class SystemEvent(BaseEvent):
     SystemEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.SystemEventType)
 
@@ -392,7 +392,7 @@ class DeviceFailureEvent(SystemEvent):
     DeviceFailureEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.DeviceFailureEventType)
 
@@ -402,7 +402,7 @@ class BaseModelChangeEvent(BaseEvent):
     BaseModelChangeEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.BaseModelChangeEventType)
 
@@ -413,7 +413,7 @@ class GeneralModelChangeEvent(BaseModelChangeEvent):
     """
     Changes: list[ua.ModelChangeStructureDataType] | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.GeneralModelChangeEventType)
         self.add_property('Changes', None, ua.VariantType.ExtensionObject)
@@ -427,7 +427,7 @@ class TransitionEvent(BaseEvent):
     FromState: ua.LocalizedText | None
     ToState: ua.LocalizedText | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.TransitionEventType)
         self.add_property('Transition/Id', None, ua.VariantType.Variant)
@@ -445,7 +445,7 @@ class AuditUpdateStateEvent(AuditUpdateMethodEvent):
     OldStateId: Any
     NewStateId: Any
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditUpdateStateEventType)
         self.add_property('OldStateId', None, ua.VariantType.Variant)
@@ -458,7 +458,7 @@ class ProgramTransitionEvent(TransitionEvent):
     """
     IntermediateResult: Any
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.ProgramTransitionEventType)
         self.add_variable('IntermediateResult', None, ua.VariantType.Variant)
@@ -470,7 +470,7 @@ class SemanticChangeEvent(BaseEvent):
     """
     Changes: list[ua.SemanticChangeStructureDataType] | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.SemanticChangeEventType)
         self.add_property('Changes', None, ua.VariantType.ExtensionObject)
@@ -482,7 +482,7 @@ class AuditUrlMismatchEvent(AuditCreateSessionEvent):
     """
     EndpointUrl: str | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditUrlMismatchEventType)
         self.add_property('EndpointUrl', None, ua.VariantType.String)
@@ -506,7 +506,7 @@ class Condition(BaseEvent):
     Comment: ua.LocalizedText | None
     ClientUserId: str | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.ConditionType)
         self.add_property('ConditionClassId', None, ua.VariantType.NodeId)
@@ -538,7 +538,7 @@ class RefreshStartEvent(SystemEvent):
     RefreshStartEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.RefreshStartEventType)
 
@@ -548,7 +548,7 @@ class RefreshEndEvent(SystemEvent):
     RefreshEndEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.RefreshEndEventType)
 
@@ -558,7 +558,7 @@ class RefreshRequiredEvent(SystemEvent):
     RefreshRequiredEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.RefreshRequiredEventType)
 
@@ -568,7 +568,7 @@ class AuditConditionEvent(AuditUpdateMethodEvent):
     AuditConditionEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditConditionEventType)
 
@@ -578,7 +578,7 @@ class AuditConditionEnableEvent(AuditConditionEvent):
     AuditConditionEnableEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditConditionEnableEventType)
 
@@ -590,7 +590,7 @@ class AuditConditionCommentEvent(AuditConditionEvent):
     ConditionEventId: bytes | None
     Comment: ua.LocalizedText | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditConditionCommentEventType)
         self.add_property('ConditionEventId', None, ua.VariantType.ByteString)
@@ -610,7 +610,7 @@ class DialogCondition(Condition):
     CancelResponse: int | None
     LastResponse: int | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.DialogConditionType)
         self.add_property('EnabledState/Id', None, ua.VariantType.Boolean)
@@ -636,7 +636,7 @@ class AcknowledgeableCondition(Condition):
     AckedState: ua.LocalizedText | None
     ConfirmedState: ua.LocalizedText | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AcknowledgeableConditionType)
         self.add_property('EnabledState/Id', None, ua.VariantType.Boolean)
@@ -674,7 +674,7 @@ class AlarmCondition(AcknowledgeableCondition):
     ReAlarmTime: float | None
     ReAlarmRepeatCount: int | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AlarmConditionType)
         self.add_property('EnabledState/Id', None, ua.VariantType.Boolean)
@@ -739,7 +739,7 @@ class LimitAlarm(AlarmCondition):
     LowDeadband: float | None
     LowLowDeadband: float | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.LimitAlarmType)
         self.add_property('HighHighLimit', None, ua.VariantType.Double)
@@ -770,7 +770,7 @@ class AuditHistoryEventUpdateEvent(AuditHistoryUpdateEvent):
     NewValues: list[ua.HistoryEventFieldList] | None
     OldValues: list[ua.HistoryEventFieldList] | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditHistoryEventUpdateEventType)
         self.add_property('UpdatedNode', None, ua.VariantType.NodeId)
@@ -789,7 +789,7 @@ class AuditHistoryValueUpdateEvent(AuditHistoryUpdateEvent):
     NewValues: list[ua.DataValue] | None
     OldValues: list[ua.DataValue] | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditHistoryValueUpdateEventType)
         self.add_property('UpdatedNode', None, ua.VariantType.NodeId)
@@ -804,7 +804,7 @@ class AuditHistoryDeleteEvent(AuditHistoryUpdateEvent):
     """
     UpdatedNode: ua.NodeId | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditHistoryDeleteEventType)
         self.add_property('UpdatedNode', None, ua.VariantType.NodeId)
@@ -819,7 +819,7 @@ class AuditHistoryRawModifyDeleteEvent(AuditHistoryDeleteEvent):
     EndTime: datetime | None
     OldValues: list[ua.DataValue] | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditHistoryRawModifyDeleteEventType)
         self.add_property('IsDeleteModified', None, ua.VariantType.Boolean)
@@ -835,7 +835,7 @@ class AuditHistoryAtTimeDeleteEvent(AuditHistoryDeleteEvent):
     ReqTimes: list[datetime] | None
     OldValues: list[ua.DataValue] | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditHistoryAtTimeDeleteEventType)
         self.add_property('ReqTimes', None, ua.VariantType.DateTime)
@@ -849,7 +849,7 @@ class AuditHistoryEventDeleteEvent(AuditHistoryDeleteEvent):
     EventIds: list[bytes] | None
     OldValues: ua.HistoryEventFieldList | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditHistoryEventDeleteEventType)
         self.add_property('EventIds', None, ua.VariantType.ByteString)
@@ -861,7 +861,7 @@ class EventQueueOverflowEvent(BaseEvent):
     EventQueueOverflowEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.EventQueueOverflowEventType)
 
@@ -872,7 +872,7 @@ class ProgramTransitionAuditEvent(AuditUpdateStateEvent):
     """
     Transition: ua.LocalizedText | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.ProgramTransitionAuditEventType)
         self.add_property('Transition/Id', None, ua.VariantType.NodeId)
@@ -885,7 +885,7 @@ class AuditConditionRespondEvent(AuditConditionEvent):
     """
     SelectedResponse: int | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditConditionRespondEventType)
         self.add_property('SelectedResponse', None, ua.VariantType.UInt32)
@@ -898,7 +898,7 @@ class AuditConditionAcknowledgeEvent(AuditConditionEvent):
     ConditionEventId: bytes | None
     Comment: ua.LocalizedText | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditConditionAcknowledgeEventType)
         self.add_property('ConditionEventId', None, ua.VariantType.ByteString)
@@ -912,7 +912,7 @@ class AuditConditionConfirmEvent(AuditConditionEvent):
     ConditionEventId: bytes | None
     Comment: ua.LocalizedText | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditConditionConfirmEventType)
         self.add_property('ConditionEventId', None, ua.VariantType.ByteString)
@@ -925,7 +925,7 @@ class ExclusiveLimitAlarm(LimitAlarm):
     """
     ActiveState: ua.LocalizedText | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.ExclusiveLimitAlarmType)
         self.add_property('ActiveState/Id', None, ua.VariantType.Boolean)
@@ -937,7 +937,7 @@ class ExclusiveLevelAlarm(ExclusiveLimitAlarm):
     ExclusiveLevelAlarm:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.ExclusiveLevelAlarmType)
 
@@ -948,7 +948,7 @@ class ExclusiveRateOfChangeAlarm(ExclusiveLimitAlarm):
     """
     EngineeringUnits: ua.EUInformation | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.ExclusiveRateOfChangeAlarmType)
         self.add_property('EngineeringUnits', None, ua.VariantType.ExtensionObject)
@@ -961,7 +961,7 @@ class ExclusiveDeviationAlarm(ExclusiveLimitAlarm):
     SetpointNode: ua.NodeId | None
     BaseSetpointNode: ua.NodeId | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.ExclusiveDeviationAlarmType)
         self.add_property('SetpointNode', None, ua.VariantType.NodeId)
@@ -978,7 +978,7 @@ class NonExclusiveLimitAlarm(LimitAlarm):
     LowState: ua.LocalizedText | None
     LowLowState: ua.LocalizedText | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.NonExclusiveLimitAlarmType)
         self.add_property('ActiveState/Id', None, ua.VariantType.Boolean)
@@ -1010,7 +1010,7 @@ class NonExclusiveLevelAlarm(NonExclusiveLimitAlarm):
     NonExclusiveLevelAlarm:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.NonExclusiveLevelAlarmType)
 
@@ -1021,7 +1021,7 @@ class NonExclusiveRateOfChangeAlarm(NonExclusiveLimitAlarm):
     """
     EngineeringUnits: ua.EUInformation | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.NonExclusiveRateOfChangeAlarmType)
         self.add_property('EngineeringUnits', None, ua.VariantType.ExtensionObject)
@@ -1034,7 +1034,7 @@ class NonExclusiveDeviationAlarm(NonExclusiveLimitAlarm):
     SetpointNode: ua.NodeId | None
     BaseSetpointNode: ua.NodeId | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.NonExclusiveDeviationAlarmType)
         self.add_property('SetpointNode', None, ua.VariantType.NodeId)
@@ -1046,7 +1046,7 @@ class DiscreteAlarm(AlarmCondition):
     DiscreteAlarm:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.DiscreteAlarmType)
 
@@ -1057,7 +1057,7 @@ class OffNormalAlarm(DiscreteAlarm):
     """
     NormalState: ua.NodeId | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.OffNormalAlarmType)
         self.add_property('NormalState', None, ua.VariantType.NodeId)
@@ -1068,7 +1068,7 @@ class TripAlarm(OffNormalAlarm):
     TripAlarm:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.TripAlarmType)
 
@@ -1079,7 +1079,7 @@ class AuditConditionShelvingEvent(AuditConditionEvent):
     """
     ShelvingTime: float | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditConditionShelvingEventType)
         self.add_property('ShelvingTime', None, ua.VariantType.Double)
@@ -1092,7 +1092,7 @@ class ProgressEvent(BaseEvent):
     Context: Any
     Progress: int | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.ProgressEventType)
         self.add_property('Context', None, ua.VariantType.Variant)
@@ -1105,7 +1105,7 @@ class SystemStatusChangeEvent(SystemEvent):
     """
     SystemState: int | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.SystemStatusChangeEventType)
         self.add_property('SystemState', None, ua.VariantType.Int32)
@@ -1116,7 +1116,7 @@ class SystemOffNormalAlarm(OffNormalAlarm):
     SystemOffNormalAlarm:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.SystemOffNormalAlarmType)
 
@@ -1127,7 +1127,7 @@ class AuditProgramTransitionEvent(AuditUpdateStateEvent):
     """
     TransitionNumber: int | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditProgramTransitionEventType)
         self.add_property('TransitionNumber', None, ua.VariantType.UInt32)
@@ -1139,7 +1139,7 @@ class TrustListUpdatedAuditEvent(AuditUpdateMethodEvent):
     """
     TrustListId: ua.NodeId | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.TrustListUpdatedAuditEventType)
         self.add_property('TrustListId', None, ua.VariantType.NodeId)
@@ -1152,7 +1152,7 @@ class CertificateUpdatedAuditEvent(AuditUpdateMethodEvent):
     CertificateGroup: ua.NodeId | None
     CertificateType: ua.NodeId | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.CertificateUpdatedAuditEventType)
         self.add_property('CertificateGroup', None, ua.VariantType.NodeId)
@@ -1168,7 +1168,7 @@ class CertificateExpirationAlarm(SystemOffNormalAlarm):
     CertificateType: ua.NodeId | None
     Certificate: bytes | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.CertificateExpirationAlarmType)
         self.add_property('ExpirationDate', None, ua.VariantType.DateTime)
@@ -1182,7 +1182,7 @@ class AuditConditionResetEvent(AuditConditionEvent):
     AuditConditionResetEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditConditionResetEventType)
 
@@ -1195,7 +1195,7 @@ class PubSubStatusEvent(SystemEvent):
     GroupId: ua.NodeId | None
     State: int | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.PubSubStatusEventType)
         self.add_property('ConnectionId', None, ua.VariantType.NodeId)
@@ -1210,7 +1210,7 @@ class ConfigurationUpdatedAuditEvent(AuditEvent):
     OldVersion: int | None
     NewVersion: int | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.ConfigurationUpdatedAuditEventType)
         self.add_property('OldVersion', None, ua.VariantType.UInt32)
@@ -1224,7 +1224,7 @@ class PubSubTransportLimitsExceedEvent(PubSubStatusEvent):
     Actual: int | None
     Maximum: int | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.PubSubTransportLimitsExceedEventType)
         self.add_property('Actual', None, ua.VariantType.UInt32)
@@ -1237,7 +1237,7 @@ class PubSubCommunicationFailureEvent(PubSubStatusEvent):
     """
     Error: ua.StatusCode | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.PubSubCommunicationFailureEventType)
         self.add_property('Error', None, ua.VariantType.StatusCode)
@@ -1251,7 +1251,7 @@ class DiscrepancyAlarm(AlarmCondition):
     ExpectedTime: float | None
     Tolerance: float | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.DiscrepancyAlarmType)
         self.add_property('TargetValueNode', None, ua.VariantType.NodeId)
@@ -1264,7 +1264,7 @@ class AuditConditionSuppressionEvent(AuditConditionEvent):
     AuditConditionSuppressionEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditConditionSuppressionEventType)
 
@@ -1274,7 +1274,7 @@ class AuditConditionSilenceEvent(AuditConditionEvent):
     AuditConditionSilenceEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditConditionSilenceEventType)
 
@@ -1284,7 +1284,7 @@ class AuditConditionOutOfServiceEvent(AuditConditionEvent):
     AuditConditionOutOfServiceEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditConditionOutOfServiceEventType)
 
@@ -1294,7 +1294,7 @@ class RoleMappingRuleChangedAuditEvent(AuditUpdateMethodEvent):
     RoleMappingRuleChangedAuditEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.RoleMappingRuleChangedAuditEventType)
 
@@ -1305,7 +1305,7 @@ class KeyCredentialAuditEvent(AuditUpdateMethodEvent):
     """
     ResourceUri: str | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.KeyCredentialAuditEventType)
         self.add_property('ResourceUri', None, ua.VariantType.String)
@@ -1316,7 +1316,7 @@ class KeyCredentialUpdatedAuditEvent(KeyCredentialAuditEvent):
     KeyCredentialUpdatedAuditEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.KeyCredentialUpdatedAuditEventType)
 
@@ -1327,7 +1327,7 @@ class KeyCredentialDeletedAuditEvent(KeyCredentialAuditEvent):
     """
     ResourceUri: str | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.KeyCredentialDeletedAuditEventType)
         self.add_property('ResourceUri', None, ua.VariantType.String)
@@ -1338,7 +1338,7 @@ class InstrumentDiagnosticAlarm(OffNormalAlarm):
     InstrumentDiagnosticAlarm:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.InstrumentDiagnosticAlarmType)
 
@@ -1348,7 +1348,7 @@ class SystemDiagnosticAlarm(OffNormalAlarm):
     SystemDiagnosticAlarm:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.SystemDiagnosticAlarmType)
 
@@ -1361,7 +1361,7 @@ class AuditHistoryAnnotationUpdateEvent(AuditHistoryUpdateEvent):
     NewValues: list[ua.Annotation] | None
     OldValues: list[ua.Annotation] | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditHistoryAnnotationUpdateEventType)
         self.add_property('PerformInsertReplace', None, ua.VariantType.Int32)
@@ -1377,7 +1377,7 @@ class TrustListOutOfDateAlarm(SystemOffNormalAlarm):
     LastUpdateTime: datetime | None
     UpdateFrequency: float | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.TrustListOutOfDateAlarmType)
         self.add_property('TrustListId', None, ua.VariantType.NodeId)
@@ -1395,7 +1395,7 @@ class BaseLogEvent(BaseEvent):
     ErrorCodeNode: ua.NodeId | None
     TraceContext: ua.TraceContextDataType | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.BaseLogEventType)
         self.add_property('ConditionClassId', None, ua.VariantType.NodeId)
@@ -1410,7 +1410,7 @@ class LogOverflowEvent(BaseEvent):
     LogOverflowEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.LogOverflowEventType)
 
@@ -1421,7 +1421,7 @@ class AuditClientEvent(AuditEvent):
     """
     ServerUri: str | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditClientEventType)
         self.add_property('ServerUri', None, ua.VariantType.String)
@@ -1437,7 +1437,7 @@ class AuditClientUpdateMethodResultEvent(AuditClientEvent):
     InputArguments: Any
     OutputArguments: Any
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditClientUpdateMethodResultEventType)
         self.add_property('ObjectId', None, ua.VariantType.ExpandedNodeId)
@@ -1452,7 +1452,7 @@ class TrustListUpdateRequestedAuditEvent(AuditUpdateMethodEvent):
     TrustListUpdateRequestedAuditEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.TrustListUpdateRequestedAuditEventType)
 
@@ -1462,7 +1462,7 @@ class CertificateUpdateRequestedAuditEvent(AuditUpdateMethodEvent):
     CertificateUpdateRequestedAuditEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.CertificateUpdateRequestedAuditEventType)
 
@@ -1472,7 +1472,7 @@ class AuditHistoryConfigurationChangeEvent(AuditEvent):
     AuditHistoryConfigurationChangeEvent:
     """
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditHistoryConfigurationChangeEventType)
 
@@ -1485,7 +1485,7 @@ class AuditHistoryBulkInsertEvent(AuditEvent):
     StartTime: datetime | None
     EndTime: datetime | None
 
-    def __init__(self, sourcenode=None, message=None, severity=1):
+    def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:
         super().__init__(sourcenode, message, severity)
         self.EventType = ua.NodeId(ua.ObjectIds.AuditHistoryBulkInsertEventType)
         self.add_property('UpdatedNode', None, ua.VariantType.NodeId)
