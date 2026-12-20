@@ -110,16 +110,6 @@ module = "asyncua.ua"
 disable_error_code = ["assignment"]
 
 [[tool.mypy.overrides]]
-# ArrayDimensions set to None outside its list annotation, and the untyped XML parser values
-module = [
-  "asyncua.ua.uaprotocol_hand",
-  "asyncua.common.manage_nodes",
-  "asyncua.common.structures104",
-  "asyncua.common.xmlimporter",
-]
-disable_error_code = ["assignment"]
-
-[[tool.mypy.overrides]]
 # Codec hot path: NodeId identifiers are a union discriminated by NodeIdType, and lru_cache keys on types
 module = "asyncua.ua.ua_binary"
 disable_error_code = ["arg-type", "assignment"]
