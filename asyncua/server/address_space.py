@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 from asyncua import ua
 from asyncua.crypto.permission_rules import User, UserRole
 from asyncua.server.index_range import IndexRangeError, read_index_range, write_index_range
+from asyncua.ua.ua_binary import test_bit
 
 _logger = logging.getLogger(__name__)
 
@@ -304,7 +305,7 @@ class AttributeService:
         level = self._aspace.read_attribute_value(nodeid, access_level_attribute)
         if level.Value is None or level.StatusCode is None or not level.StatusCode.is_good():
             return False
-        return bool(ua.ua_binary.test_bit(level.Value.Value, access))
+        return bool(test_bit(level.Value.Value, access))
 
 
 class ViewService:

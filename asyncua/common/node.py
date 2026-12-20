@@ -12,6 +12,7 @@ from typing import Any, TypeVar
 
 from asyncua import ua
 from asyncua.common.session_interface import AbstractSession
+from asyncua.ua.ua_binary import set_bit, unset_bit
 from asyncua.ua.uaerrors import UaInvalidParameterError
 
 from . import manage_nodes, methods
@@ -302,14 +303,14 @@ class Node:
         dv = await self.read_attribute(attr)
         if dv.Value is None:
             raise UaInvalidParameterError("Value must not be None if the result is in Good status")
-        val = _wrap_signed(ua.ua_binary.set_bit(dv.Value.Value, bit), dv.Value.VariantType)
+        val = _wrap_signed(set_bit(dv.Value.Value, bit), dv.Value.VariantType)
         await self.write_attribute(attr, ua.DataValue(ua.Variant(val, dv.Value.VariantType)))
 
     async def unset_attr_bit(self, attr: ua.AttributeIds, bit: ua.AccessLevel | int) -> None:
         dv = await self.read_attribute(attr)
         if dv.Value is None:
             raise UaInvalidParameterError("Value must not be None if the result is in Good status")
-        val = _wrap_signed(ua.ua_binary.unset_bit(dv.Value.Value, bit), dv.Value.VariantType)
+        val = _wrap_signed(unset_bit(dv.Value.Value, bit), dv.Value.VariantType)
         await self.write_attribute(attr, ua.DataValue(ua.Variant(val, dv.Value.VariantType)))
 
     async def set_read_only(self) -> None:
