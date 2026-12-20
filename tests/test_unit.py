@@ -2479,7 +2479,7 @@ class _HistorySession:
     def __init__(self, history_data: Any) -> None:
         self.history_data = history_data
 
-    async def history_read(self, params: ua.HistoryReadParameters) -> list[ua.HistoryReadResult]:
+    async def history_read(self, parameters: ua.HistoryReadParameters) -> list[ua.HistoryReadResult]:
         return [
             ua.HistoryReadResult(StatusCode=ua.StatusCode(ua.StatusCodes.GoodNoData), HistoryData=self.history_data)
         ]

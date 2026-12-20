@@ -1507,16 +1507,16 @@ class _FakeSession:
         self._create_items = create_items
         self.recreated_with = []
 
-    async def create_subscription(self, params, callback):
+    async def create_subscription(self, parameters, callback):
         result = ua.CreateSubscriptionResult()
         result.SubscriptionId = 7
-        result.RevisedPublishingInterval = params.RequestedPublishingInterval
-        result.RevisedLifetimeCount = params.RequestedLifetimeCount
-        result.RevisedMaxKeepAliveCount = params.RequestedMaxKeepAliveCount
+        result.RevisedPublishingInterval = parameters.RequestedPublishingInterval
+        result.RevisedLifetimeCount = parameters.RequestedLifetimeCount
+        result.RevisedMaxKeepAliveCount = parameters.RequestedMaxKeepAliveCount
         return result
 
-    async def create_monitored_items(self, params):
-        return await self._create_items(params)
+    async def create_monitored_items(self, parameters):
+        return await self._create_items(parameters)
 
 
 def _make_subscription(session) -> Subscription:
