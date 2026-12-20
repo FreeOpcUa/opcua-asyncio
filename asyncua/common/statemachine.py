@@ -707,6 +707,15 @@ class FiniteStateMachine(StateMachine):
         self._available_states_node: Node = None  # type: ignore[assignment]
         self._available_transitions_node: Node = None  # type: ignore[assignment]
 
+    async def install(self, optionals: bool = False) -> None:
+        if self._state_machine_type == ua.NodeId(2771, 0):
+            raise ValueError(
+                f"Statemachine: {self._name} -> FiniteStateMachineType (i=2771) is abstract "
+                "(OPC 10000-16 section 4.4.6) and cannot be instantiated; "
+                "pass a concrete subtype as objecttype"
+            )
+        await super().install(optionals)
+
     async def set_available_states(self, states: list[ua.NodeId]) -> None:
         if not self._available_states_node:
             try:

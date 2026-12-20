@@ -1814,6 +1814,15 @@ async def test_statemachine_state_accepts_int_id() -> None:
     assert transition.id.VariantType == ua.VariantType.Int64
 
 
+async def test_finite_state_machine_requires_concrete_objecttype(server: Server) -> None:
+    idx = await server.register_namespace("http://test.statemachine.finite.abstract")
+    machine = FiniteStateMachine(server, server.nodes.objects, idx, "AbstractFiniteStateMachine")
+    with pytest.raises(ValueError, match="is abstract"):
+        await machine.install(optionals=True)
+    with pytest.raises(ValueError, match="objecttype"):
+        await machine.install()
+
+
 async def test_finite_state_machine_with_custom_object_type(server: Server) -> None:
     idx = await server.register_namespace("http://test.statemachine.finite")
     object_type = await server.create_custom_object_type(
