@@ -267,7 +267,9 @@ class SecureConnection:
         self._allow_prev_token = False
         self._limits = limits
 
-    def set_channel(self, params: Any, request_type: ua.SecurityTokenRequestType, client_nonce: bytes) -> None:
+    def set_channel(
+        self, params: ua.OpenSecureChannelResult, request_type: ua.SecurityTokenRequestType, client_nonce: bytes
+    ) -> None:
         """
         Called on client side when getting secure channel data from server.
         """
@@ -287,7 +289,7 @@ class SecureConnection:
 
         self._allow_prev_token = True
 
-    def open(self, params: Any, server: InternalServer) -> ua.OpenSecureChannelResult:
+    def open(self, params: ua.OpenSecureChannelParameters, server: InternalServer) -> ua.OpenSecureChannelResult:
         """
         Called on server side to open secure channel.
         """
