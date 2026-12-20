@@ -137,6 +137,16 @@ async def test_discovery_urls_from_sockname(server: Server, sockname: tuple[str 
         assert parsed.port == 4840
 
 
+async def test_find_servers_filter_skips_server_without_application_uri(server: Server) -> None:
+    server.iserver.register_server(ua.RegisteredServer(ServerNames=[ua.LocalizedText("nouri")]))
+    params = ua.FindServersParameters(ServerUris=["urn:freeopcua:python"])
+    try:
+        servers = server.iserver.find_servers(params)
+    finally:
+        del server.iserver._known_servers[None]
+    assert all(s.ApplicationUri is not None for s in servers)
+
+
 async def test_register_namespace(server):
     uri = "http://mycustom.Namespace.com"
     idx1 = await server.register_namespace(uri)
