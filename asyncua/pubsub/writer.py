@@ -266,9 +266,8 @@ class DataSetWriter(PubSubInformationModel):
             dsw_cfg.TransportSettings = transport
         return cls(dsw_cfg)
 
-    def generate_promoted_fields(self) -> list[Variant]:  # type: ignore[empty-body]
-        # @TODO
-        pass
+    def generate_promoted_fields(self) -> list[Variant]:
+        return []
 
     async def generate_uadp_dataset(
         self, pds: PublishedDataSet | PublishedDataItems | PublishedEvents
