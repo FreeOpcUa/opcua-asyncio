@@ -6,14 +6,17 @@ Model Uri:http://opcfoundation.org/UA/
 Version:1.05.07
 Publication date:2026-07-30T00:00:00Z
 
-File creation Date:2026-11-03 20:44:03.972001+00:00
+File creation Date:2026-12-20 15:22:31.854743+00:00
 """
 import datetime
 from dateutil.tz import tzutc
 from asyncua import ua
 from asyncua.ua import NodeId, QualifiedName, NumericNodeId, StringNodeId, GuidNodeId
 from asyncua.ua import NodeClass, LocalizedText
+from typing import TYPE_CHECKING
 
+if TYPE_CHECKING:
+    from .standard_address_space import PostponeReferences
 
 from .standard_address_space_services_1 import create_standard_address_space_Services_1
 from .standard_address_space_services_2 import create_standard_address_space_Services_2
@@ -41,7 +44,7 @@ from .standard_address_space_services_23 import create_standard_address_space_Se
 from .standard_address_space_services_24 import create_standard_address_space_Services_24
 from .standard_address_space_services_25 import create_standard_address_space_Services_25
 
-def create_standard_address_space_Services(server):
+def create_standard_address_space_Services(server: "PostponeReferences") -> None:
     create_standard_address_space_Services_1(server)
     create_standard_address_space_Services_2(server)
     create_standard_address_space_Services_3(server)

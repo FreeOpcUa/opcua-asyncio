@@ -185,6 +185,7 @@ class CodeGenerator:
         self.output_file = open(filename, "w", encoding="utf-8")
         if suffix != "":
             self.make_header(suffix)
+            self.writecode("    attrs: ua.NodeAttributes")
 
     def writecode(self, *args: str) -> None:
         if self.output_file is None:
@@ -220,11 +221,14 @@ class CodeGenerator:
             f"""from asyncua import ua\n"""
             f"""from asyncua.ua import NodeId, QualifiedName, NumericNodeId, StringNodeId, GuidNodeId\n"""
             f"""from asyncua.ua import NodeClass, LocalizedText\n"""
+            f"""from typing import TYPE_CHECKING\n"""
             f"""\n"""
+            f"""if TYPE_CHECKING:\n"""
+            f"""    from .standard_address_space import PostponeReferences\n"""
             f"""\n"""
             f"""{imports}\n"""
             f"""\n"""
-            f"""def create_standard_address_space_{self.part!s}{suffix}(server):"""
+            f"""def create_standard_address_space_{self.part!s}{suffix}(server: "PostponeReferences") -> None:"""
         )
 
     def make_node_code(self, obj: Any, indent: str) -> None:
