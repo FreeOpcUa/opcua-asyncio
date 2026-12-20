@@ -34,7 +34,11 @@ _logger = logging.getLogger(__name__)
 
 
 class ServerDesc:
-    def __init__(self, serv: Any, cap: Any = None) -> None:
+    def __init__(
+        self,
+        serv: ua.ApplicationDescription,
+        cap: list[ua.ExtensionObjectField[ua.DiscoveryConfiguration]] | None = None,
+    ) -> None:
         self.Server = serv
         self.Capabilities = cap
 
