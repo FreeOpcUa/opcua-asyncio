@@ -33,6 +33,7 @@ from asyncua.common import (
 from asyncua.common.callback import CallbackType
 from asyncua.common.event_objects import BaseEvent
 from asyncua.common.events import Event
+from asyncua.common.session_interface import AbstractSession
 from asyncua.common.structures import StructGenerator
 from asyncua.crypto import security_policies, uacrypto, validator
 from asyncua.crypto.permission_rules import PermissionRuleset
@@ -312,7 +313,7 @@ class Client:
         self.close_tloop, self.tloop = init_tloop(tloop, sync_wrapper_timeout)
         try:
             self.aio_obj: client.Client = client.Client(url, timeout, watchdog_intervall)
-            self.nodes: Shortcuts = Shortcuts(self.tloop, self.aio_obj.uaclient)
+            self.nodes: Shortcuts = Shortcuts(self.tloop, self.aio_obj.uaclient.session)
         except Exception:
             self._stop_own_tloop()
             raise
@@ -665,7 +666,7 @@ class RCClient(Client):
             self.aio_obj = client.reverse_connect.RCClient(
                 rc_server, rc_timeout=rc_timeout, timeout=timeout, watchdog_intervall=watchdog_intervall
             )
-            self.nodes: Shortcuts = Shortcuts(self.tloop, self.aio_obj.uaclient)
+            self.nodes: Shortcuts = Shortcuts(self.tloop, self.aio_obj.uaclient.session)
         except Exception:
             self._stop_own_tloop()
             raise
@@ -767,7 +768,7 @@ class Shortcuts:
     Organizes: SyncNode
     HasEncoding: SyncNode
 
-    def __init__(self, tloop: ThreadLoop, aio_server: Any) -> None:
+    def __init__(self, tloop: ThreadLoop, aio_server: AbstractSession) -> None:
         self.tloop: ThreadLoop = tloop
         self.aio_obj: shortcuts.Shortcuts = shortcuts.Shortcuts(aio_server)
         for k, v in self.aio_obj.__dict__.items():
