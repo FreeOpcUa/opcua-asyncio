@@ -6,18 +6,22 @@ Model Uri:http://opcfoundation.org/UA/
 Version:1.05.07
 Publication date:2026-07-30T00:00:00Z
 
-File creation Date:2026-11-25 10:24:28.626273+00:00
+File creation Date:2026-12-20 15:22:29.472602+00:00
 """
 import datetime
 from dateutil.tz import tzutc
 from asyncua import ua
 from asyncua.ua import NodeId, QualifiedName, NumericNodeId, StringNodeId, GuidNodeId
 from asyncua.ua import NodeClass, LocalizedText
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .standard_address_space import PostponeReferences
 
 
 
-
-def create_standard_address_space_Services_1(server):
+def create_standard_address_space_Services_1(server: "PostponeReferences") -> None:
+    attrs: ua.NodeAttributes
 
     attrs = ua.ObjectAttributes(
         DisplayName=LocalizedText("Default Binary"),
