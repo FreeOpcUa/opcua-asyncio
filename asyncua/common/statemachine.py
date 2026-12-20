@@ -774,7 +774,18 @@ class FiniteStateMachine(StateMachine):
 
 
 class ExclusiveLimitStateMachine(FiniteStateMachine):
-    """Exclusive limit state machine for monotonic limit alarm ranges."""
+    """
+    Exclusive limit state machine for monotonic limit alarm ranges.
+
+    Per OPC 10000-9 section 5.8.19.2 this machine is intended to be used as a
+    sub state machine of a state machine that has an Active state (e.g. an
+    AlarmConditionType instance); the server drives its state to reflect the
+    current alarm level. The standard type defines only the four transitions
+    between adjacent levels (LowLowToLowLow, LowToLowLow, HighToHighHigh,
+    HighHighToHigh); transitions between non-adjacent levels are a server
+    implementation choice, so transition_map is left unrestricted and
+    AvailableStates/AvailableTransitions advertise what this instance supports.
+    """
 
     _STANDARD_STATE_NODE_IDS: ClassVar[dict[str, int]] = {
         "HighHigh": 9329,
