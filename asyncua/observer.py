@@ -5,7 +5,7 @@ import time
 from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from asyncua.client.ua_client import UaClientState
@@ -20,7 +20,7 @@ class SubscriptionEvent(StrEnum):
 
 
 class Observer:
-    def observe_request(self, request: Any) -> AbstractContextManager[None]:
+    def observe_request(self, request: object) -> AbstractContextManager[None]:
         return self._time_request(type(request).__name__)
 
     @contextmanager
@@ -48,7 +48,7 @@ class Observer:
 
 
 class _NullObserver(Observer):
-    def observe_request(self, request: Any) -> AbstractContextManager[None]:
+    def observe_request(self, request: object) -> AbstractContextManager[None]:
         return nullcontext()
 
 
