@@ -263,11 +263,11 @@ def hmac_sha256(key: bytes, message: bytes) -> bytes:
 
 
 def sha1_size() -> int:
-    return hashes.SHA1.digest_size
+    return hashes.SHA1().digest_size
 
 
 def sha256_size() -> int:
-    return hashes.SHA256.digest_size
+    return hashes.SHA256().digest_size
 
 
 def p_sha1(secret: bytes, seed: bytes, sizes: Sequence[int] = ()) -> tuple[bytes, ...]:
