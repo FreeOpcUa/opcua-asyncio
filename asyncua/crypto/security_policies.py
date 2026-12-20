@@ -139,10 +139,16 @@ class CryptographyNone:
     Base class for symmetric/asymmetric cryptography
     """
 
-    use_prev_key: bool = False
-
     def __init__(self) -> None:
-        pass
+        self._use_prev_key = False
+
+    @property
+    def use_prev_key(self) -> bool:
+        return self._use_prev_key
+
+    @use_prev_key.setter
+    def use_prev_key(self, value: bool) -> None:
+        self._use_prev_key = value
 
     def plain_block_size(self) -> int:
         """
