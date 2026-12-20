@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
@@ -24,7 +24,7 @@ class Observer:
         return self._time_request(type(request).__name__)
 
     @contextmanager
-    def _time_request(self, request_type: str) -> Iterator[None]:
+    def _time_request(self, request_type: str) -> Generator[None]:
         started = time.monotonic()
         error: BaseException | None = None
         try:
