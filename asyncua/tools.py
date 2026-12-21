@@ -471,7 +471,7 @@ async def _lsprint_long(pnode: Node, depth: int, indent: str = "") -> None:
                 )
             )
         else:
-            print("{0}{1:30} {2:25} {3:25}".format(indent, _text(name), bname.to_string(), node.nodeid.to_string()))
+            print("{0}{1:30} {2:25} {3:25}".format(indent, _text(name), node.nodeid.to_string(), bname.to_string()))
         if depth:
             await _lsprint_long(node, depth - 1, indent + "  ")
 
