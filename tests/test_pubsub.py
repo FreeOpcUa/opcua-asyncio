@@ -3,6 +3,7 @@ import logging
 import struct
 from datetime import UTC
 from typing import Any, ClassVar
+from unittest.mock import Mock
 
 import pytest
 
@@ -920,6 +921,62 @@ async def test_connection_stop_closes_the_transport_of_running_writers() -> None
 
     assert con._transport is None
     assert await con.get_state() == ua.PubSubState.Disabled
+
+
+async def test_failed_writer_does_not_prevent_connection_cleanup() -> None:
+    con = _udp_connection("failed writer")
+    ps = pubsub.PubSub.new(connections=[con])
+    ps._running = True
+    con._transport = Mock()
+    transport = con._transport
+    con._writer_tasks = asyncio.get_running_loop().create_future()
+    con._writer_tasks.set_exception(RuntimeError("writer failed"))
+
+    await ps.stop()
+
+    transport.close.assert_called_once()
+    assert con._transport is None
+    assert not ps._running
+
+
+async def test_failed_reader_stop_still_closes_the_connection_transport() -> None:
+    con = _udp_connection("reader stop fails")
+    con._transport = Mock()
+    transport = con._transport
+
+    class FailingReaderGroup:
+        async def stop(self) -> None:
+            raise RuntimeError("reader stop failed")
+
+    con._reader_groups = [FailingReaderGroup()]
+
+    await con.stop()
+
+    transport.close.assert_called_once()
+    assert con._transport is None
+    assert await con.get_state() == ua.PubSubState.Disabled
+
+
+async def test_reader_timeout_event_is_cleared_after_keepalive() -> None:
+    reader = DataSetReader.new_json(Variant.from_python("publisher"), UInt16(1))
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        assert reader.timeout_ev is not None
+        reader.timeout_ev.set()
+        await asyncio.sleep(0.01)
+        assert not reader.timeout_ev.is_set()
+        await asyncio.sleep(0.15)
+        assert await reader.get_state() == ua.PubSubState.Error
+    finally:
+        await reader.stop()
+
+
+async def test_connection_rejects_mismatched_message_encoding() -> None:
+    con = _udp_connection("wrong encoding")
+    await con.add_writer_group(pubsub.WriterGroup.new_json("json", UInt16(1)))
+    with pytest.raises(ua.UaError, match="encoding does not match"):
+        await con.start()
 
 
 def test_dataset_reader_takes_the_configuration_of_its_subscribed_dataset() -> None:
