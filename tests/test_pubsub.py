@@ -27,7 +27,7 @@ from asyncua.pubsub.uadp import (
     UadpNetworkMessage,
 )
 from asyncua.pubsub.udp import OpcUdp, UdpSettings
-from asyncua.pubsub.writer import DataSetWriter
+from asyncua.pubsub.writer import DataSetWriter, WriterGroup
 from asyncua.server.server import Server
 from asyncua.ua.object_ids import ObjectIds
 from asyncua.ua.status_codes import StatusCodes
@@ -977,6 +977,39 @@ async def test_connection_rejects_mismatched_message_encoding() -> None:
     await con.add_writer_group(pubsub.WriterGroup.new_json("json", UInt16(1)))
     with pytest.raises(ua.UaError, match="encoding does not match"):
         await con.start()
+
+
+@pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt])
+async def test_uadp_rejects_unsupported_security_modes_before_starting(mode: ua.MessageSecurityMode) -> None:
+    group = WriterGroup.new_uadp(String("Writer"), UInt16(1))
+    group._cfg.SecurityMode = mode
+    con = PubSubConnection.udp_uadp(
+        "Unsupported security", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+    )
+    with pytest.raises(ua.UaError, match="security"):
+        await con.start()
+
+    assert con._transport is None
+    assert con._protocol is None
+    assert con._writer_tasks is None
+
+
+@pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Invalid, ua.MessageSecurityMode.None_])
+async def test_uadp_accepts_unsecured_configuration(mode: ua.MessageSecurityMode) -> None:
+    group = WriterGroup.new_uadp(String("Writer"), UInt16(1))
+    group._cfg.SecurityMode = mode
+    con = PubSubConnection.udp_uadp(
+        "Unsecured", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+    )
+    pubsub.PubSub.new(connections=[con])
+    try:
+        await con.start()
+        assert await con.get_state() == ua.PubSubState.Operational
+    finally:
+        await con.stop()
+
+    assert con._transport is None
+    assert await con.get_state() == ua.PubSubState.Disabled
 
 
 def test_dataset_reader_takes_the_configuration_of_its_subscribed_dataset() -> None:

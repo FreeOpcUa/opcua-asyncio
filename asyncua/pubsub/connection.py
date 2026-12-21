@@ -38,6 +38,7 @@ from ..ua.uaprotocol_auto import (
     JsonDataSetReaderMessageDataType,
     JsonNetworkMessageContentMask,
     JsonWriterGroupMessageDataType,
+    MessageSecurityMode,
     ReaderGroupDataType,
     UadpDataSetReaderMessageDataType,
     WriterGroupDataType,
@@ -283,6 +284,10 @@ class PubSubConnection(PubSubInformationModel):
         """
         logging.info("Starting Connection %s", await self.get_name())
         is_json = self._cfg.TransportProfileUri == MQTT_JSON_PROFILE
+        if not is_json:
+            for group in self._writer_groups:
+                if group._cfg.SecurityMode in (MessageSecurityMode.Sign, MessageSecurityMode.SignAndEncrypt):
+                    raise UaError("UADP message security is not supported; use MessageSecurityMode.None_")
         for group in self._writer_groups:
             msg_cfg = group.get_msg_cfg()
             if isinstance(msg_cfg, JsonWriterGroupMessageDataType) != is_json:
