@@ -1247,6 +1247,24 @@ async def test_json_writer_group_start_rejects_qos_override_without_queue_name()
         await con.start()
 
 
+async def test_json_writer_group_start_accepts_int_not_specified_qos() -> None:
+    writer_cfg = ua.DataSetWriterDataType(
+        Name="W",
+        TransportSettings=ua.BrokerDataSetWriterTransportDataType(RequestedDeliveryGuarantee=0),
+    )
+    cfg = ua.WriterGroupDataType(
+        Name="G",
+        MessageSettings=ua.JsonWriterGroupMessageDataType(),
+        DataSetWriters=[writer_cfg],
+    )
+    group = pubsub.WriterGroup(cfg)
+    con = pubsub.PubSubConnection.mqtt_json("pub", "Pub", FakeMqttClient(FakeBroker()), writer_groups=[group])
+    ps = pubsub.PubSub()
+    await ps.add_connection(con)
+    async with ps:
+        pass
+
+
 class _StopLoop(Exception):
     pass
 

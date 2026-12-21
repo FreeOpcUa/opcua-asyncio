@@ -626,7 +626,7 @@ class WriterGroup(PubSubInformationModel):
             transport = writer._cfg.TransportSettings
             if (
                 isinstance(transport, BrokerDataSetWriterTransportDataType)
-                and transport.RequestedDeliveryGuarantee is not BrokerTransportQualityOfService.NotSpecified
+                and transport.RequestedDeliveryGuarantee != BrokerTransportQualityOfService.NotSpecified
                 and not transport.QueueName
             ):
                 raise UaError(f"DataSetWriter {writer._cfg.Name} overrides the QoS without a QueueName")
@@ -797,7 +797,7 @@ class WriterGroup(PubSubInformationModel):
             writer_transport = batch[0][0]._cfg.TransportSettings if len(batch) == 1 else None
             writer_transport_override = isinstance(writer_transport, BrokerDataSetWriterTransportDataType) and (
                 writer_transport.QueueName is not None
-                or writer_transport.RequestedDeliveryGuarantee is not BrokerTransportQualityOfService.NotSpecified
+                or writer_transport.RequestedDeliveryGuarantee != BrokerTransportQualityOfService.NotSpecified
             )
             writer = batch[0][0]._cfg if len(batch) == 1 and (len(batches) > 1 or writer_transport_override) else None
             promoted_fields = batch[0][1].promoted_fields if len(batch) == 1 else None
@@ -812,7 +812,7 @@ class WriterGroup(PubSubInformationModel):
             transport_settings = writer_config._cfg.TransportSettings
             writer_transport_override = isinstance(transport_settings, BrokerDataSetWriterTransportDataType) and (
                 transport_settings.QueueName is not None
-                or transport_settings.RequestedDeliveryGuarantee is not BrokerTransportQualityOfService.NotSpecified
+                or transport_settings.RequestedDeliveryGuarantee != BrokerTransportQualityOfService.NotSpecified
             )
             writer_route = writer_config._cfg if writer_transport_override else None
             await sender.send_json_data(
