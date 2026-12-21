@@ -229,37 +229,6 @@ def _ua_type_default(value_type: Any) -> Any:
         return _FIELD_DEFAULT_MISSING
 
 
-def _is_default(value: Any, value_type: Any) -> bool:
-    value_type = _value_type(value_type)
-    if isinstance(value_type, type) and issubclass(value_type, datetime):
-        return _is_null_datetime(value)
-    vt = _BUILTIN_BY_CLASS.get(value_type)
-    if vt in _INTEGER_TYPES | _STRING_INTEGER_TYPES | {VariantType.Boolean, VariantType.Float, VariantType.Double}:
-        return value == 0
-    if isinstance(value_type, type) and issubclass(value_type, IntEnum | IntFlag):
-        return value == 0
-    if vt is VariantType.Variant:
-        return isinstance(value, Variant) and value.VariantType is VariantType.Null
-    if vt is VariantType.QualifiedName:
-        return isinstance(value, QualifiedName) and not value.Name and not value.NamespaceIndex
-    if vt is VariantType.DataValue:
-        return isinstance(value, DataValue) and _is_empty_datavalue(value)
-    return False
-
-
-def _is_empty_datavalue(value: DataValue) -> bool:
-    if value.Value is not None and value.Value.VariantType is not VariantType.Null:
-        return False
-    if value.StatusCode is not None and value.StatusCode.value != 0:
-        return False
-    return (
-        value.SourceTimestamp is None
-        and value.ServerTimestamp is None
-        and value.SourcePicoseconds is None
-        and value.ServerPicoseconds is None
-    )
-
-
 def _extension_object_class(nodeid: NodeId) -> type | None:
     """Resolve the structure class of a DataType NodeId, including namespace-0 built-in types."""
     cls = uatypes.extension_objects_by_datatype.get(nodeid)
