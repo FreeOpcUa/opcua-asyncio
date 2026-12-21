@@ -280,14 +280,14 @@ class DataSetReader(PubSubInformationModel):
     def _accept_sequence(
         self, publisher_id: str | None, writer_id: int | None, sequence: int | None, modulus: int
     ) -> bool:
-        """Track sequence numbers per publisher and DataSetWriter and reject duplicate
-        or stale messages (Part 14 §6.4.2.1, Table 141). Messages without a sequence
-        number or without a usable DataSetWriter id cannot be attributed to a stream
-        and are passed through untracked."""
         if publisher_id is None or writer_id is None or sequence is None:
             return True
         key = (publisher_id, int(writer_id))
         verdict = classify_sequence(sequence, self._seq_state.get(key), modulus)
+        if verdict == "invalid":
+            # the stream cannot be resynchronized by sequence arithmetic, discard the
+            # record so the next message is accepted again (cf. Part 14 §7.2.3)
+            self._seq_state.pop(key, None)
         if verdict != "new":
             logger.debug(
                 "%s: dropping %s message from publisher %s, DataSetWriter %s (sequence %s)",
@@ -309,13 +309,16 @@ class DataSetReader(PubSubInformationModel):
         for ds in msg.Messages:
             if not self._publisher_matches(ds.PublisherId) or not self._writer_matches(ds.DataSetWriterId):
                 continue
-            if self.timeout_ev is not None:
-                self.timeout_ev.set()
             if ds.RawPayload is None:
+                # keep-alives carry no data but reset the receive timeout (Part 14 §6.2.9.6)
+                if self.timeout_ev is not None:
+                    self.timeout_ev.set()
                 continue
             publisher = ds.PublisherId if ds.PublisherId is not None else msg.PublisherId
             if not self._accept_sequence(publisher, ds.DataSetWriterId, ds.SequenceNumber, _SEQ_MODULUS_JSON):
                 continue
+            if self.timeout_ev is not None:
+                self.timeout_ev.set()
             await self.handle_json_dataset(ds, msg.promoted_fields)
             delivered = True
         return delivered
@@ -390,13 +393,6 @@ class DataSetReader(PubSubInformationModel):
                 raise UaError(f"Unimplemented field found in decoding {field}")
         return values
 
-    def _discard_expired_sequence_records(self) -> None:
-        """Part 14 §7.2.3: discard the retained sequence records if no message has been
-        received for two times the message receive timeout, to deal with publishers or
-        brokers that are out of service and were not able to continue from the last used
-        SequenceNumber."""
-        self._seq_state.clear()
-
     async def _timeout_task(self) -> None:
         await self._set_state(PubSubState.Operational)
         # Check if timeouted
@@ -415,7 +411,8 @@ class DataSetReader(PubSubInformationModel):
                 except TimeoutError:
                     missed_timeouts += 1
                     if missed_timeouts == 2:
-                        self._discard_expired_sequence_records()
+                        # Part 14 §7.2.3: discard the records so restarted publishers resume
+                        self._seq_state.clear()
                     if not timed_out:
                         timed_out = True
                         logger.warning("%s: Timed out", self._cfg.Name)
@@ -563,18 +560,26 @@ class ReaderGroup(PubSubInformationModel):
         if self._node is not None and self._server is not None:
             await reader._init_information_model(self._node, self._server)
 
-    def _accept_payload(self, reader: DataSetReader, msg: UadpNetworkMessage, index: int) -> bool:
-        """Decide whether a UADP DataSet payload should be delivered: keep-alives are
-        skipped and duplicates or stale messages are dropped (Part 14 §6.4.2.1, Table 141).
-        A fixed layout without DataSetPayloadHeader hides the writer ids, so its
-        payloads cannot be attributed to a sequence stream and pass through."""
+    async def _handle_payload(self, reader: DataSetReader, msg: UadpNetworkMessage, index: int) -> bool:
         assert isinstance(msg.Payload, Iterable)
         payload = msg.Payload[index]
         if isinstance(payload, UadpDataSetKeepAlive):
-            return False
+            # keep-alives carry no data but reset the receive timeout (Part 14 §6.2.9.6)
+            if reader.timeout_ev is not None:
+                reader.timeout_ev.set()
+            return True
         writer_id = msg.DataSetPayloadHeader[index] if msg.DataSetPayloadHeader else None
         publisher_id = str(msg.Header.PublisherId) if msg.Header.PublisherId is not None else None
-        return reader._accept_sequence(publisher_id, writer_id, payload.Header.SequenceNo, _SEQ_MODULUS_UADP)
+        if not reader._accept_sequence(publisher_id, writer_id, payload.Header.SequenceNo, _SEQ_MODULUS_UADP):
+            return False
+        try:
+            await reader.handle_dataset(payload)
+        except Exception:
+            logger.exception(
+                "DataSetReader %s failed to handle a DataSetMessage",
+                reader._cfg.Name,
+            )
+        return True
 
     async def handle_msg(self, msg: UadpNetworkMessage) -> None:
         pubid = Variant.from_python(msg.Header.PublisherId)
@@ -602,26 +607,12 @@ class ReaderGroup(PubSubInformationModel):
                         if reader._cfg.DataSetWriterId != 0:
                             for i, ds_w_id in enumerate(ds_writer_ids):
                                 if ds_w_id == reader._cfg.DataSetWriterId:
-                                    if self._accept_payload(reader, msg, i):
+                                    if await self._handle_payload(reader, msg, i):
                                         found_reader = True
-                                        try:
-                                            await reader.handle_dataset(msg.Payload[i])
-                                        except Exception:
-                                            logger.exception(
-                                                "DataSetReader %s failed to handle a DataSetMessage",
-                                                reader._cfg.Name,
-                                            )
                         else:
                             for i, _ in enumerate(ds_writer_ids):
-                                if self._accept_payload(reader, msg, i):
+                                if await self._handle_payload(reader, msg, i):
                                     found_reader = True
-                                    try:
-                                        await reader.handle_dataset(msg.Payload[i])
-                                    except Exception:
-                                        logger.exception(
-                                            "DataSetReader %s failed to handle a DataSetMessage",
-                                            reader._cfg.Name,
-                                        )
         if not found_reader:
             logger.info("Got Message with no matching reader: %s %s!", msg.Header.PublisherId, msg)
 

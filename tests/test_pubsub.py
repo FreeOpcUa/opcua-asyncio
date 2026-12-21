@@ -1567,6 +1567,38 @@ async def test_uadp_reader_skips_keepalives_without_tracking_them() -> None:
     assert sink.deliveries == 2
 
 
+async def test_uadp_keepalives_keep_the_reader_alive(caplog: pytest.LogCaptureFixture) -> None:
+    reader, sink = _uadp_seq_reader()
+    group = await _uadp_seq_group(reader)
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        keepalive = UadpDataSetKeepAlive(Header=UadpDataSetMessageHeader(SequenceNo=UInt16(1)))
+        with caplog.at_level(logging.INFO, logger="asyncua.pubsub.reader"):
+            await group.handle_msg(_uadp_seq_msg([UInt16(1)], [keepalive]))
+        assert reader.timeout_ev is not None
+        assert reader.timeout_ev.is_set()
+        assert sink.deliveries == 0
+        assert "no matching reader" not in caplog.text
+        # keep-alives do not enter the sequence state, the next message is new
+        await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(1)]))
+        assert sink.deliveries == 1
+    finally:
+        await reader.stop()
+
+
+async def test_uadp_reader_resyncs_the_sequence_record_on_an_invalid_message() -> None:
+    reader, sink = _uadp_seq_reader()
+    group = await _uadp_seq_group(reader)
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(5)]))
+    # beyond the newness window but inside the modulus: invalid (Table 152)
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(5 + 2**14 + 1)]))
+    assert sink.deliveries == 1
+    # the record was discarded, so the repeated sequence number is accepted again
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(5)]))
+    assert sink.deliveries == 2
+
+
 async def test_uadp_reader_start_resets_sequence_state() -> None:
     reader, sink = _uadp_seq_reader()
     group = await _uadp_seq_group(reader)

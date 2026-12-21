@@ -1966,6 +1966,51 @@ async def test_json_reader_keepalives_do_not_affect_sequence_state() -> None:
     assert sink.deliveries == 2
 
 
+async def test_json_reader_timeout_event_is_only_set_for_accepted_messages() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink)
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        await reader.handle_json_message(_seq_message(1, 5))
+        assert reader.timeout_ev is not None
+        assert reader.timeout_ev.is_set()
+        # let the timeout task consume the event
+        await asyncio.sleep(0)
+        assert not reader.timeout_ev.is_set()
+        # a dropped duplicate must not reset the receive timeout
+        await reader.handle_json_message(_seq_message(1, 5))
+        assert not reader.timeout_ev.is_set()
+    finally:
+        await reader.stop()
+
+
+async def test_json_reader_resyncs_the_sequence_record_on_an_invalid_message() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink)
+    await reader.handle_json_message(_seq_message(1, 5))
+    # beyond the newness window but inside the modulus: invalid (Table 152)
+    await reader.handle_json_message(_seq_message(1, 5 + 2**30 + 1))
+    assert sink.deliveries == 1
+    # the record was discarded, so the repeated sequence number is accepted again
+    await reader.handle_json_message(_seq_message(1, 5))
+    assert sink.deliveries == 2
+
+
+async def test_json_reader_keepalives_reset_the_receive_timeout() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink)
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        await reader.handle_json_message(_seq_message(1, 1, keepalive=True))
+        assert reader.timeout_ev is not None
+        assert reader.timeout_ev.is_set()
+        assert sink.deliveries == 0
+    finally:
+        await reader.stop()
+
+
 async def test_json_reader_start_resets_sequence_state() -> None:
     sink = _CountingSink()
     reader = _seq_reader(sink)
