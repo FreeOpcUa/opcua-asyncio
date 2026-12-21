@@ -1580,7 +1580,7 @@ async def test_shelved_state_machine_rejected_timed_shelve_keeps_timer(server: S
     current_state_id = await current_state.get_child_from_string("0:Id")
     assert await current_state_id.read_value() == ua.NodeId(2932, 0)
 
-    with pytest.raises(ValueError, match="is not allowed"):
+    with pytest.raises(ua.uaerrors.BadConditionAlreadyShelved):
         await shelved.timedShelve(server.nodes.objects.nodeid, ua.Variant(100, ua.VariantType.UInt32))
     assert shelved._current_state.name == "TimedShelved"
     assert shelved._shelve_task is not None
@@ -1624,6 +1624,23 @@ async def test_shelved_state_machine_emits_transition_events(server: Server) -> 
         "Timed shelving expired",
         "Alarm one-shot shelved",
     ]
+
+
+async def test_shelved_state_machine_rejects_calls_in_the_wrong_state(server: Server) -> None:
+    idx = await server.register_namespace("http://test.shelved.statemachine.wrong.state")
+    shelved = asyncua.ShelvedStateMachine(server, server.nodes.objects, idx, "WrongStateShelved")
+    await shelved.install(optionals=True)
+    parent = server.nodes.objects.nodeid
+
+    with pytest.raises(ua.uaerrors.BadConditionNotShelved):
+        await shelved.unshelve(parent)
+    await shelved.oneShotShelve(parent)
+    with pytest.raises(ua.uaerrors.BadConditionAlreadyShelved):
+        await shelved.oneShotShelve(parent)
+    results = await asyncio.gather(shelved.unshelve(parent), shelved.unshelve(parent), return_exceptions=True)
+    assert results[0] == []
+    assert isinstance(results[1], ua.uaerrors.BadConditionNotShelved)
+    assert shelved._current_state.name == "Unshelved"
 
 
 @pytest.mark.parametrize(

@@ -1253,20 +1253,38 @@ class ShelvedStateMachine(FiniteStateMachine):
             [nodeid for state in self._states_by_name.values() if (nodeid := _state_nodeid(state)) is not None]
         )
 
+    async def _change_shelving_state(
+        self,
+        destination_name: str,
+        allowed_from_names: tuple[str, ...],
+        event_msg: str,
+        rejection: int,
+    ) -> None:
+        async with self._change_lock:
+            from_state = await self.read_current_state()
+            if from_state.name not in allowed_from_names:
+                raise ua.UaStatusCodeError(rejection)
+            destination = self._states_by_name[destination_name]
+            await self._change_state_locked(destination, self._get_transition(from_state, destination), event_msg)
+
     async def unshelve(self, parent: ua.NodeId) -> list[Any]:
-        unshelved = self._states_by_name["Unshelved"]
-        from_state = await self.read_current_state()
-        await self.change_state(unshelved, self._get_transition(from_state, unshelved), event_msg="Alarm unshelved")
+        await self._change_shelving_state(
+            "Unshelved",
+            ("TimedShelved", "OneShotShelved"),
+            "Alarm unshelved",
+            ua.StatusCodes.BadConditionNotShelved,
+        )
         self._cancel_shelve_task()
         if self._unshelve_time_node:
             await self._unshelve_time_node.write_value(0.0, ua.VariantType.Double)
         return []
 
     async def oneShotShelve(self, parent: ua.NodeId) -> list[Any]:
-        one_shot = self._states_by_name["OneShotShelved"]
-        from_state = await self.read_current_state()
-        await self.change_state(
-            one_shot, self._get_transition(from_state, one_shot), event_msg="Alarm one-shot shelved"
+        await self._change_shelving_state(
+            "OneShotShelved",
+            ("Unshelved", "TimedShelved"),
+            "Alarm one-shot shelved",
+            ua.StatusCodes.BadConditionAlreadyShelved,
         )
         self._cancel_shelve_task()
         if self._unshelve_time_node:
@@ -1277,10 +1295,11 @@ class ShelvedStateMachine(FiniteStateMachine):
         duration_ms = None
         if args:
             duration_ms = args[0].Value if isinstance(args[0], ua.Variant) else args[0]
-        timed_shelved = self._states_by_name["TimedShelved"]
-        from_state = await self.read_current_state()
-        await self.change_state(
-            timed_shelved, self._get_transition(from_state, timed_shelved), event_msg="Alarm timed shelved"
+        await self._change_shelving_state(
+            "TimedShelved",
+            ("Unshelved", "OneShotShelved"),
+            "Alarm timed shelved",
+            ua.StatusCodes.BadConditionAlreadyShelved,
         )
         self._cancel_shelve_task()
         if duration_ms is not None:
