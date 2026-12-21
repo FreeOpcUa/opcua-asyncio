@@ -209,7 +209,7 @@ Method calls
     * - 2.x
       - 3.0
     * - ``node.call_method("2:multiply", 3, 4)`` or a ``Node`` or ``QualifiedName`` as method
-      - ``node.call_method(method_nodeid, 3, 4)``; the method is a ``ua.NodeId``, find it with ``get_child`` first
+      - ``node.call_method(method_nodeid, 3, 4)``; the method is a ``ua.NodeId``, find it with ``get_child_from_string`` first
     * - ``call_method`` returned ``None``, a value or a list
       - always a ``list`` of Python values: ``[]``, ``[x]``, ``[x, y]``
     * - ``call_method(method, ua.Variant(...))``
