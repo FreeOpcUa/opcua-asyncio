@@ -121,12 +121,12 @@ class ServerDiagnostics:
             self.enabled = False
 
     def reset(self) -> None:
-        self._cumulated_session_count = 0
+        self._cumulated_session_count = len(self._sessions)
         self._security_rejected_session_count = 0
         self._rejected_session_count = 0
         self._session_timeout_count = 0
         self._session_abort_count = 0
-        self._cumulated_subscription_count = 0
+        self._cumulated_subscription_count = len(self._subscription_service.subscriptions)
         self._security_rejected_requests_count = 0
         self._rejected_requests_count = 0
 
