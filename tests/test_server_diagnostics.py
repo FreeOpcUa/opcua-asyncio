@@ -101,7 +101,7 @@ async def test_local_enable_disable_api() -> None:
         await srv.enable_diagnostics()
         await _wait_for_field(srv, "CurrentSessionCount", 2)
         summary = await _read_summary(srv)
-        assert summary.CumulatedSessionCount == 0
+        assert summary.CumulatedSessionCount == 2
         await client2.disconnect()
         await _wait_for_field(srv, "CurrentSessionCount", 1)
     finally:
@@ -251,31 +251,27 @@ async def test_enabled_flag_reset_and_disable_via_wire() -> None:
         await flag_node.write_value(True)
         await _wait_for_field(srv, "CurrentSessionCount", 1)
         summary = await _read_summary(srv)
-        assert summary.CumulatedSessionCount == 0
+        assert summary.CumulatedSessionCount == 1
         client2 = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
         await client2.connect()
-        await _wait_for_field(srv, "CumulatedSessionCount", 1)
+        await _wait_for_field(srv, "CumulatedSessionCount", 2)
         await _wait_for_field(srv, "CurrentSessionCount", 2)
+        await client2.disconnect()
+        await _wait_for_field(srv, "CurrentSessionCount", 1)
         await flag_node.write_value(True)
-
-        async def cumulated_is_zero() -> bool:
-            return (await _read_summary(srv)).CumulatedSessionCount == 0
-
-        await _wait_until(cumulated_is_zero)
-        summary = await _read_summary(srv)
-        assert summary.CurrentSessionCount == 2
+        await _wait_for_field(srv, "CumulatedSessionCount", 1)
         await flag_node.write_value(False)
         assert srv.iserver.diagnostics.enabled is False
         client3 = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
         await client3.connect()
         await asyncio.sleep(1.5)
-        assert srv.iserver.diagnostics._cumulated_session_count == 0
+        assert srv.iserver.diagnostics._cumulated_session_count == 1
         await flag_node.write_value(True)
-        await _wait_for_field(srv, "CurrentSessionCount", 3)
-        summary = await _read_summary(srv)
-        assert summary.CumulatedSessionCount == 0
-        await client3.disconnect()
         await _wait_for_field(srv, "CurrentSessionCount", 2)
+        summary = await _read_summary(srv)
+        assert summary.CumulatedSessionCount == 2
+        await client3.disconnect()
+        await _wait_for_field(srv, "CurrentSessionCount", 1)
     finally:
         await client.disconnect()
         for extra in (client2, client3):
@@ -383,6 +379,7 @@ def test_snapshot_counts_and_inclusion_rules() -> None:
     assert summary.CumulatedSessionCount == 0
     assert summary.RejectedRequestsCount == 0
     assert summary.CurrentSubscriptionCount == 3
+    assert summary.CumulatedSubscriptionCount == 3
     assert summary.PublishingIntervalCount == 2
 
 
@@ -433,7 +430,7 @@ def test_reset_on_enabled_flag_write() -> None:
     diag.on_enabled_flag_written(True)
     assert diag.enabled is True
     summary = diag.snapshot()
-    assert summary.CumulatedSessionCount == 0
+    assert summary.CumulatedSessionCount == 1
     assert summary.RejectedRequestsCount == 0
     assert summary.CurrentSessionCount == 1
 
