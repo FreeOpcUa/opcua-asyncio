@@ -229,6 +229,30 @@ async def test_rejected_activation_counts_as_security_rejection() -> None:
         await srv.stop()
 
 
+async def test_rejected_activation_is_not_counted_as_abort() -> None:
+    port = find_free_port()
+    srv = await _start_server(port, enable_diagnostics=True)
+    srv.iserver.set_user_manager(_DenyAllUserManager())
+    client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
+    try:
+        await client.connect_socket()
+        await client.send_hello()
+        await client.open_secure_channel()
+        await client.create_session()
+        with pytest.raises(ua.uaerrors.BadUserAccessDenied):
+            await client.activate_session()
+        client.disconnect_socket()
+
+        async def session_gone() -> bool:
+            summary = await _read_summary(srv)
+            return summary.RejectedSessionCount >= 1 and not srv.iserver.diagnostics._sessions
+
+        await _wait_until(session_gone)
+        assert srv.iserver.diagnostics.snapshot().SessionAbortCount == 0
+    finally:
+        await srv.stop()
+
+
 async def test_subscription_counters() -> None:
     port = find_free_port()
     srv = await _start_server(port, enable_diagnostics=True)
@@ -361,9 +385,9 @@ def test_snapshot_counts_and_inclusion_rules() -> None:
     diag.on_session_created(session)
     diag.on_session_created(_fake_session(2))
     diag.on_session_created(_fake_session(3))
-    diag.on_session_closed(session, SessionCloseReason.NORMAL)
-    diag.on_session_closed(_fake_session(2), SessionCloseReason.TIMEOUT)
-    diag.on_session_closed(_fake_session(3), SessionCloseReason.ABORT)
+    diag.on_session_closed(session, SessionCloseReason.NORMAL, True)
+    diag.on_session_closed(_fake_session(2), SessionCloseReason.TIMEOUT, True)
+    diag.on_session_closed(_fake_session(3), SessionCloseReason.ABORT, True)
     activate_typeid = ua.NodeId(ua.ObjectIds.ActivateSessionRequest_Encoding_DefaultBinary)
     read_typeid = ua.NodeId(ua.ObjectIds.ReadRequest_Encoding_DefaultBinary)
     diag.on_request_rejected(ua.StatusCode(ua.StatusCodes.BadUserAccessDenied), activate_typeid)
@@ -417,6 +441,15 @@ def test_certificate_and_security_check_rejections_count_as_security_rejections(
     assert summary.SecurityRejectedRequestsCount == 1
 
 
+def test_unactivated_session_abort_is_not_counted() -> None:
+    diag = ServerDiagnostics(_fake_subscription_service())
+    diag.on_enabled_flag_written(True)
+    session = _fake_session(1)
+    diag.on_session_created(session)
+    diag.on_session_closed(session, SessionCloseReason.ABORT, False)
+    assert diag.snapshot().SessionAbortCount == 0
+
+
 def test_disabled_freezes_counters_but_keeps_registry() -> None:
     service = _fake_subscription_service()
     diag = ServerDiagnostics(service)
@@ -427,7 +460,7 @@ def test_disabled_freezes_counters_but_keeps_registry() -> None:
     assert summary.CumulatedSessionCount == 0
     assert summary.RejectedRequestsCount == 0
     assert summary.CurrentSessionCount == 1
-    diag.on_session_closed(session, SessionCloseReason.NORMAL)
+    diag.on_session_closed(session, SessionCloseReason.NORMAL, True)
     assert diag.snapshot().CurrentSessionCount == 0
     diag.on_enabled_flag_written(True)
     assert diag.enabled is True

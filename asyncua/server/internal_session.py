@@ -132,7 +132,8 @@ class InternalSession(AbstractSession):
         self.logger.info("close session %s", self.name)
         if self.state == SessionState.Closed:
             return
-        if self.state == SessionState.Activated:
+        activated = self.is_activated()
+        if activated:
             InternalSession._current_connections -= 1
         if InternalSession._current_connections < 0:
             InternalSession._current_connections = 0
@@ -141,7 +142,7 @@ class InternalSession(AbstractSession):
             self._timeout_task.cancel()
         if self.external:
             self.iserver.unregister_external_session(self)
-            self.iserver.diagnostics.on_session_closed(self, reason)
+            self.iserver.diagnostics.on_session_closed(self, reason, activated)
         if delete_subs:
             await self.delete_subscriptions(
                 [id for id, sub in self.subscription_service.subscriptions.items() if sub.session_id == self.session_id]

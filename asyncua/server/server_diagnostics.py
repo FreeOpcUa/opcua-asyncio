@@ -88,13 +88,13 @@ class ServerDiagnostics:
         if self.enabled:
             self._cumulated_session_count += 1
 
-    def on_session_closed(self, session: InternalSession, reason: SessionCloseReason) -> None:
+    def on_session_closed(self, session: InternalSession, reason: SessionCloseReason, activated: bool) -> None:
         self._sessions.pop(session.session_id, None)
         if not self.enabled:
             return
         if reason is SessionCloseReason.TIMEOUT:
             self._session_timeout_count += 1
-        elif reason is SessionCloseReason.ABORT:
+        elif reason is SessionCloseReason.ABORT and activated:
             self._session_abort_count += 1
 
     def on_request_rejected(self, code: ua.StatusCode, typeid: ua.NodeId) -> None:
