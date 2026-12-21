@@ -440,11 +440,14 @@ async def test_datasource_and_subscribed_dataset(
                 assert await dest.read_value() == await src.read_value()
 
 
-async def test_dataset_writer_seq_no_wraps_at_uint16_max():
-    """Test that DataSetWriter sequence number wraps around at UInt16 max (65535).
+async def test_dataset_writer_seq_no_starts_at_zero_and_wraps_at_uint16():
+    """Test that DataSetWriter sequence numbers start at 0 and wrap at 2^16.
 
     Regression test for https://github.com/FreeOpcUa/opcua-asyncio/issues/1953
-    The sequence number must stay in range [1, 65535] and wrap back to 1.
+    Per OPC UA Part 14 §7.2.3, the SequenceNumber starts at 0, is incremented
+    by exactly one per message, and rolls over from the largest possible value
+    (65535 for UInt16) back to 0. This supersedes the range [1, 65535] chosen
+    by the original fix for issue 1953.
     """
     writer = DataSetWriter.new_uadp(
         name=String("TestWriter"),
@@ -452,29 +455,64 @@ async def test_dataset_writer_seq_no_wraps_at_uint16_max():
         dataset_name=String("Test"),
         datavalue=True,
     )
-    # Simulate reaching near the overflow boundary
-    writer._seq_no = 65534
 
-    # Generate two datasets to cross the boundary
     dataset = DataSetMeta.Create(String("Test"))
     dataset.add_field(pubsub.DataSetField.CreateScalar(String("Val"), VariantType.Int32))
     pds = pubsub.PublishedDataSet.Create(String("Test"), dataset)
     source = pds.get_source()
     source.datasources["Test"] = {"Val": DataValue(Variant.from_python(Int32(42)))}
 
+    # First message carries 0
+    msg0 = await writer.generate_uadp_dataset(pds)
+    assert msg0.Header.SequenceNo == UInt16(0)
+
+    # Normal increments
     msg1 = await writer.generate_uadp_dataset(pds)
-    assert writer._seq_no == 65535
-    assert msg1.Header.SequenceNo == UInt16(65535)
-
-    # This should wrap around to 1, not overflow
-    msg2 = await writer.generate_uadp_dataset(pds)
-    assert writer._seq_no == 1
-    assert msg2.Header.SequenceNo == UInt16(1)
-
-    # Continue incrementing normally
-    msg3 = await writer.generate_uadp_dataset(pds)
+    assert msg1.Header.SequenceNo == UInt16(1)
     assert writer._seq_no == 2
-    assert msg3.Header.SequenceNo == UInt16(2)
+
+    # Simulate reaching the maximum value and cross the rollover boundary
+    writer._seq_no = 0xFFFE
+    msg_max = await writer.generate_uadp_dataset(pds)
+    assert msg_max.Header.SequenceNo == UInt16(0xFFFE)
+
+    msg_last = await writer.generate_uadp_dataset(pds)
+    assert msg_last.Header.SequenceNo == UInt16(0xFFFF)
+
+    # Rollover from UInt16 max back to 0
+    msg_wrapped = await writer.generate_uadp_dataset(pds)
+    assert msg_wrapped.Header.SequenceNo == UInt16(0)
+    assert writer._seq_no == 1
+
+
+def test_writer_group_seq_no_starts_at_zero_and_wraps_at_uint16():
+    """Test that the UADP GroupHeader sequence number starts at 0 and wraps at 2^16.
+
+    Per OPC UA Part 14 §7.2.3 and §7.2.4.4.2, the GroupHeader SequenceNumber is a
+    UInt16 that starts at 0 and rolls over from 65535 back to 0.
+    """
+    group = pubsub.WriterGroup.new_uadp(name=String("TestGroup"), writer_group_id=UInt16(1))
+    msg_cfg = ua.UadpWriterGroupMessageDataType(
+        NetworkMessageContentMask=(
+            ua.UadpNetworkMessageContentMask.GroupHeader | ua.UadpNetworkMessageContentMask.SequenceNumber
+        ),
+    )
+    sender = Mock()
+
+    msg0, _, _ = group._init_msg(sender, msg_cfg, 1)
+    assert msg0.GroupHeader.SequenceNo == UInt16(0)
+
+    msg1, _, _ = group._init_msg(sender, msg_cfg, 1)
+    assert msg1.GroupHeader.SequenceNo == UInt16(1)
+
+    # Simulate reaching the maximum value and cross the rollover boundary
+    group._sequence_number = 0xFFFF
+    msg_max, _, _ = group._init_msg(sender, msg_cfg, 1)
+    assert msg_max.GroupHeader.SequenceNo == UInt16(0xFFFF)
+
+    msg_wrapped, _, _ = group._init_msg(sender, msg_cfg, 1)
+    assert msg_wrapped.GroupHeader.SequenceNo == UInt16(0)
+    assert group._sequence_number == 1
 
 
 async def test_load_save_ua_binary_publisher(server: Server, tmpdir_factory):
