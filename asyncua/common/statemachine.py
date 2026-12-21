@@ -395,7 +395,6 @@ class StateMachine:
         transition_timestamps = (
             (transition._transitiontime, transition._effectivetransitiontime) if transition else None
         )
-        transition_reference_snapshot = await self._snapshot_transition_references(transition) if transition else None
         try:
             await self._write_state(state)
             if transition:
@@ -406,8 +405,6 @@ class StateMachine:
                 await self._restore_snapshot(transition_snapshot)
             if transition and transition_timestamps:
                 transition._transitiontime, transition._effectivetransitiontime = transition_timestamps
-            if transition and transition_reference_snapshot:
-                await self._restore_transition_references(transition, transition_reference_snapshot)
             raise
         if event_msg:
             if isinstance(event_msg, str):
@@ -477,31 +474,6 @@ class StateMachine:
                 if item:
                     snapshot.append(item)
         return snapshot
-
-    async def _snapshot_transition_references(self, transition: Transition) -> dict[ua.NodeId, set[ua.NodeId]] | None:
-        if transition.node is None:
-            return None
-        snapshot: dict[ua.NodeId, set[ua.NodeId]] = {}
-        for browse_name in ("FromState", "ToState"):
-            reftype = ua.NodeId(getattr(ua.ObjectIds, browse_name))
-            references = await transition.node.get_references(reftype, includesubtypes=False)
-            snapshot[reftype] = {reference.NodeId for reference in references}
-        return snapshot
-
-    async def _restore_transition_references(
-        self,
-        transition: Transition,
-        snapshot: dict[ua.NodeId, set[ua.NodeId]],
-    ) -> None:
-        if transition.node is None:
-            return
-        for reftype, expected_targets in snapshot.items():
-            references = await transition.node.get_references(reftype, includesubtypes=False)
-            current_targets = {reference.NodeId for reference in references}
-            for target in current_targets - expected_targets:
-                await transition.node.delete_reference(target, reftype, True, False)
-            for target in expected_targets - current_targets:
-                await transition.node.add_reference(target, reftype, True, False)
 
     async def _restore_snapshot(self, snapshot: list[tuple[Node, Any, ua.VariantType]]) -> None:
         for node, value, variant_type in reversed(snapshot):
@@ -781,7 +753,7 @@ class ExclusiveLimitStateMachine(FiniteStateMachine):
     sub state machine of a state machine that has an Active state (e.g. an
     AlarmConditionType instance); the server drives its state to reflect the
     current alarm level. The standard type defines only the four transitions
-    between adjacent levels (LowLowToLowLow, LowToLowLow, HighToHighHigh,
+    between adjacent levels (LowLowToLow, LowToLowLow, HighToHighHigh,
     HighHighToHigh); transitions between non-adjacent levels are a server
     implementation choice, so transition_map is left unrestricted and
     AvailableStates/AvailableTransitions advertise what this instance supports.
@@ -1031,7 +1003,6 @@ class ProgramStateMachine(FiniteStateMachine):
         self.evtype = ProgramTransitionEvent()
         self._states_by_name: dict[str, State] = {}
         self.execution_history: list[dict[str, Any]] = []
-        self.intermediate_result: Any = None
 
     async def install(self, optionals: bool = False) -> None:
         await super().install(optionals)
@@ -1150,7 +1121,6 @@ class ProgramStateMachine(FiniteStateMachine):
     async def reset(self, parent: ua.NodeId) -> list[Any]:
         await self._change_program_state("Ready", ("Halted",), "Program reset", "Ready")
         self.execution_history.clear()
-        self.intermediate_result = None
         return []
 
     async def terminate(self, intermediate_result: Any = None) -> State:

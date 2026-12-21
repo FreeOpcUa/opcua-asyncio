@@ -10,7 +10,6 @@ async def main() -> None:
     server.set_endpoint("opc.tcp://0.0.0.0:4840/freeopcua/server/")
     idx = await server.register_namespace("http://examples.freeopcua.github.io")
 
-    # FiniteStateMachineType is abstract, so a concrete subtype is instantiated instead.
     object_type = await server.create_custom_object_type(
         idx, "MyFiniteStateMachineType", basetype=ua.NodeIds.FiniteStateMachineType
     )
