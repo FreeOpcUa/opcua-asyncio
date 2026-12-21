@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import struct
+import uuid
 from datetime import UTC
 from typing import Any, ClassVar
 from unittest.mock import Mock
@@ -31,7 +32,8 @@ from asyncua.pubsub.writer import DataSetWriter
 from asyncua.server.server import Server
 from asyncua.ua.object_ids import ObjectIds
 from asyncua.ua.status_codes import StatusCodes
-from asyncua.ua.uaerrors import UaStatusCodeError
+from asyncua.ua.ua_binary import Primitives
+from asyncua.ua.uaerrors import UaError, UaStatusCodeError
 from asyncua.ua.uatypes import (
     Byte,
     DataValue,
@@ -90,7 +92,7 @@ def test_uadp_basic():
 def test_uadp_header_publisher_id_roundtrip() -> None:
     # Every PublisherId type must survive a wire round-trip with its type intact.
     # (C1: a String id used to decode to a plain str that could not be re-encoded.)
-    for publisher_id in [Byte(5), UInt16(13), UInt32(55), String("TestPub")]:
+    for publisher_id in [Byte(5), UInt16(13), UInt32(55), UInt64(0x0102030405060708), String("TestPub")]:
         header = UadpHeader(PublisherId=publisher_id)
         data = header.to_binary(MessageHeaderFlags.NONE)
         _flags, decoded = UadpHeader.from_binary(Buffer(data))
@@ -113,6 +115,81 @@ def test_opcudp_wraps_raw_publisher_id() -> None:
     pid = udp.get_publisher_id()
     assert type(pid) is String
     assert pid == "TestPub"
+
+
+def test_uadp_header_encodes_spec_type_field() -> None:
+    # Independent wire vectors per Table 154: UADPFlags bit 7 signals that
+    # ExtendedFlags1 follows; its bits 0-2 carry the PublisherId type as a
+    # 3-bit field (000 Byte, 001 UInt16, 010 UInt32, 011 UInt64, 100 String).
+    vectors = [
+        (UadpHeader(Byte(5)), b"\x10\x05"),
+        (UadpHeader(UInt16(13)), b"\x90\x01\x0d\x00"),
+        (UadpHeader(UInt32(55)), b"\x90\x02\x37\x00\x00\x00"),
+        (UadpHeader(UInt64(0x0102030405060708)), b"\x90\x03\x08\x07\x06\x05\x04\x03\x02\x01"),
+        (UadpHeader(String("TestPub")), b"\x90\x04\x07\x00\x00\x00TestPub"),
+    ]
+    for header, expected in vectors:
+        assert header.to_binary(MessageHeaderFlags.NONE) == expected
+
+
+def test_uadp_header_decodes_spec_type_field() -> None:
+    # The same independent vectors must decode back with the right type: the
+    # decoder may not dispatch on single overlapping bits.
+    vectors = [
+        (b"\x10\x05", Byte(5)),
+        (b"\x90\x01\x0d\x00", UInt16(13)),
+        (b"\x90\x02\x37\x00\x00\x00", UInt32(55)),
+        (b"\x90\x03\x08\x07\x06\x05\x04\x03\x02\x01", UInt64(0x0102030405060708)),
+        (b"\x90\x04\x07\x00\x00\x00TestPub", String("TestPub")),
+    ]
+    for data, expected in vectors:
+        _flags, decoded = UadpHeader.from_binary(Buffer(data))
+        assert decoded.PublisherId == expected
+        assert type(decoded.PublisherId) is type(expected)
+
+
+def test_uadp_uint64_publisher_id_keeps_following_fields_aligned() -> None:
+    # A spec-compliant UInt64 message (type 011) must consume 8 bytes; the
+    # DataSetClassId that follows proves the offset stayed aligned.
+    guid = uuid.UUID("01020304-0506-0708-090a-0b0c0d0e0f10")
+    data = b"\x90\x0b" + (0x0102030405060708).to_bytes(8, "little") + Primitives.Guid.pack(guid)
+    _flags, decoded = UadpHeader.from_binary(Buffer(data))
+    assert decoded.PublisherId == UInt64(0x0102030405060708)
+    assert type(decoded.PublisherId) is UInt64
+    assert decoded.DataSetClassId == guid
+
+
+def test_uadp_header_rejects_reserved_publisher_id_types() -> None:
+    # Table 154: type values 101, 110 and 111 are reserved and receivers shall
+    # skip the message. The old code decoded 110/111 as String (reading a length
+    # prefix from raw bytes) and 101 as Byte, silently misreading the header.
+    for ext1 in (0x05, 0x06, 0x07):
+        with pytest.raises(UaError):
+            UadpHeader.from_binary(Buffer(b"\x90" + bytes([ext1]) + b"\x00" * 8))
+
+
+def test_uadp_header_ignores_type_when_publisher_id_disabled() -> None:
+    # Table 154: if the PublisherId-enabled flag (UADPFlags bit 4) is false the
+    # type field shall be handled as false; no PublisherId is present on the wire.
+    _flags, decoded = UadpHeader.from_binary(Buffer(b"\x80\x03"))
+    assert decoded.PublisherId is None
+
+
+def test_uadp_network_message_uint64_publisher_id_prefix() -> None:
+    # Full message path: UADPVersion 1, GroupHeader, PayloadHeader and a UInt64
+    # PublisherId (type 011) yield this wire prefix.
+    msg = UadpNetworkMessage(
+        UadpHeader(UInt64(0x0102030405060708)),
+        GroupHeader=UadpGroupHeader(UInt16(2), NetworkMessageNo=UInt16(3), SequenceNo=UInt16(5)),
+        DataSetPayloadHeader=[UInt16(5)],
+        Payload=[
+            UadpDataSetRaw(
+                Header=UadpDataSetMessageHeader(True, UInt16(5), DateTime.now(UTC), None, UInt16(StatusCodes.Good)),
+                Data=b"\x01\x02\x03\x04\x05",
+            )
+        ],
+    )
+    assert msg.to_binary()[:10] == b"\xf1\x03" + (0x0102030405060708).to_bytes(8, "little")
 
 
 class _Receiver:
