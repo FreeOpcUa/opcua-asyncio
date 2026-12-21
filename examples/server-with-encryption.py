@@ -27,8 +27,25 @@ async def main() -> None:
     host_name = socket.gethostname()
     server_app_uri = f"myselfsignedserver@{host_name}"
 
+    client_cert = Path(cert_base / "certificates/peer-certificate-example-4.der")
+    client_private_key = Path(cert_base / "certificates/peer-private-key-example-4.pem")
+    client_app_uri = f"urn:{host_name}:foobar:myselfsignedclient"
+    await setup_self_signed_certificate(
+        client_private_key,
+        client_cert,
+        client_app_uri,
+        host_name,
+        [ExtendedKeyUsageOID.CLIENT_AUTH],
+        {
+            "countryName": "CN",
+            "stateOrProvinceName": "AState",
+            "localityName": "Foo",
+            "organizationName": "Bar Ltd",
+        },
+    )
+
     cert_user_manager = CertificateUserManager()
-    await cert_user_manager.add_user("certificates/peer-certificate-example-1.der", name="test_user")
+    await cert_user_manager.add_user(client_cert, name="test_user")
 
     server = Server(user_manager=cert_user_manager)
 
