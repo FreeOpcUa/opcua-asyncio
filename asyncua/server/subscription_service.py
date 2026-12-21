@@ -73,6 +73,8 @@ class SubscriptionService:
         )
         await internal_sub.start()
         self.subscriptions[result.SubscriptionId] = internal_sub
+        if self.iserver is not None:
+            self.iserver.diagnostics.on_subscription_created()
         return result
 
     def _clamp_lifetime_count(self, requested: int) -> int:

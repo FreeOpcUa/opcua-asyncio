@@ -261,6 +261,25 @@ class Server:
         self._check_not_started("disable_clock")
         self.iserver.disabled_clock = val
 
+    async def enable_diagnostics(self) -> None:
+        """
+        Start collecting ServerDiagnostics data (Part 5 §6.3.3). Equivalent to
+        writing TRUE to the EnabledFlag node: all counters are reset and the
+        diagnostics nodes start updating. Diagnostics are disabled by default.
+        May be called before or after start(); before start() the request is
+        applied while the diagnostics nodes are initialized.
+        """
+        await self.iserver.enable_diagnostics()
+
+    async def disable_diagnostics(self) -> None:
+        """
+        Stop collecting ServerDiagnostics data (Part 5 §6.3.3). Equivalent to
+        writing FALSE to the EnabledFlag node: the diagnostics nodes freeze at
+        their current values and counters stop advancing. May be called before
+        or after start().
+        """
+        await self.iserver.disable_diagnostics()
+
     def get_application_uri(self) -> str:
         return self._application_uri
 

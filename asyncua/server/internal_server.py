@@ -27,6 +27,7 @@ from .address_space import AddressSpace, AttributeService, MethodService, NodeDa
 from .event_generator import EventGenerator
 from .history import HistoryManager
 from .internal_session import InternalSession
+from .server_diagnostics import ServerDiagnostics
 from .subscription_service import SubscriptionService
 from .user_managers import PermissiveUserManager, UserManager
 
@@ -104,6 +105,7 @@ class InternalServer:
         self.node_mgt_service = NodeManagementService(self.aspace)
         self.asyncio_transports: list[Any] = []
         self.subscription_service: SubscriptionService = SubscriptionService(self.aspace, iserver=self)
+        self.diagnostics = ServerDiagnostics(self.subscription_service)
         self.history_manager = HistoryManager(self)
         if user_manager is None:
             _logger.info("No user manager specified. Using default permissive manager instead.")
@@ -118,6 +120,8 @@ class InternalServer:
         self.current_time_node = Node(self.isession, ua.NodeId(ua.ObjectIds.Server_ServerStatus_CurrentTime))
         self.server_status_node = Node(self.isession, ua.NodeId(ua.ObjectIds.Server_ServerStatus))
         self.time_task: asyncio.Task[None] | None = None
+        self.diagnostics_task: asyncio.Task[None] | None = None
+        self._diagnostics_start_enabled: bool = False
         self._time_task_stop = False
         self.match_discovery_endpoint_url: bool = True
         self.match_discovery_source_ip: bool = True
@@ -248,14 +252,18 @@ class InternalServer:
             ua.ServerState.Running, ua.VariantType.Int32
         )
         await Node(self.isession, ua.NodeId(ua.ObjectIds.Server_ServerStatus_StartTime)).write_value(status.StartTime)
+        await self._init_diagnostics_nodes()
         if not self.disabled_clock:
             self.time_task = asyncio.create_task(self._set_current_time_loop())
+        self.diagnostics_task = asyncio.create_task(self._set_diagnostics_loop())
 
     async def stop(self) -> None:
         self.logger.info("stopping internal server")
+        self._time_task_stop = True
         if self.time_task:
-            self._time_task_stop = True
             await self.time_task
+        if self.diagnostics_task:
+            await self.diagnostics_task
         self.method_service.stop()
         await self.isession.close_session()
         await self.history_manager.stop()
@@ -267,6 +275,65 @@ class InternalServer:
             await self.server_status_node.write_value(status)
             await self.current_time_node.write_value(status.CurrentTime)
             await asyncio.sleep(1)
+
+    async def _init_diagnostics_nodes(self) -> None:
+        await self._write_diagnostics_snapshot()
+        enabled_flag = ua.NodeId(ua.ObjectIds.Server_ServerDiagnostics_EnabledFlag)
+        variant = ua.Variant(self._diagnostics_start_enabled, ua.VariantType.Boolean)
+        await self.write_attribute_value(enabled_flag, ua.DataValue(variant))
+        if self._diagnostics_start_enabled:
+            self.diagnostics.on_enabled_flag_written(True)
+        self.set_attribute_value_setter(enabled_flag, self._on_enabled_flag_written)
+
+    async def enable_diagnostics(self) -> None:
+        """
+        Start collecting diagnostics data. Same effect as writing TRUE to the
+        EnabledFlag node from a client: resets all counters (Part 5 §6.3.3).
+        Before start() the request is remembered and applied while initializing
+        the diagnostics nodes.
+        """
+        if self.diagnostics_task is None:
+            self._diagnostics_start_enabled = True
+            return
+        await self._set_diagnostics_enabled_flag(True)
+
+    async def disable_diagnostics(self) -> None:
+        """
+        Stop collecting diagnostics data and freeze the diagnostic nodes at
+        their current values. Same effect as writing FALSE to the EnabledFlag
+        node from a client.
+        """
+        if self.diagnostics_task is None:
+            self._diagnostics_start_enabled = False
+            return
+        await self._set_diagnostics_enabled_flag(False)
+
+    async def _set_diagnostics_enabled_flag(self, enabled: bool) -> None:
+        enabled_flag = ua.NodeId(ua.ObjectIds.Server_ServerDiagnostics_EnabledFlag)
+        await self.write_attribute_value(enabled_flag, ua.DataValue(ua.Variant(enabled, ua.VariantType.Boolean)))
+
+    def _on_enabled_flag_written(self, node: NodeData, attr: ua.AttributeIds, value: ua.DataValue) -> None:
+        node.attributes[attr].value = value
+        if attr != ua.AttributeIds.Value or value.Value is None or value.Value.Value is None:
+            return
+        self.diagnostics.on_enabled_flag_written(bool(value.Value.Value))
+
+    async def _set_diagnostics_loop(self) -> None:
+        while not self._time_task_stop:
+            if self.diagnostics.enabled:
+                try:
+                    await self._write_diagnostics_snapshot()
+                except Exception:
+                    self.logger.exception("Error while writing diagnostics nodes")
+            await asyncio.sleep(1)
+
+    async def _write_diagnostics_snapshot(self) -> None:
+        now = datetime.now(UTC)
+        for nodeid, variant in self.diagnostics.node_values(self.diagnostics.snapshot()).items():
+            current = self.read_attribute_value(nodeid).Value
+            if current is not None and current.VariantType == variant.VariantType and current.Value == variant.Value:
+                continue
+            await self.write_attribute_value(nodeid, ua.DataValue(variant, SourceTimestamp=now))
 
     def get_new_channel_id(self) -> int:
         self._channel_id_counter += 1
