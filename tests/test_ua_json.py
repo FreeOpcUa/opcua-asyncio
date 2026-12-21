@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from enum import IntEnum
+from typing import Any
 
 import pytest
 
@@ -175,6 +176,14 @@ def test_multidimensional_array_field_rejects_ragged_nested_arrays() -> None:
         _decoder().decode_structure(MatrixStructure, {"Items": [[1, 2], [3]]})
     with pytest.raises(UaError):
         _decoder().decode_structure(MatrixStructure, {"Items": [[1, 2], [3], [4, 5, 6]]})
+
+
+@pytest.mark.parametrize("value", [[[[1, 2], [3, 4]], [[5], [6, 7, 8]]], [[1, 2], [3, [4]]]])
+def test_ragged_nested_arrays_in_later_sub_lists_raise_ua_error(value: list[Any]) -> None:
+    with pytest.raises(UaError):
+        _decoder().decode_structure(MatrixStructure, {"Items": value})
+    with pytest.raises(UaError):
+        _decoder().decode_variant(value, ua.VariantType.Int32)
 
 
 def test_multidimensional_array_field_decodes_items() -> None:
