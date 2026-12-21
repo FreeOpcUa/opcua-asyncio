@@ -7,6 +7,8 @@ from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from asyncua import Client, Server, ua
 from asyncua.common.subscription import DataChangeEvent
 from asyncua.server.server_diagnostics import ServerDiagnostics, SessionCloseReason
@@ -382,6 +384,26 @@ def test_snapshot_counts_and_inclusion_rules() -> None:
     assert summary.RejectedRequestsCount == 0
     assert summary.CurrentSubscriptionCount == 3
     assert summary.PublishingIntervalCount == 2
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        ua.StatusCodes.BadSecurityChecksFailed,
+        ua.StatusCodes.BadCertificateTimeInvalid,
+        ua.StatusCodes.BadCertificateUriInvalid,
+        ua.StatusCodes.BadCertificateUseNotAllowed,
+        ua.StatusCodes.BadCertificateRevoked,
+    ],
+)
+def test_certificate_and_security_check_rejections_count_as_security_rejections(code: int) -> None:
+    diag = ServerDiagnostics(_fake_subscription_service())
+    diag.on_enabled_flag_written(True)
+    create_typeid = ua.NodeId(ua.ObjectIds.CreateSessionRequest_Encoding_DefaultBinary)
+    diag.on_request_rejected(ua.StatusCode(code), create_typeid)
+    summary = diag.snapshot()
+    assert summary.SecurityRejectedSessionCount == 1
+    assert summary.SecurityRejectedRequestsCount == 1
 
 
 def test_disabled_freezes_counters_but_keeps_registry() -> None:

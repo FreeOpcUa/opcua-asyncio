@@ -30,8 +30,13 @@ _SECURITY_REJECTED_NAMES = frozenset(
         "BadUserSignatureInvalid",
         "BadApplicationSignatureInvalid",
         "BadSecurityPolicyRejected",
+        "BadSecurityChecksFailed",
         "BadCertificateInvalid",
         "BadCertificateUntrusted",
+        "BadCertificateTimeInvalid",
+        "BadCertificateUriInvalid",
+        "BadCertificateUseNotAllowed",
+        "BadCertificateRevoked",
     }
 )
 
