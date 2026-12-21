@@ -1238,19 +1238,14 @@ def _array_shape(value: Any) -> list[int]:
     Rejects ragged input whose sub-list lengths differ; _reshape would silently
     pad it instead.
     """
-    dims: list[int] = []
-    current = value
-    while isinstance(current, list):
-        dims.append(len(current))
-        if not current:
-            break
-        expected = len(current[0]) if isinstance(current[0], list) else None
-        for item in current:
-            length = len(item) if isinstance(item, list) else None
-            if length != expected:
-                raise UaError("Nested array has inconsistent sub-list lengths")
-        current = current[0] if isinstance(current[0], list) else None
-    return dims
+    if not isinstance(value, list):
+        return []
+    if not value:
+        return [0]
+    shapes = [_array_shape(item) for item in value]
+    if any(shape != shapes[0] for shape in shapes):
+        raise UaError("Nested array has inconsistent sub-list lengths")
+    return [len(value), *shapes[0]]
 
 
 def _flatten_array(value: list[Any]) -> list[Any]:
