@@ -294,7 +294,7 @@ class _ValueHandler:
 async def test_external_sessions_permissions_and_subscriptions(close_first: int) -> None:
     """Use a disposable SecurityPolicy None server with admin/reader:test and a writable Int32 Counter."""
     url = os.environ["ASYNCUA_MULTI_SESSION_URL"]
-    node_id = os.getenv("ASYNCUA_MULTI_SESSION_NODE", "ns=1;s=Counter")
+    node_id = ua.NodeId.from_string(os.getenv("ASYNCUA_MULTI_SESSION_NODE", "ns=1;s=Counter"))
     client = Client(url)
     writer = Client(url)
     writer.set_user("admin")
