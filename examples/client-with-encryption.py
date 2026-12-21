@@ -16,7 +16,7 @@ from asyncua.crypto.validator import CertificateValidator, CertificateValidatorO
 logging.basicConfig(level=logging.INFO)
 _logger = logging.getLogger(__name__)
 
-USE_TRUST_STORE = True
+USE_TRUST_STORE = False
 
 cert_idx = 4
 cert_base = Path(__file__).parent
@@ -48,7 +48,7 @@ async def task() -> None:
         SecurityPolicyBasic256Sha256,
         certificate=str(cert),
         private_key=str(private_key),
-        server_certificate="certificate-example.der",
+        server_certificate=str(cert_base / "certificates/server-certificate-example.der"),
     )
 
     if USE_TRUST_STORE:
@@ -67,7 +67,7 @@ async def task() -> None:
             objects = client.nodes.objects
             child = await objects.get_child_from_string("0:MyObject/0:MyVariable")
             print(await child.get_value())
-            await child.write_value(42)
+            await child.write_value(42.0)
             print(await child.get_value())
     except ua.UaError as exp:
         _logger.error(exp)
