@@ -276,7 +276,6 @@ class DataSetWriter(PubSubInformationModel):
         if not isinstance(msg_cfg, UadpDataSetWriterMessageDataType):
             raise UaError(f"DataSetWriter {self._cfg.Name} needs UADP message settings, got {msg_cfg}")
         header = UadpDataSetMessageHeader(Valid=True)
-        self._seq_no = (self._seq_no % 65535) + 1
         if UadpDataSetMessageContentMask.MajorVersion in msg_cfg.DataSetMessageContentMask:
             header.CfgMajorVersion = pds.dataset._meta.ConfigurationVersion.MajorVersion
         if UadpDataSetMessageContentMask.MinorVersion in msg_cfg.DataSetMessageContentMask:
@@ -285,6 +284,7 @@ class DataSetWriter(PubSubInformationModel):
             header.PicoSeconds = UInt16(0)  # Not supported
         if UadpDataSetMessageContentMask.SequenceNumber in msg_cfg.DataSetMessageContentMask:
             header.SequenceNo = UInt16(self._seq_no)
+            self._seq_no = (self._seq_no + 1) % 0x10000
         if DataSetFieldContentMask.RawData in self._cfg.DataSetFieldContentMask:
             raw, status, dt = await pds.get_source().get_raw()
             ds: UadpDataSetMessage = UadpDataSetRaw(header, b"".join(raw))
@@ -314,7 +314,10 @@ class DataSetWriter(PubSubInformationModel):
         msg_cfg = self._cfg.MessageSettings
         if not isinstance(msg_cfg, JsonDataSetWriterMessageDataType):
             raise UaError("Invalid message configuration type for JSON generation")
-        self._seq_no = (self._seq_no % 0xFFFFFFFF) + 1
+        seq_no: int | None = None
+        if JsonDataSetMessageContentMask.SequenceNumber in msg_cfg.DataSetMessageContentMask:
+            seq_no = self._seq_no
+            self._seq_no = (self._seq_no + 1) % 0x100000000
         values = await pds.get_source().get_value(True, True, True)
         fields = pds.dataset._meta.Fields
         if len(values) != len(fields) or any(field.Name is None for field in fields):
@@ -344,7 +347,7 @@ class DataSetWriter(PubSubInformationModel):
             DataSetWriterName=self._cfg.Name,
             PublisherId=publisher_id,
             WriterGroupName=group_name,
-            SequenceNumber=self._seq_no,
+            SequenceNumber=seq_no,
             MetaDataVersion=version,
             MinorVersion=version.MinorVersion,
             Timestamp=DateTime.now(UTC),
@@ -379,13 +382,16 @@ class DataSetWriter(PubSubInformationModel):
             for metadata, value in zip(metadata_fields, event_fields, strict=True)
             if metadata.Name is not None
         }
-        self._seq_no = (self._seq_no % 0xFFFFFFFF) + 1
+        seq_no: int | None = None
+        if JsonDataSetMessageContentMask.SequenceNumber in msg_cfg.DataSetMessageContentMask:
+            seq_no = self._seq_no
+            self._seq_no = (self._seq_no + 1) % 0x100000000
         return JsonDataSetMsg(
             DataSetWriterId=self._cfg.DataSetWriterId,
             DataSetWriterName=self._cfg.Name,
             PublisherId=publisher_id,
             WriterGroupName=group_name,
-            SequenceNumber=self._seq_no,
+            SequenceNumber=seq_no,
             MetaDataVersion=pds.dataset._meta.ConfigurationVersion,
             MinorVersion=pds.dataset._meta.ConfigurationVersion.MinorVersion,
             Timestamp=DateTime.now(UTC),
@@ -652,7 +658,7 @@ class WriterGroup(PubSubInformationModel):
                 msg.GroupHeader.NetworkMessageNo = UInt16(msg_no)
             if UadpNetworkMessageContentMask.SequenceNumber in msg_cfg.NetworkMessageContentMask:
                 msg.GroupHeader.SequenceNo = UInt16(self._sequence_number)
-                self._sequence_number = (self._sequence_number + 1) % 0xFFFF
+                self._sequence_number = (self._sequence_number + 1) % 0x10000
         if UadpNetworkMessageContentMask.PayloadHeader in msg_cfg.NetworkMessageContentMask:
             payload_header = True
         if UadpNetworkMessageContentMask.Timestamp in msg_cfg.NetworkMessageContentMask:

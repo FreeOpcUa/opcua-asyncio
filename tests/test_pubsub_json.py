@@ -882,6 +882,49 @@ async def test_json_writer_extracts_promoted_fields_for_mqtt_properties() -> Non
     assert message.promoted_fields == {"Int32": (ua.Variant(42, ua.VariantType.Int32), pds.dataset._meta.Fields[0])}
 
 
+async def test_json_writer_sequence_number_starts_at_zero_and_wraps_at_uint32() -> None:
+    """Test that JSON DataSetMessage sequence numbers start at 0 and wrap at 2^32.
+
+    Per OPC UA Part 14 §7.2.3 and §7.2.5.4.1, the SequenceNumber is a UInt32
+    that starts at 0 and rolls over from 2^32 - 1 back to 0.
+    """
+    pds = await _published_dataset()
+    writer = pubsub.DataSetWriter.new_json("W", "Simple", ua.UInt16(1))
+
+    msg0 = await writer.generate_json_dataset(pds, "Pub", "Group")
+    assert msg0.SequenceNumber == 0
+
+    msg1 = await writer.generate_json_dataset(pds, "Pub", "Group")
+    assert msg1.SequenceNumber == 1
+
+    # Simulate reaching the maximum value and cross the rollover boundary
+    writer._seq_no = 0xFFFFFFFF
+    msg_max = await writer.generate_json_dataset(pds, "Pub", "Group")
+    assert msg_max.SequenceNumber == 0xFFFFFFFF
+
+    msg_wrapped = await writer.generate_json_dataset(pds, "Pub", "Group")
+    assert msg_wrapped.SequenceNumber == 0
+    assert writer._seq_no == 1
+
+
+async def test_json_event_writer_sequence_number_starts_at_zero() -> None:
+    selected_field = ua.SimpleAttributeOperand(
+        BrowsePath=[ua.QualifiedName("Message", 0)],
+        AttributeId=ua.AttributeIds.Value,
+    )
+    published_events = pubsub.PublishedEvents.CreateEvents(
+        "Events", None, ua.NodeId(ua.ObjectIds.Server), [selected_field]
+    )
+    event = Event.from_event_fields([selected_field], [ua.Variant("alarm", ua.VariantType.String)])
+    writer = pubsub.DataSetWriter.new_json("EventsWriter", "Events", ua.UInt16(1))
+
+    msg0 = await writer.generate_json_event_dataset(published_events, event, "Pub", "Group")
+    assert msg0.SequenceNumber == 0
+
+    msg1 = await writer.generate_json_event_dataset(published_events, event, "Pub", "Group")
+    assert msg1.SequenceNumber == 1
+
+
 async def test_writer_splits_promoted_fields_into_single_dataset_network_messages() -> None:
     first = await _published_dataset("First")
     second = await _published_dataset("Second")
