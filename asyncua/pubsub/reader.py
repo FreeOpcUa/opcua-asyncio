@@ -409,7 +409,8 @@ class DataSetReader(PubSubInformationModel):
                 await asyncio.sleep(0.1)
             else:
                 try:
-                    await asyncio.wait_for(self.timeout_ev.wait(), self._cfg.MessageReceiveTimeout / 1000)
+                    async with asyncio.timeout(self._cfg.MessageReceiveTimeout / 1000):
+                        await self.timeout_ev.wait()
                     self.timeout_ev.clear()
                 except TimeoutError:
                     missed_timeouts += 1
