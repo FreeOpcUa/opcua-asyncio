@@ -109,6 +109,20 @@ async def test_local_enable_disable_api() -> None:
         await srv.stop()
 
 
+async def test_stop_does_not_wait_for_the_diagnostics_loop() -> None:
+    srv = Server()
+    await srv.init()
+    srv.iserver.disabled_clock = True
+    await srv.iserver.start()
+    await asyncio.sleep(0.1)
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    await srv.iserver.stop()
+    assert loop.time() - started < 0.5
+    assert srv.iserver.diagnostics_task is not None
+    assert srv.iserver.diagnostics_task.done()
+
+
 async def test_session_lifecycle_counters() -> None:
     port = find_free_port()
     srv = await _start_server(port, enable_diagnostics=True)

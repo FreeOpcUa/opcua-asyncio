@@ -263,7 +263,11 @@ class InternalServer:
         if self.time_task:
             await self.time_task
         if self.diagnostics_task:
-            await self.diagnostics_task
+            self.diagnostics_task.cancel()
+            try:
+                await self.diagnostics_task
+            except asyncio.CancelledError:
+                pass
         self.method_service.stop()
         await self.isession.close_session()
         await self.history_manager.stop()
