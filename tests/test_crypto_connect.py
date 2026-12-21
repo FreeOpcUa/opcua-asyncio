@@ -734,7 +734,6 @@ def encrypted_user_token(srv: Server, secret: bytes) -> ua.UserNameIdentityToken
         pack("<I", 38) + b"secret" + bytes(32),
         pack("<I", 6) + b"secret" + b"\x01" * 32,
         pack("<I", 70) + b"secret" + b"\x01" * 32,
-        pack("<I", 38) + b"secret" + b"\x01" * 32 + b"more",
         pack("<i", -1),
     ],
 )
@@ -753,4 +752,13 @@ async def test_decrypt_user_token_returns_the_password_before_the_session_nonce(
     session = srv.iserver.create_session("test")
     session.nonce = b"\x01" * 32
     token = encrypted_user_token(srv, pack("<I", 38) + b"secret" + session.nonce)
+    assert srv.iserver.decrypt_user_token(session, token) == ("admin", "secret")
+
+
+async def test_decrypt_user_token_ignores_padding_after_the_session_nonce() -> None:
+    srv = Server(user_manager=PasswordUserManager())
+    await srv.load_private_key(srv_crypto_params[0][0])
+    session = srv.iserver.create_session("test")
+    session.nonce = b"\x01" * 32
+    token = encrypted_user_token(srv, pack("<I", 38) + b"secret" + session.nonce + bytes(150))
     assert srv.iserver.decrypt_user_token(session, token) == ("admin", "secret")

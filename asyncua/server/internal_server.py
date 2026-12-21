@@ -500,10 +500,13 @@ class InternalServer:
 
     @staticmethod
     def _password_from_secret(secret: bytes, server_nonce: bytes) -> bytes:
-        if len(secret) < 4 or unpack_from("<I", secret)[0] != len(secret) - 4:
+        if len(secret) < 4:
             raise ValueError("Wrong length in encrypted password")
-        password_end = len(secret) - len(server_nonce)
-        if not server_nonce or password_end < 4 or not compare_digest(secret[password_end:], server_nonce):
+        token_end = 4 + unpack_from("<I", secret)[0]
+        if token_end > len(secret):
+            raise ValueError("Wrong length in encrypted password")
+        password_end = token_end - len(server_nonce)
+        if not server_nonce or password_end < 4 or not compare_digest(secret[password_end:token_end], server_nonce):
             raise ValueError("Encrypted password does not carry the server nonce of the session")
         return secret[4:password_end]
 
