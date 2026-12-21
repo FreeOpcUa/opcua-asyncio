@@ -51,6 +51,7 @@ _INTEGER_TYPES = {
     VariantType.UInt32,
 }
 _STRING_INTEGER_TYPES = {VariantType.Int64, VariantType.UInt64}
+_INTEGER_BUILT_IN_TYPES = {int(vt) for vt in _INTEGER_TYPES | _STRING_INTEGER_TYPES}
 
 _PLAIN_STRUCTURE_TYPES: set[type] = {DiagnosticInfo}
 
@@ -281,6 +282,28 @@ def _extension_object_class(nodeid: NodeId) -> type | None:
     return cls
 
 
+_protocol_enums: dict[NodeId, type[IntEnum]] | None = None
+
+
+def _protocol_enum_class(nodeid: NodeId) -> type[IntEnum] | None:
+    global _protocol_enums
+    if _protocol_enums is None:
+        from . import object_ids, uaprotocol_auto
+
+        by_name = {
+            name: NodeId(value) for name, value in vars(object_ids.ObjectIds).items() if not name.startswith("_")
+        }
+        _protocol_enums = {
+            by_name[name]: cls
+            for name, cls in vars(uaprotocol_auto).items()
+            if name in by_name
+            and isinstance(cls, type)
+            and issubclass(cls, IntEnum)
+            and not dataclasses.is_dataclass(cls)
+        }
+    return _protocol_enums.get(nodeid)
+
+
 class JsonEncoder:
     def __init__(self, context: JsonContext | None = None) -> None:
         self.ctx = context or JsonContext()
@@ -309,7 +332,9 @@ class JsonEncoder:
             result["Dimensions"] = list(variant.Dimensions)
         return result
 
-    def _encode_variant_body(self, variant: Variant, flatten: bool = False) -> Any:
+    def _encode_variant_body(
+        self, variant: Variant, flatten: bool = False, enum_cls: type[IntEnum] | None = None
+    ) -> Any:
         vt = variant.VariantType
         assert isinstance(vt, VariantType)
         value = variant.Value
@@ -318,8 +343,8 @@ class JsonEncoder:
                 value = _flatten(value)
             if value is None:
                 return []
-            return [self.encode_builtin(vt, item) for item in value]
-        return self.encode_builtin(vt, value)
+            return [self.encode_builtin(vt, item, enum_cls) for item in value]
+        return self.encode_builtin(vt, value, enum_cls)
 
     def _encode_nested_builtin(self, vt: VariantType, value: list[Any], dims: list[int]) -> list[Any]:
         if len(dims) <= 1:
@@ -347,7 +372,7 @@ class JsonEncoder:
         previous = self._expected_type
         self._expected_type = field.DataType if field.BuiltInType == int(VariantType.ExtensionObject) else None
         try:
-            body = self._encode_variant_body(variant, flatten=True)
+            body = self._encode_variant_body(variant, flatten=True, enum_cls=self._field_enum_class(field))
         finally:
             self._expected_type = previous
         abstract_type = field.BuiltInType in (0, int(VariantType.Variant)) or field.BuiltInType != int(vt)
@@ -362,6 +387,14 @@ class JsonEncoder:
         if multi:
             wrapper["Dimensions"] = list(variant.Dimensions or [])
         return wrapper, None
+
+    def _field_enum_class(self, field: FieldMetaData) -> type[IntEnum] | None:
+        if self.ctx.encoding is not JsonEncoding.VERBOSE or field.BuiltInType not in _INTEGER_BUILT_IN_TYPES:
+            return None
+        cls = uatypes.enums_by_datatype.get(field.DataType)
+        if isinstance(cls, type) and issubclass(cls, IntEnum):
+            return cls
+        return _protocol_enum_class(field.DataType)
 
     def encode_field_datavalue(self, dv: DataValue, field: FieldMetaData | None) -> dict[str, Any]:
         if field is None:
@@ -416,15 +449,15 @@ class JsonEncoder:
                     result["Symbol"] = symbol
         return result
 
-    def encode_builtin(self, vt: VariantType, value: Any) -> Any:
+    def encode_builtin(self, vt: VariantType, value: Any, enum_cls: type[IntEnum] | None = None) -> Any:
         if value is None:
             return None
         if vt is VariantType.Boolean:
             return bool(value)
         if vt in _INTEGER_TYPES:
-            return int(value)
+            return self._encode_enum(enum_cls, value) if enum_cls is not None else int(value)
         if vt in _STRING_INTEGER_TYPES:
-            return str(int(value))
+            return self._encode_enum(enum_cls, value) if enum_cls is not None else str(int(value))
         if vt in (VariantType.Float, VariantType.Double):
             return _encode_float(float(value))
         if vt is VariantType.String:

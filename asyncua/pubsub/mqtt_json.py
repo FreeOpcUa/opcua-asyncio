@@ -253,7 +253,7 @@ class MqttJsonTransport:
         application: ApplicationDescription | None = None,
         endpoints: list[EndpointDescription] | None = None,
     ) -> None:
-        will = None if self._settings.status_interval is not None else self._status_message(PubSubState.Error)
+        will = self._status_message(PubSubState.Error)
         options = await self._connection_options()
         await self._client.connect(options, will)
         self._connected = True

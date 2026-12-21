@@ -1718,10 +1718,29 @@ async def test_cyclic_status_messages_include_report_times() -> None:
 
     statuses = [json.loads(message.payload) for message in broker.published if message.topic.endswith("/status/PubA")]
     cyclic = [message for message in statuses if message["IsCyclic"]]
-    assert client.will is None
+    assert client.will is not None
+    assert json.loads(client.will.payload)["Status"] == ua.PubSubState.Error
+    assert json.loads(client.will.payload)["IsCyclic"] is False
+    assert client.will.retain
     assert cyclic
     assert "Timestamp" in cyclic[0]
     assert "NextReportTime" in cyclic[0]
+
+
+async def test_connection_registers_error_will_without_cyclic_status() -> None:
+    broker = FakeBroker()
+    client = FakeMqttClient(broker)
+    connection = pubsub.PubSubConnection.mqtt_json("pub", "PubA", client)
+    publisher = pubsub.PubSub.new(connections=[connection])
+
+    async with publisher:
+        await asyncio.sleep(0.01)
+
+    assert client.will is not None
+    assert client.will.topic == "opcua/json/status/PubA"
+    assert client.will.retain
+    assert json.loads(client.will.payload)["Status"] == ua.PubSubState.Error
+    assert json.loads(client.will.payload)["IsCyclic"] is False
 
 
 async def test_start_without_client_fails() -> None:

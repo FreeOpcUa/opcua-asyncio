@@ -184,7 +184,7 @@ class MqttSettings:
     qos: QoS used if the transport settings do not specify one
     metadata_expiry: Message Expiry Interval in seconds of retained messages (MQTT 5 only)
     announce_connection: publish a retained ua-connection discovery message when the connection starts
-    status_interval: positive intervals enable cyclic status; None requires an exclusive PublisherId and uses a Will
+    status_interval: positive intervals publish a cyclic Operational status message in addition to the mandatory Will
     """
 
     prefix: str = DEFAULT_PREFIX

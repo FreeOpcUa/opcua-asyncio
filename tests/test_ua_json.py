@@ -243,6 +243,25 @@ def test_raw_data_keeps_uatype_for_abstract_fields() -> None:
     assert abstract["UaType"] == int(ua.VariantType.Variant)
 
 
+def test_verbose_enum_field_uses_verbose_enum_encoding() -> None:
+    meta = ua.FieldMetaData(
+        Name="State",
+        BuiltInType=int(ua.VariantType.Int32),
+        DataType=ua.NodeId(ua.ObjectIds.ServerState),
+        ValueRank=-1,
+    )
+
+    verbose = _encoder(JsonEncoding.VERBOSE).encode_field_variant(ua.Variant(3, ua.VariantType.Int32), meta)
+    compact = _encoder(JsonEncoding.COMPACT).encode_field_variant(ua.Variant(3, ua.VariantType.Int32), meta)
+    array = _encoder(JsonEncoding.VERBOSE).encode_field_variant(ua.Variant([3, 1], ua.VariantType.Int32), meta)
+
+    assert verbose == "Suspended_3"
+    assert compact == 3
+    assert array == ["Suspended_3", "Failed_1"]
+    decoded = _decoder(JsonEncoding.VERBOSE).decode_field_value("Suspended_3", ua.VariantType.Int32, meta.DataType, -1)
+    assert decoded.Value == 3
+
+
 def test_compact_structure_without_encoding_mask_decodes_empty() -> None:
     decoded = _decoder(JsonEncoding.COMPACT).decode_structure(ua.Argument, {})
     assert decoded.Name is None
