@@ -27,7 +27,7 @@ from ..crypto import security_policies
 from ..observer import NULL_OBSERVER, Observer
 from ..ua.ua_binary import header_from_binary, nodeid_from_binary, struct_from_binary, struct_to_binary, uatcp_to_binary
 from ..ua.uaprotocol_auto import OpenSecureChannelResult
-from .ua_session import SessionState, UaSession
+from .ua_session import SessionActivationCallback, SessionState, UaSession
 
 
 class UaClientState(Enum):
@@ -472,10 +472,18 @@ class UaClient:
             raise KeyError(session_id)
         return session
 
-    async def create_session_object(self, parameters: ua.CreateSessionParameters) -> UaSession:
-        """Create an additional session; the caller must activate it with its own credentials."""
+    async def create_session_object(
+        self, parameters: ua.CreateSessionParameters, *, activation_callback: SessionActivationCallback | None = None
+    ) -> UaSession:
+        """Create an additional session; the caller must activate it with its own credentials.
+
+        With Client auto-reconnect, activation_callback builds fresh activation parameters
+        for the same user after a connection loss. It receives the session, including its
+        current server_nonce and create_session_result.
+        """
         async with self._session_lock:
             session = UaSession(self)
+            session._activation_callback = activation_callback
             await session.create_session(parameters)
             return session
 
@@ -753,7 +761,10 @@ class UaClient:
         *,
         session: UaSession | None = None,
     ) -> Buffer:
+        session_to_check = None if isinstance(request, (ua.ActivateSessionRequest, ua.CloseSessionRequest)) else session
         with self.observer.observe_request(request):
+            if session_to_check is not None:
+                await session_to_check._wait_for_recovery()
             async with self._request_semaphore:
                 if session is None:
                     if self.protocol is None:
@@ -761,7 +772,11 @@ class UaClient:
                     return await self.protocol.send_request(request, timeout, message_type)
                 hook = self.protocol.pre_request_hook if self.protocol is not None else self._pre_request_hook
                 if hook is not None:
+                    if session_to_check is not None:
+                        session_to_check._check_recovery()
                     await hook()
+                if session_to_check is not None:
+                    session_to_check._check_recovery()
                 if self.protocol is None:
                     raise ConnectionError("Connection is not open")
                 return await self.protocol.send_request(

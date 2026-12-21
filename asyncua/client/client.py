@@ -36,11 +36,16 @@ from ..crypto.validator import CertificateValidatorMethod
 from ..ua.uaerrors import (
     BadCertificateInvalid,
     BadCertificateUntrusted,
+    BadConnectionClosed,
+    BadSecureChannelClosed,
+    BadSecureChannelIdInvalid,
+    BadSecureChannelTokenUnknown,
     BadSecurityChecksFailed,
     BadSecurityPolicyRejected,
     BadSessionIdInvalid,
 )
 from .ua_client import StateSubscription, UaClient, UaClientState
+from .ua_session import UaSession
 
 _logger = logging.getLogger(__name__)
 
@@ -995,6 +1000,11 @@ class Client:
 
     async def _reconnect_with_backoff(self) -> bool:
         """Retry the connect sequence with exponential backoff. Returns True on success."""
+        sessions = [
+            session
+            for session in self.uaclient.sessions
+            if session is not self.uaclient.session and session._begin_recovery(self._reconnect_request_timeout)
+        ]
         token = _supervisor_owns_requests.set(True)
         try:
             delay = 1.0
@@ -1002,6 +1012,7 @@ class Client:
                 await self._teardown_transport_only()
                 try:
                     reused = await self._try_reactivate_existing_session()
+                    outcomes = await self._recover_additional_sessions(sessions)
                 except (
                     BadCertificateInvalid,
                     BadCertificateUntrusted,
@@ -1013,6 +1024,8 @@ class Client:
                 except Exception as exc:
                     _logger.warning("Reconnect attempt failed: %r; retrying in %.1fs", exc, delay)
                 else:
+                    for session, error in outcomes.items():
+                        session._finish_recovery(error)
                     await self._finalize_reconnect(reused)
                     return True
                 self.uaclient.enter_reconnecting()
@@ -1020,7 +1033,33 @@ class Client:
                 delay = min(delay * 2, self._reconnect_max_delay)
             return False
         finally:
+            for session in sessions:
+                session._finish_recovery(ConnectionError("reconnect stopped"))
             _supervisor_owns_requests.reset(token)
+
+    async def _recover_additional_sessions(self, sessions: list[UaSession]) -> dict[UaSession, Exception | None]:
+        outcomes: dict[UaSession, Exception | None] = {}
+        for session in sessions:
+            try:
+                await session._recover()
+            except (
+                BadConnectionClosed,
+                BadSecureChannelClosed,
+                BadSecureChannelIdInvalid,
+                BadSecureChannelTokenUnknown,
+            ):
+                raise
+            except Exception as exc:
+                protocol = self.uaclient.protocol
+                if protocol is None or protocol.is_closed:
+                    raise ConnectionError("transport lost during session recovery") from exc
+                if isinstance(exc, OSError) and not isinstance(exc, TimeoutError):
+                    raise
+                _logger.warning("Recovery of session %s failed: %s", session.session_id, type(exc).__name__)
+                outcomes[session] = exc
+            else:
+                outcomes[session] = None
+        return outcomes
 
     async def _finalize_reconnect(self, reused: bool) -> None:
         self._subscriptions = [s for s in self._subscriptions if not s.is_deleted]
