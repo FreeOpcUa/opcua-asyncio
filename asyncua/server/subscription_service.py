@@ -75,6 +75,7 @@ class SubscriptionService:
             items_deleted_callback=functools.partial(
                 self._dispatch_items_deleted, is_external=request_callback is not None
             ),
+            priority=params.Priority,
         )
         await internal_sub.start()
         self.subscriptions[result.SubscriptionId] = internal_sub
@@ -128,6 +129,7 @@ class SubscriptionService:
         self.logger.info("modify subscription")
         result = ua.ModifySubscriptionResult()
         sub = self._get_owned_subscription(params.SubscriptionId, session_id)
+        sub.modify_count += 1
         sub.max_notifications_per_publish = params.MaxNotificationsPerPublish
         if params.RequestedPublishingInterval > 0 and sub.data.RevisedPublishingInterval > 0:
             sub.data.RevisedPublishingInterval = params.RequestedPublishingInterval
@@ -171,6 +173,7 @@ class SubscriptionService:
                 results.append(ua.StatusCode(ua.StatusCodes.BadSubscriptionIdInvalid))
             else:
                 sub.publish([ack.SequenceNumber])
+                sub.publish_request_count += 1
                 results.append(ua.StatusCode())
         return len(self.subscriptions), results
 
@@ -202,6 +205,10 @@ class SubscriptionService:
                 results.append(ua.StatusCode(ua.StatusCodes.BadSubscriptionIdInvalid))
             else:
                 await sub.set_publishing_mode(params.PublishingEnabled)
+                if params.PublishingEnabled:
+                    sub.enable_count += 1
+                else:
+                    sub.disable_count += 1
                 results.append(ua.StatusCode())
         return results
 
@@ -249,10 +256,14 @@ class SubscriptionService:
                 result.StatusCode = ua.StatusCode(ua.StatusCodes.BadUserAccessDenied)
                 results.append(result)
                 continue
+            previous_session_id = sub.session_id
             sub.session_id = session_id
             sub.user_identity = user_identity
             sub.pub_result_callback = callback
             sub.pub_request_callback = request_callback
+            sub.transfer_request_count += 1
+            if previous_session_id != session_id:
+                sub.transferred_to_same_client_count += 1
             result.AvailableSequenceNumbers = sorted(sub._not_acknowledged_results.keys())
             results.append(result)
         return results
