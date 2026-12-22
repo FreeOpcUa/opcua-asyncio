@@ -7,15 +7,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from enum import IntEnum, IntFlag
+from enum import IntFlag
 from typing import Protocol
 
 from ..common.utils import Buffer
 from ..ua import VariantType
-from ..ua.status_codes import StatusCodes
 from ..ua.ua_binary import (
     Primitives,
-    from_binary,
     pack_uatype,
     struct_from_binary,
     struct_to_binary,
@@ -23,19 +21,13 @@ from ..ua.ua_binary import (
     unpack_uatype,
 )
 from ..ua.uaerrors import UaError
-from ..ua.uaprotocol_auto import (
-    DataSetMetaDataType,
-    EndpointDescription,
-    VersionTime,
-    WriterGroupDataType,
-)
+from ..ua.uaprotocol_auto import VersionTime
 from ..ua.uatypes import (
     Byte,
     Bytes,
     DataValue,
     DateTime,
     Guid,
-    StatusCode,
     String,
     UInt16,
     UInt32,
@@ -72,11 +64,21 @@ class MessageHeaderFlags(IntFlag):
     TIMESTAMP = 0b0010000000000000
     PICO_SECONDS = 0b0100000000000000
     EXTENDED_FLAGS_2 = 0b1000000000000000
-    # FlagsExtend2
+    # FlagsExtend2 (Part 14 Table 154): bit 0 Chunk, bit 1 PromotedFields,
+    # bits 2-4 UADP NetworkMessage type, bit 5 ActionHeader, bits 6-7 reserved.
     CHUNK = 0b000010000000000000000
     PROMOTEDFIELDS = 0b000100000000000000000  # Promoted fields can only be sent if the NetworkMessage contains only one DataSetMessage.
-    DISCOVERYREQUEST = 0b001000000000000000000
-    DISCOVERYRESPONSE = 0b010000000000000000000
+    NETWORK_MESSAGE_TYPE_MASK = 0x1C0000  # bits 2-4 of ExtendedFlags2
+    ACTION_HEADER = 0x200000  # bit 5 of ExtendedFlags2
+    RESERVED_EXT_FLAGS_2 = 0xC00000  # bits 6-7 of ExtendedFlags2
+
+
+# Values of the 3-bit UADP NetworkMessage type field (Part 14 Table 154).
+UADP_NETWORK_MESSAGE_TYPE_DATASET = 0
+UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_PROBE = 1
+UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_ANNOUNCEMENT = 2
+# Shift of the type field within the flag word (bits 2-4 of ExtendedFlags2).
+UADP_NETWORK_MESSAGE_TYPE_SHIFT = 18
 
 
 class MessageGroupHeaderFlags(IntFlag):
@@ -104,19 +106,23 @@ class MessageDataSetFlags(IntFlag):
     CFG_MAJOR_VERSION = 0b00100000
     CFG_MINOR_VERSION = 0b01000000
     FLAGS2 = 0b10000000
+    # EncodingFlags bits 1-2 (Part 14 Table 162): 00 Variant, 01 RawData,
+    # 10 DataValue, 11 reserved.
+    FIELD_ENCODING_RESERVED = 0b00000110
     # Byte 2
+    # DataSetFlags2 bits 0-3 select the DataSetMessage type (Part 14 Table 163):
+    # 0000 KeyFrame, 0001 DeltaFrame, 0010 Event, 0011 KeepAlive, 0101/0110
+    # Action, all other values reserved. Bits 6-7 are reserved.
+    DATA_SET_MESSAGE_TYPE_MASK = 0b0000111100000000
+    DATA_SET_FLAGS_2_RESERVED = 0b1100000000000000
+    DATA_SET_MESSAGE_TYPE_KEY_FRAME = 0b0000000000000000
+    DATA_SET_MESSAGE_TYPE_DELTA = 0b0000000100000000
+    DATA_SET_MESSAGE_TYPE_EVENT = 0b0000001000000000
     DELTA_FRAME = 0b0000000100000000
     EVENT = 0b0000001000000000
     KEEP_ALIVE = 0b0000001100000000
     TIMESTAMP = 0b0001000000000000
     PICOSECONDS = 0b0010000000000000
-
-
-class InformationType(IntEnum):
-    # Type of information to be send
-    PublisherEndpoints = 1
-    DataSetMetaData = 2
-    DataSetWriter = 3
 
 
 @dataclass
@@ -344,50 +350,18 @@ class UadpDataSetMessageHeader:
 
 
 @dataclass
-class UadpPublisherEndpointsResp:
-    """
-    Response with the Endpoint of the publisher
-    """
+class UadpDiscoveryProbe:
+    """UADP Discovery Probe NetworkMessage payload (Part 14 §7.2.4.6.12.3)."""
 
-    Endpoints: list[EndpointDescription] = field(default_factory=list)
-    Status: StatusCode = field(default_factory=lambda: StatusCode(UInt32(StatusCodes.Good)))
+    ProbeType: Byte = field(default_factory=lambda: Byte(1))
 
 
 @dataclass
-class UadpDataSetMetaDataResp:
-    """
-    Response with the MetaData of an DataSetWriter
-    """
+class UadpDiscoveryAnnouncement:
+    """UADP Discovery Announcement NetworkMessage payload (Part 14 §7.2.4.6.3, Table 168)."""
 
-    DataSetWriterId: UInt16 = field(default_factory=lambda: UInt16(0))
-    MetaData: DataSetMetaDataType = field(default_factory=DataSetMetaDataType)
-    Status: StatusCode = field(default_factory=lambda: StatusCode(UInt32(StatusCodes.Good)))
-
-
-@dataclass
-class UadpDataSetWriterResp:
-    """
-    Response with the DataSetWriters of a Writer Group
-    """
-
-    DataSetWriterIds: list[UInt16] = field(default_factory=list)
-    DataSetWriterConfig: WriterGroupDataType = field(default_factory=WriterGroupDataType)
-    Status: list[StatusCode] = field(default_factory=list)
-
-
-@dataclass
-class UadpDiscoveryRequest:
-    Type: InformationType
-    DataSetWriterIds: list[UInt16] = field(default_factory=list)
-
-
-@dataclass
-class UadpDiscoveryResponse:
-    Type: InformationType  # Which type of discovery message
-    SequenceNumber: (
-        UInt16  # Sequence number for responses, should be incremented for each discovery response from the connection
-    )
-    Response: UadpPublisherEndpointsResp | UadpDataSetMetaDataResp | UadpDataSetWriterResp
+    AnnouncementType: Byte = field(default_factory=lambda: Byte(1))
+    SequenceNumber: UInt16 = field(default_factory=lambda: UInt16(0))
 
 
 @dataclass
@@ -452,11 +426,11 @@ class UadpDataSetDeltaRaw:
     Data: list[DeltaRaw] = field(default_factory=list)
 
     def message_to_binary(self) -> bytes:
-        raise NotImplementedError("Raw Message is not implemented!")
+        raise UaError("UADP DeltaFrames with RawData encoding are not supported")
 
     @staticmethod
     def message_from_binary(header: UadpDataSetMessageHeader, data: Buffer, size: int) -> UadpDataSetMessage:
-        raise NotImplementedError("Raw Message is not implemented!")
+        raise UaError("UADP DeltaFrames with RawData encoding are not supported")
 
 
 @dataclass
@@ -566,23 +540,39 @@ def _unpack_payload(data: Buffer, payload_header_count: int | None) -> list[Uadp
         # HACK because RawData-encoded Data Key frames are not self-describing
         # This is only required for UadpDataSetRaw (I think), but we do it for all for the Protocol
         data_size = size - header_len
-        if MessageDataSetFlags.KEEP_ALIVE in flags:
+        if (int(flags) & int(MessageDataSetFlags.FIELD_ENCODING_RESERVED)) == int(
+            MessageDataSetFlags.FIELD_ENCODING_RESERVED
+        ):
+            raise UaError("Reserved field encoding in UADP DataSetMessage header")
+        if int(flags) & int(MessageDataSetFlags.DATA_SET_FLAGS_2_RESERVED):
+            raise UaError("Reserved bits set in UADP DataSetFlags2")
+        message_type = int(flags) & int(MessageDataSetFlags.DATA_SET_MESSAGE_TYPE_MASK)
+        if message_type == int(MessageDataSetFlags.KEEP_ALIVE):
             payload.append(UadpDataSetKeepAlive.message_from_binary(header, data, data_size))
-        elif MessageDataSetFlags.RAW_DATA in flags:
-            if MessageDataSetFlags.DELTA_FRAME in flags:
-                payload.append(UadpDataSetDeltaRaw.message_from_binary(header, data, data_size))
+        elif message_type == int(MessageDataSetFlags.DATA_SET_MESSAGE_TYPE_EVENT):
+            logger.warning("UADP Event messages are not supported, skipping DataSetMessage")
+            continue
+        elif message_type in (
+            int(MessageDataSetFlags.DATA_SET_MESSAGE_TYPE_KEY_FRAME),
+            int(MessageDataSetFlags.DATA_SET_MESSAGE_TYPE_DELTA),
+        ):
+            if MessageDataSetFlags.RAW_DATA in flags:
+                if MessageDataSetFlags.DELTA_FRAME in flags:
+                    payload.append(UadpDataSetDeltaRaw.message_from_binary(header, data, data_size))
+                else:
+                    payload.append(UadpDataSetRaw.message_from_binary(header, data, data_size))
+            elif MessageDataSetFlags.DATA_VALUE in flags:
+                if MessageDataSetFlags.DELTA_FRAME in flags:
+                    payload.append(UadpDataSetDeltaDataValue.message_from_binary(header, data, data_size))
+                else:
+                    payload.append(UadpDataSetDataValue.message_from_binary(header, data, data_size))
             else:
-                payload.append(UadpDataSetRaw.message_from_binary(header, data, data_size))
-        elif MessageDataSetFlags.DATA_VALUE in flags:
-            if MessageDataSetFlags.DELTA_FRAME in flags:
-                payload.append(UadpDataSetDeltaDataValue.message_from_binary(header, data, data_size))
-            else:
-                payload.append(UadpDataSetDataValue.message_from_binary(header, data, data_size))
+                if MessageDataSetFlags.DELTA_FRAME in flags:
+                    payload.append(UadpDataSetDeltaVariant.message_from_binary(header, data, data_size))
+                else:
+                    payload.append(UadpDataSetVariant.message_from_binary(header, data, data_size))
         else:
-            if MessageDataSetFlags.DELTA_FRAME in flags:
-                payload.append(UadpDataSetDeltaVariant.message_from_binary(header, data, data_size))
-            else:
-                payload.append(UadpDataSetVariant.message_from_binary(header, data, data_size))
+            raise UaError(f"Reserved UADP DataSetMessage type 0b{message_type:04b} in DataSetMessage header")
     return payload
 
 
@@ -598,7 +588,7 @@ class UadpNetworkMessage:
     Timestamp: DateTime | None = None
     PicoSeconds: UInt16 | None = None
     PromotedFields: list[Variant] = field(default_factory=list)
-    Payload: list[UadpDataSetMessage] | UadpDiscoveryRequest | UadpDiscoveryResponse | UadpChunk = field(
+    Payload: list[UadpDataSetMessage] | UadpDiscoveryProbe | UadpDiscoveryAnnouncement | UadpChunk = field(
         default_factory=list
     )
 
@@ -615,10 +605,12 @@ class UadpNetworkMessage:
             flags |= MessageHeaderFlags.PICO_SECONDS
         if self.PromotedFields:
             flags |= MessageHeaderFlags.PROMOTEDFIELDS
-        if isinstance(self.Payload, UadpDiscoveryRequest):
-            flags |= MessageHeaderFlags.DISCOVERYREQUEST
-        elif isinstance(self.Payload, UadpDiscoveryResponse):
-            flags |= MessageHeaderFlags.DISCOVERYRESPONSE
+        if isinstance(self.Payload, UadpDiscoveryProbe):
+            flags |= MessageHeaderFlags(UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_PROBE << UADP_NETWORK_MESSAGE_TYPE_SHIFT)
+        elif isinstance(self.Payload, UadpDiscoveryAnnouncement):
+            flags |= MessageHeaderFlags(
+                UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_ANNOUNCEMENT << UADP_NETWORK_MESSAGE_TYPE_SHIFT
+            )
         elif isinstance(self.Payload, UadpChunk):
             flags |= MessageHeaderFlags.CHUNK
         b = []
@@ -637,10 +629,11 @@ class UadpNetworkMessage:
             b.append(Primitives.UInt16.pack(len(self.PromotedFields)))
             for promoted in self.PromotedFields:
                 b.append(pack_uatype(VariantType.Variant, promoted))
-        if isinstance(self.Payload, UadpDiscoveryRequest):
-            b.append(to_binary(UadpDiscoveryRequest, self.Payload))
-        elif isinstance(self.Payload, UadpDiscoveryResponse):
-            b.append(to_binary(UadpDiscoveryResponse, self.Payload))
+        if isinstance(self.Payload, UadpDiscoveryProbe):
+            b.append(Primitives.Byte.pack(self.Payload.ProbeType))
+        elif isinstance(self.Payload, UadpDiscoveryAnnouncement):
+            b.append(Primitives.Byte.pack(self.Payload.AnnouncementType))
+            b.append(Primitives.UInt16.pack(self.Payload.SequenceNumber))
         elif isinstance(self.Payload, UadpChunk):
             b.append(self.Payload.to_binary())
         else:
@@ -651,6 +644,26 @@ class UadpNetworkMessage:
     def from_binary(data: Buffer) -> UadpNetworkMessage:
         msg = UadpNetworkMessage()
         flags, msg.Header = UadpHeader.from_binary(data)
+        if MessageHeaderFlags.SECURITY_MODE in flags:
+            raise UaError("UADP messages with a SecurityHeader are not supported")
+        if MessageHeaderFlags.ACTION_HEADER in flags:
+            raise UaError("UADP messages with an ActionHeader are not supported")
+        if int(flags) & int(MessageHeaderFlags.RESERVED_EXT_FLAGS_2):
+            raise UaError("Reserved bits set in UADP ExtendedFlags2")
+        message_type = (
+            int(flags) & int(MessageHeaderFlags.NETWORK_MESSAGE_TYPE_MASK)
+        ) >> UADP_NETWORK_MESSAGE_TYPE_SHIFT
+        if message_type == UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_PROBE:
+            msg.Payload = UadpDiscoveryProbe(ProbeType=Byte(Primitives.Byte.unpack(data)))
+            return msg
+        if message_type == UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_ANNOUNCEMENT:
+            msg.Payload = UadpDiscoveryAnnouncement(
+                AnnouncementType=Byte(Primitives.Byte.unpack(data)),
+                SequenceNumber=UInt16(Primitives.UInt16.unpack(data)),
+            )
+            return msg
+        if message_type != UADP_NETWORK_MESSAGE_TYPE_DATASET:
+            raise UaError(f"Reserved UADP NetworkMessage type 0b{message_type:03b}")
         if MessageHeaderFlags.GROUP_HEADER in flags:
             msg.GroupHeader = UadpGroupHeader.from_binary(data)
         if MessageHeaderFlags.PAYLOAD_HEADER in flags:
@@ -664,15 +677,12 @@ class UadpNetworkMessage:
         if MessageHeaderFlags.PICO_SECONDS in flags:
             msg.PicoSeconds = Primitives.UInt16.unpack(data)
         if MessageHeaderFlags.PROMOTEDFIELDS in flags:
-            promoted_sz = Primitives.UInt16.unpack(data)
-            msg.PromotedFields = [unpack_uatype(VariantType.Variant, data) for _ in range(promoted_sz)]
-            # the count of DataSetMessages must be = 1
+            # Table 154 encodes the PromotedFields size in bytes; the exact
+            # layout depends on the promoted field structure, so skip such
+            # messages instead of misparsing them.
+            raise UaError("UADP messages with PromotedFields are not supported")
         if MessageHeaderFlags.CHUNK in flags:
             msg.Payload = UadpChunk.from_binary(data)
-        elif MessageHeaderFlags.DISCOVERYREQUEST in flags:
-            msg.Payload = from_binary(UadpDiscoveryRequest, data)
-        elif MessageHeaderFlags.DISCOVERYRESPONSE in flags:
-            msg.Payload = from_binary(UadpDiscoveryResponse, data)
         else:
             # NetworkMessage type defaults to DataSetMessage payload.
             # Per OPC Unified Architecture, Part 14 7.2.2.3.2, field Count,
