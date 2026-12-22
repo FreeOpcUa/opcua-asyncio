@@ -76,6 +76,7 @@ class XmlImporter:
         self.aliases: dict[str, ua.NodeId] = {}
         self._unmigrated_aliases: dict[str, str] = {}  # dict[name, nodeId string]
         self.refs: list[ua.AddReferencesItem] = []
+        self._binary_encodings: set[ua.NodeId] = set()
         self.strict_mode = strict_mode
         self.auto_load_definitions = auto_load_definitions
 
@@ -206,6 +207,11 @@ class XmlImporter:
         self.refs = []
         dnodes = self.parser.get_node_datas()
         dnodes = self.make_objects(dnodes)
+        self._binary_encodings = {
+            _require(nd.nodeid, ua.NodeId)
+            for nd in dnodes
+            if _require(nd.browsename, ua.QualifiedName).Name == "Default Binary"
+        }
         self._add_missing_parents(dnodes)
         nodes_parsed = self._sort_nodes(dnodes)
         nodes = []
@@ -809,11 +815,13 @@ class XmlImporter:
         sdef = ua.StructureDefinition()
         if obj.parent:
             sdef.BaseDataType = _require(obj.parent, ua.NodeId)
-        for refdata in obj.refs:
-            if refdata.reftype == self.session.nodes.HasEncoding.nodeid:
-                # supposing that default encoding is the first one...
-                sdef.DefaultEncodingId = _require(refdata.target, ua.NodeId)
-                break
+        encodings = [
+            _require(refdata.target, ua.NodeId)
+            for refdata in obj.refs
+            if refdata.reftype == self.session.nodes.HasEncoding.nodeid
+        ]
+        if encodings:
+            sdef.DefaultEncodingId = next((enc for enc in encodings if enc in self._binary_encodings), encodings[0])
         optional = False
         for field in obj.definitions:
             f = ua.StructureField()
