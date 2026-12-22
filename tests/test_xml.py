@@ -340,6 +340,35 @@ async def test_xml_import_values_without_whitespace(opc: Any) -> None:
     await opc.opc.delete_nodes(nodes)
 
 
+@pytest.mark.parametrize("name", ["Default Binary", "Default XML", "Default JSON"])
+async def test_xml_import_encoding_object_without_parent(opc: Any, name: str) -> None:
+    xml = f"""
+    <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <NamespaceUris>
+        <Uri>http://examples.freeopcua.github.io/encodingwithoutparent</Uri>
+      </NamespaceUris>
+      <UAObject NodeId="ns=1;i=5001" BrowseName="{name}">
+        <DisplayName>{name}</DisplayName>
+        <References>
+          <Reference ReferenceType="i=40">i=76</Reference>
+        </References>
+      </UAObject>
+      <UAObject NodeId="ns=1;i=5002" BrowseName="1:AfterEncoding" ParentNodeId="i=85">
+        <DisplayName>AfterEncoding</DisplayName>
+        <References>
+          <Reference ReferenceType="i=35" IsForward="false">i=85</Reference>
+          <Reference ReferenceType="i=40">i=58</Reference>
+        </References>
+      </UAObject>
+    </UANodeSet>
+    """
+    await opc.opc.import_xml_string(xml)
+    idx = await opc.opc.get_namespace_index("http://examples.freeopcua.github.io/encodingwithoutparent")
+    node = opc.opc.get_node(ua.NodeId(5002, idx))
+    assert await node.read_browse_name() == ua.QualifiedName("AfterEncoding", idx)
+    await opc.opc.delete_nodes([node])
+
+
 async def test_xml_import_skips_design_tool_only_nodes(opc: Any) -> None:
     xml = """
     <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
