@@ -292,8 +292,8 @@ class PubSubConnection(PubSubInformationModel):
             msg_cfg = group.get_msg_cfg()
             if isinstance(msg_cfg, JsonWriterGroupMessageDataType) != is_json:
                 raise UaError("WriterGroup message encoding does not match the connection transport")
+            WriterGroup._validate_keepalive(group._cfg.PublishingInterval, group._cfg.KeepAliveTime)
             if isinstance(msg_cfg, JsonWriterGroupMessageDataType):
-                WriterGroup._validate_keepalive(group._cfg.PublishingInterval, group._cfg.KeepAliveTime)
                 WriterGroup._validate_qos_override(group._writer)
         for reader_group in self._reader_groups:
             for reader in reader_group._reader:
@@ -587,7 +587,10 @@ class PubSubConnection(PubSubInformationModel):
     async def got_uadp(self, msg: UadpNetworkMessage) -> None:
         """Handels a Uadp Message"""
         for r in self._reader_groups:
-            await r.handle_msg(msg)
+            try:
+                await r.handle_msg(msg)
+            except Exception:
+                logger.exception("ReaderGroup %s failed to handle a UADP message", r.get_name())
 
     @uamethod
     async def _add_reader_group(self, parent: NodeId, rg: ReaderGroupDataType) -> NodeId:

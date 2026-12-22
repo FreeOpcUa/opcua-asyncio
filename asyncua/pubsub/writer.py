@@ -523,8 +523,12 @@ class WriterGroup(PubSubInformationModel):
         writer_group_id: Id for the subscriber to identify the writer_group
         enabled: if not enabled no msg are generated
         publishing_interval: time between each publish
+        keep_alive_time: no keep-alive messages are sent because a DataSetMessage is
+            sent on every PublishingInterval; PublishingInterval must not exceed
+            KeepAliveTime (Part 14 6.2.6.3), 0 disables the check
         payload_header: add the count and list of DataSetWriterIds to the UADP header
         """
+        WriterGroup._validate_keepalive(publishing_interval or Duration(0), keep_alive_time or Duration(0))
         mask = (
             UadpNetworkMessageContentMask.PublisherId
             | UadpNetworkMessageContentMask.GroupHeader

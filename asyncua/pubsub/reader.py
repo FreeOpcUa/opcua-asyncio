@@ -4,7 +4,6 @@ unimplemented:
     DSReader:
         - 6.2.8.4 DataSetMetaData
         - implement messageSettings
-        - timeouthandling
         - inital value handling
         - DeltaRaw
         - enabled disabled of dataset and callback
@@ -69,6 +68,7 @@ from .uadp import (
     UadpDataSetDataValue,
     UadpDataSetDeltaDataValue,
     UadpDataSetDeltaVariant,
+    UadpDataSetKeepAlive,
     UadpDataSetMessage,
     UadpDataSetMessageHeader,
     UadpDataSetRaw,
@@ -212,6 +212,8 @@ class DataSetReader(PubSubInformationModel):
     async def handle_dataset(self, ds: UadpDataSetMessage) -> None:
         if self.timeout_ev is not None:
             self.timeout_ev.set()
+        if isinstance(ds, UadpDataSetKeepAlive):
+            return
         if isinstance(ds, UadpDataSetDataValue):
             fields = [DataSetValue(m.Name, d, m) for d, m in zip(ds.Data, self._meta._fields)]
         elif isinstance(ds, UadpDataSetDeltaDataValue):
@@ -520,12 +522,24 @@ class ReaderGroup(PubSubInformationModel):
                         if reader._cfg.DataSetWriterId != 0:
                             for i, ds_w_id in enumerate(ds_writer_ids):
                                 if ds_w_id == reader._cfg.DataSetWriterId:
-                                    await reader.handle_dataset(msg.Payload[i])
                                     found_reader = True
+                                    try:
+                                        await reader.handle_dataset(msg.Payload[i])
+                                    except Exception:
+                                        logger.exception(
+                                            "DataSetReader %s failed to handle a DataSetMessage",
+                                            reader._cfg.Name,
+                                        )
                         else:
                             for i, _ in enumerate(ds_writer_ids):
-                                await reader.handle_dataset(msg.Payload[i])
                                 found_reader = True
+                                try:
+                                    await reader.handle_dataset(msg.Payload[i])
+                                except Exception:
+                                    logger.exception(
+                                        "DataSetReader %s failed to handle a DataSetMessage",
+                                        reader._cfg.Name,
+                                    )
         if not found_reader:
             logger.info("Got Message with no matching reader: %s %s!", msg.Header.PublisherId, msg)
 
