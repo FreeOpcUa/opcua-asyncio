@@ -141,7 +141,6 @@ class UdpSettings:
             local: tuple[str, int]
             if family == socket.AF_INET:
                 target = ip_address(addr[0])
-                local = ("0.0.0.0", port) if interface is None else (interface, port)
                 if self.Loopback:
                     sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, self.Loopback)
                 if self.TTL is not None:
@@ -149,13 +148,17 @@ class UdpSettings:
                 if target.is_multicast:
                     if interface is not None:
                         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(interface))
-                    join_interface = socket.inet_aton("0.0.0.0") if interface is None else socket.inet_aton(interface)
-                    membership = struct.pack("=4s4s", socket.inet_aton(str(target)), join_interface)
+                        join_interface = interface
+                    else:
+                        join_interface = "0.0.0.0"
+                    membership = struct.pack("=4s4s", socket.inet_aton(str(target)), socket.inet_aton(join_interface))
                     sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
-                elif str(target) == "255.255.255.255":
-                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                    local = ("0.0.0.0", port)
+                else:
+                    if str(target) == "255.255.255.255":
+                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                    local = ("0.0.0.0", port) if interface is None else (interface, port)
             elif family == socket.AF_INET6:
-                local = ("::", port) if interface is None else (interface, port)
                 if self.Loopback:
                     sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_LOOP, int(self.Loopback))
                 if self.TTL is not None:
@@ -163,6 +166,9 @@ class UdpSettings:
                 if ip_address(addr[0]).is_multicast:
                     membership = struct.pack("=16sI", socket.inet_pton(socket.AF_INET6, str(addr[0])), 0)
                     sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, membership)
+                    local = ("::", port)
+                else:
+                    local = ("::", port) if interface is None else (interface, port)
             else:
                 raise NotImplementedError(f"Unsupported socket family {family}")
             sock.bind(local)
