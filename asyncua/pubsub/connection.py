@@ -62,7 +62,7 @@ from .mqtt import (
 from .mqtt_json import MqttJsonTransport
 from .protocols import IPubSub, PubSubReceiver
 from .reader import DataSetReader, ReaderGroup
-from .uadp import UadpNetworkMessage
+from .uadp import UADP_ANNOUNCEMENT_TYPE_CONNECTION_CONFIG, UadpDiscoveryAnnouncement, UadpHeader, UadpNetworkMessage
 from .udp import OpcUdp, UdpSettings
 from .utils import browse_name
 from .writer import WriterGroup
@@ -119,6 +119,8 @@ class PubSubConnection(PubSubInformationModel):
         self._mqtt_transport: MqttJsonTransport | None = None
         self._writer_tasks: asyncio.Future[list[None]] | None = None
         self._reader_tasks = None
+        self._announcement_task: asyncio.Task[None] | None = None
+        self._announcement_seq = 0
         self._nodes: dict[NodeId, Node] = {}
 
     @staticmethod
@@ -328,6 +330,13 @@ class PubSubConnection(PubSubInformationModel):
         await reader_tasks
         protocol.set_receiver(self._receiver)
         await self._set_state(PubSubState.Operational)
+        rate = getattr(self._network_settings, "DiscoveryRate", 0)
+        if rate > 0:
+            # Part 14 7.2.4.6.1: a Publisher configured for periodic announcements
+            # sends them cyclically in addition to answering discovery probes.
+            addr = self._network_settings.discovery_address()
+            self._send_discovery_announcement(addr)
+            self._announcement_task = asyncio.create_task(self._discover_loop(rate))
 
     def _retained_metadata_topics(self, settings: MqttSettings, publisher_id: str) -> set[str]:
         topics: set[str] = set()
@@ -531,6 +540,10 @@ class PubSubConnection(PubSubInformationModel):
         """Stops alle activity of a connection"""
         logging.info("Stopping Connection %s", await self.get_name())
         try:
+            if self._announcement_task is not None:
+                self._announcement_task.cancel()
+                await asyncio.gather(self._announcement_task, return_exceptions=True)
+                self._announcement_task = None
             reader_results = await asyncio.gather(
                 *[reader.stop() for reader in self._reader_groups], return_exceptions=True
             )
@@ -560,6 +573,40 @@ class PubSubConnection(PubSubInformationModel):
             if self._protocol is not None:
                 self._protocol = None
             await self._set_state(PubSubState.Disabled)
+
+    def _send_discovery_announcement(self, addr: tuple[str, int]) -> None:
+        """Sends a PubSubConnection configuration announcement (Part 14
+        §7.2.4.6.8, Table 174) to the given discovery address."""
+        if self._protocol is None:
+            return
+        announced = PubSubConnectionDataType(
+            Name=self._cfg.Name,
+            Enabled=self._cfg.Enabled,
+            PublisherId=self._cfg.PublisherId,
+            TransportProfileUri=self._cfg.TransportProfileUri,
+            Address=self._cfg.Address,
+            TransportSettings=self._cfg.TransportSettings,
+            WriterGroups=[writer._cfg for writer in self._writer_groups],
+            ReaderGroups=[],
+        )
+        msg = UadpNetworkMessage(
+            Header=UadpHeader(PublisherId=self._protocol.get_publisher_id()),
+            Payload=UadpDiscoveryAnnouncement(
+                AnnouncementType=Byte(UADP_ANNOUNCEMENT_TYPE_CONNECTION_CONFIG),
+                SequenceNumber=UInt16(self._announcement_seq),
+                Connections=[announced],
+            ),
+        )
+        self._protocol.send_uadp_to(addr, msg)
+        # Table 168: the sequence number increments in the scope of the
+        # PublisherId; 0 is the first value.
+        self._announcement_seq = (self._announcement_seq + 1) % 0x10000
+
+    async def _discover_loop(self, rate: int) -> None:
+        addr = self._network_settings.discovery_address()
+        while True:
+            await asyncio.sleep(rate)
+            self._send_discovery_announcement(addr)
 
     async def send_uadp_msg(self, msg: UadpNetworkMessage) -> None:
         """Send a pubsub message in uadp format"""
