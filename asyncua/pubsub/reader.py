@@ -64,6 +64,7 @@ from .subscribed_dataset import (
     SubScribedTargetVariables,
 )
 from .uadp import (
+    UadpChunk,
     UadpDataSetDataValue,
     UadpDataSetDeltaDataValue,
     UadpDataSetDeltaVariant,
@@ -74,6 +75,7 @@ from .uadp import (
     UadpDataSetSkipped,
     UadpDataSetVariant,
     UadpNetworkMessage,
+    _unpack_payload,
 )
 from .utils import browse_name
 
@@ -462,6 +464,16 @@ class DataSetReader(PubSubInformationModel):
         # remove_r = await self._node.get_child("0:CreateDataSetMirror")
 
 
+class _PendingChunks:
+    """Buffers the chunks of a chunked NetworkMessage payload (Part 14 7.2.4.4.4)."""
+
+    def __init__(self, sequence: UInt16, total_size: int) -> None:
+        self.sequence = sequence
+        self.total_size = total_size
+        self.parts: dict[int, bytes] = {}
+        self.received = 0
+
+
 class ReaderGroup(PubSubInformationModel):
     """
     Manages different reader
@@ -474,6 +486,7 @@ class ReaderGroup(PubSubInformationModel):
         self._cfg = cfg
         self._reader = [DataSetReader(r) for r in cfg.DataSetReaders]
         self._tasks = None
+        self._chunk_buffers: dict[tuple[str, UInt16 | None, UInt16], _PendingChunks] = {}
 
     @classmethod
     def new(
@@ -505,6 +518,11 @@ class ReaderGroup(PubSubInformationModel):
             await reader._init_information_model(self._node, self._server)
 
     async def handle_msg(self, msg: UadpNetworkMessage) -> None:
+        if isinstance(msg.Payload, UadpChunk):
+            assembled = self._collect_chunk(msg)
+            if assembled is None:
+                return
+            msg.Payload = assembled
         pubid = Variant.from_python(msg.Header.PublisherId)
         if msg.GroupHeader is not None:
             writer_group_id = msg.GroupHeader.WriterGroupId
@@ -568,6 +586,46 @@ class ReaderGroup(PubSubInformationModel):
                                     )
         if not found_reader:
             logger.info("Got Message with no matching reader: %s %s!", msg.Header.PublisherId, msg)
+
+    def _collect_chunk(self, msg: UadpNetworkMessage) -> list[UadpDataSetMessage] | None:
+        """Buffer a chunk of a chunked NetworkMessage payload (Part 14 7.2.4.4.4)
+        and return the reassembled DataSetMessages once the payload is complete.
+        Chunks may arrive out of order; a new MessageSequenceNumber supersedes an
+        incomplete previous payload."""
+        if not isinstance(msg.Payload, UadpChunk):
+            return None
+        chunk = msg.Payload
+        if not msg.DataSetPayloadHeader:
+            logger.debug("Skipping UADP chunk without a payload header")
+            return None
+        key = (
+            str(Variant.from_python(msg.Header.PublisherId)),
+            msg.GroupHeader.WriterGroupId if msg.GroupHeader is not None else None,
+            msg.DataSetPayloadHeader[0],
+        )
+        pending = self._chunk_buffers.get(key)
+        if pending is None or pending.sequence != chunk.MessageSequenceNo:
+            pending = _PendingChunks(sequence=chunk.MessageSequenceNo, total_size=int(chunk.TotalSize))
+            self._chunk_buffers[key] = pending
+        offset = int(chunk.ChunkOffset)
+        if offset not in pending.parts:
+            pending.parts[offset] = chunk.ChunkData
+            pending.received += len(chunk.ChunkData)
+        if pending.received < pending.total_size:
+            return None
+        del self._chunk_buffers[key]
+        data = bytearray()
+        next_offset = 0
+        for chunk_offset in sorted(pending.parts):
+            if chunk_offset != next_offset:
+                logger.warning("Discarding UADP chunk payload with a gap or inconsistent size")
+                return None
+            data += pending.parts[chunk_offset]
+            next_offset = chunk_offset + len(pending.parts[chunk_offset])
+        if next_offset != pending.total_size:
+            logger.warning("Discarding UADP chunk payload with an inconsistent size")
+            return None
+        return _unpack_payload(Buffer(bytes(data)), 1)
 
     async def start(self) -> None:
         await self._set_state(PubSubState.Operational)

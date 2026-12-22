@@ -45,6 +45,7 @@ from ..ua.uaprotocol_auto import (
     VersionTime,
 )
 from ..ua.uatypes import (
+    Bytes,
     DataValue,
     DateTime,
     Int16,
@@ -73,6 +74,7 @@ from .json_message import (
 )
 from .protocols import IPubSub, JsonPubSubSender, PubSubSender, UadpPubSubSender
 from .uadp import (
+    UadpChunk,
     UadpDataSetDataValue,
     UadpDataSetMessage,
     UadpDataSetMessageHeader,
@@ -699,31 +701,118 @@ class WriterGroup(PubSubInformationModel):
             writer = [self._writer]
         else:
             raise RuntimeError(f"Unknown DataSetOrderingType: {msg_cfg.DataSetOrdering}")
+        promoted_fields = UadpNetworkMessageContentMask.PromotedFields in msg_cfg.NetworkMessageContentMask
         msg_no = 1  # 0 is invalid, 1 is the only value for unsplit messages
         msgs: list[UadpNetworkMessage] = []
         for msg_writers in writer:
-            msg, promoted_fields, payload_header = self._init_msg(sender, msg_cfg, msg_no)
             if promoted_fields and len(msg_writers) > 1:
                 logger.error("Promoted Fields only work if number Datasets in a message is 1")
                 raise UaError("Promoted Fields only work if number Datasets in a message is 1")
+            payloads: list[tuple[UInt16, UadpDataSetMessage]] = []
             for w in msg_writers:
-                if payload_header:
-                    msg.DataSetPayloadHeader.append(w.get_id())
                 pds = ps.get_published_dataset(w._cfg.DataSetName)
                 if pds is None:
                     logger.error("Pds with name %s not found!", w._cfg.DataSetName)
                     raise UaError("Error in Connection!")
                 if isinstance(pds, PublishedEvents):
                     raise UaError("Published event DataSets require JSON message mapping")
-                if isinstance(msg.Payload, list):
-                    msg.Payload.append(await w.generate_uadp_dataset(pds))
-                else:
-                    raise UaError(f"Unexpected Payload type: {type(msg.Payload)}")
-                if promoted_fields:
-                    msg.PromotedFields = w.generate_promoted_fields()
-            msg_no += 1  # NOTE: There is no need to split unless payload size > 65535
-            msgs.append(msg)
+                payloads.append((w.get_id(), await w.generate_uadp_dataset(pds)))
+            produced = self._pack_uadp_messages(sender, msg_cfg, msg_no, payloads, promoted_fields)
+            msgs.extend(produced)
+            msg_no = (msg_no + len(produced) - 1) % 0xFFFF + 1
         sender.send_uadp(msgs)
+
+    def _pack_uadp_messages(
+        self,
+        sender: PubSubSender,
+        msg_cfg: UadpWriterGroupMessageDataType,
+        msg_no: int,
+        payloads: list[tuple[UInt16, UadpDataSetMessage]],
+        promoted_fields: bool,
+    ) -> list[UadpNetworkMessage]:
+        """Pack DataSetMessages into NetworkMessages respecting
+        MaxNetworkMessageSize (Part 14 6.2.5.5). A DataSetMessage that does not
+        fit into an empty NetworkMessage is split into chunks (7.2.4.4.4)."""
+        has_payload_header = UadpNetworkMessageContentMask.PayloadHeader in msg_cfg.NetworkMessageContentMask
+        max_size = int(self._cfg.MaxNetworkMessageSize or 0)
+        if promoted_fields:
+            # Promoted fields require exactly one DataSetMessage per NetworkMessage.
+            single, _, _ = self._init_msg(sender, msg_cfg, msg_no)
+            if has_payload_header:
+                single.DataSetPayloadHeader = [writer_id for writer_id, _ in payloads]
+            single.Payload = [ds_msg for _, ds_msg in payloads]
+            return [single]
+        msgs: list[UadpNetworkMessage] = []
+        msg: UadpNetworkMessage | None = None
+        payload: list[UadpDataSetMessage] = []
+        number = msg_no
+        for writer_id, ds_msg in payloads:
+            while True:
+                if msg is None:
+                    msg, _, _ = self._init_msg(sender, msg_cfg, number)
+                    msg.Payload = payload
+                if has_payload_header:
+                    msg.DataSetPayloadHeader.append(writer_id)
+                payload.append(ds_msg)
+                if max_size <= 0 or len(msg.to_binary()) <= max_size:
+                    break
+                payload.pop()
+                if has_payload_header:
+                    msg.DataSetPayloadHeader.pop()
+                if payload:
+                    # The current NetworkMessage is full, the DataSetMessage is
+                    # retried in the next one.
+                    msgs.append(msg)
+                    msg = None
+                    payload = []
+                    number = (number % 0xFFFF) + 1
+                    continue
+                chunked = self._chunk_dataset_message(sender, msg_cfg, number, writer_id, ds_msg)
+                msgs.extend(chunked)
+                msg = None
+                payload = []
+                number = (number + len(chunked) - 1) % 0xFFFF + 1
+                break
+        if msg is not None:
+            msgs.append(msg)
+        return msgs
+
+    def _chunk_dataset_message(
+        self,
+        sender: PubSubSender,
+        msg_cfg: UadpWriterGroupMessageDataType,
+        msg_no: int,
+        writer_id: UInt16,
+        ds_msg: UadpDataSetMessage,
+    ) -> list[UadpNetworkMessage]:
+        """Split a DataSetMessage into chunk NetworkMessages (Part 14 7.2.4.4.4,
+        Tables 158/159). All chunks except the last one have the same size."""
+        data = ds_msg.message_to_binary()
+        sequence = ds_msg.Header.SequenceNo if ds_msg.Header.SequenceNo is not None else UInt16(0)
+        max_size = int(self._cfg.MaxNetworkMessageSize or 0)
+        probe, _, has_payload_header = self._init_msg(sender, msg_cfg, msg_no)
+        if has_payload_header:
+            probe.DataSetPayloadHeader = [writer_id]
+        probe.Payload = UadpChunk(
+            MessageSequenceNo=sequence, ChunkOffset=UInt32(0), TotalSize=UInt32(len(data)), ChunkData=Bytes(b"")
+        )
+        chunk_size = max_size - len(probe.to_binary()) if max_size > 0 else len(data)
+        if chunk_size <= 0:
+            raise UaError(f"MaxNetworkMessageSize {max_size} is too small to send UADP chunks")
+        msgs: list[UadpNetworkMessage] = []
+        for offset in range(0, len(data), chunk_size):
+            chunk_msg, _, _ = self._init_msg(sender, msg_cfg, msg_no)
+            if has_payload_header:
+                chunk_msg.DataSetPayloadHeader = [writer_id]
+            chunk_msg.Payload = UadpChunk(
+                MessageSequenceNo=sequence,
+                ChunkOffset=UInt32(offset),
+                TotalSize=UInt32(len(data)),
+                ChunkData=Bytes(data[offset : offset + chunk_size]),
+            )
+            msgs.append(chunk_msg)
+            msg_no = (msg_no % 0xFFFF) + 1
+        return msgs
 
     async def _generate_json(
         self, sender: JsonPubSubSender, ps: IPubSub, last_versions: dict[int, tuple[int, int]]
