@@ -21,7 +21,7 @@ from ..ua.ua_binary import (
     unpack_uatype,
 )
 from ..ua.uaerrors import UaError
-from ..ua.uaprotocol_auto import VersionTime
+from ..ua.uaprotocol_auto import PubSubConnectionDataType, VersionTime
 from ..ua.uatypes import (
     Byte,
     Bytes,
@@ -79,6 +79,11 @@ UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_PROBE = 1
 UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_ANNOUNCEMENT = 2
 # Shift of the type field within the flag word (bits 2-4 of ExtendedFlags2).
 UADP_NETWORK_MESSAGE_TYPE_SHIFT = 18
+
+# Discovery announcement types defined in Part 14 Table 168; 0 and values
+# above 6 are reserved and must be rejected.
+UADP_ANNOUNCEMENT_TYPES = frozenset(range(1, 7))
+UADP_ANNOUNCEMENT_TYPE_CONNECTION_CONFIG = 4
 
 
 class MessageGroupHeaderFlags(IntFlag):
@@ -362,6 +367,7 @@ class UadpDiscoveryAnnouncement:
 
     AnnouncementType: Byte = field(default_factory=lambda: Byte(1))
     SequenceNumber: UInt16 = field(default_factory=lambda: UInt16(0))
+    Connections: list[PubSubConnectionDataType] = field(default_factory=list)
 
 
 @dataclass
@@ -661,6 +667,12 @@ class UadpNetworkMessage:
         elif isinstance(self.Payload, UadpDiscoveryAnnouncement):
             b.append(Primitives.Byte.pack(self.Payload.AnnouncementType))
             b.append(Primitives.UInt16.pack(self.Payload.SequenceNumber))
+            if int(self.Payload.AnnouncementType) == UADP_ANNOUNCEMENT_TYPE_CONNECTION_CONFIG:
+                # Table 174: the PubSubConnections are encoded as an Array with
+                # the number of elements as Int32.
+                b.append(Primitives.Int32.pack(len(self.Payload.Connections)))
+                for conn in self.Payload.Connections:
+                    b.append(struct_to_binary(conn))
         elif isinstance(self.Payload, UadpChunk):
             b.append(self.Payload.to_binary())
         else:
@@ -684,10 +696,17 @@ class UadpNetworkMessage:
             msg.Payload = UadpDiscoveryProbe(ProbeType=Byte(Primitives.Byte.unpack(data)))
             return msg
         if message_type == UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_ANNOUNCEMENT:
+            announcement_type = Primitives.Byte.unpack(data)
+            if announcement_type not in UADP_ANNOUNCEMENT_TYPES:
+                # Table 168: announcement types 0 and values above 6 are reserved.
+                raise UaError(f"Reserved UADP Discovery announcement type {announcement_type}")
             msg.Payload = UadpDiscoveryAnnouncement(
-                AnnouncementType=Byte(Primitives.Byte.unpack(data)),
+                AnnouncementType=Byte(announcement_type),
                 SequenceNumber=UInt16(Primitives.UInt16.unpack(data)),
             )
+            if announcement_type == UADP_ANNOUNCEMENT_TYPE_CONNECTION_CONFIG:
+                count = Primitives.Int32.unpack(data)
+                msg.Payload.Connections = [struct_from_binary(PubSubConnectionDataType, data) for _ in range(count)]
             return msg
         if message_type != UADP_NETWORK_MESSAGE_TYPE_DATASET:
             raise UaError(f"Reserved UADP NetworkMessage type 0b{message_type:03b}")

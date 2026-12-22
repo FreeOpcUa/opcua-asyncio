@@ -39,7 +39,7 @@ from asyncua.pubsub.writer import DataSetWriter, WriterGroup
 from asyncua.server.server import Server
 from asyncua.ua.object_ids import ObjectIds
 from asyncua.ua.status_codes import StatusCodes
-from asyncua.ua.ua_binary import Primitives
+from asyncua.ua.ua_binary import Primitives, to_binary
 from asyncua.ua.uaerrors import UaError, UaStatusCodeError
 from asyncua.ua.uatypes import (
     Byte,
@@ -1667,3 +1667,124 @@ async def test_uadp_connection_start_warns_on_keepalive(caplog: pytest.LogCaptur
         assert "exceeds KeepAliveTime" in caplog.text
     finally:
         await con.stop()
+
+
+def test_discovery_announcement_connection_config_wire_format() -> None:
+    """Hand-built wire vector for a PubSubConnection configuration announcement
+    (Part 14 §7.2.4.6.3 Table 168, §7.2.4.6.8 Table 174): AnnouncementType 4,
+    SequenceNumber, then the connections as an array with an Int32 element count."""
+    conn_cfg = ua.PubSubConnectionDataType(
+        Name=String("Announced"),
+        Enabled=True,
+        PublisherId=Variant.from_python(UInt16(7)),
+        TransportProfileUri=String("http://opcfoundation.org/UA-Profile/Transport/pubsub-udp-uadp"),
+        Address=ua.NetworkAddressUrlDataType(NetworkInterface="", Url="opc.udp://127.0.0.1:4840"),
+        WriterGroups=[ua.WriterGroupDataType(Name=String("WG"), Enabled=True, WriterGroupId=UInt16(1))],
+        ReaderGroups=[],
+    )
+    msg = UadpNetworkMessage(
+        Header=UadpHeader(PublisherId=UInt16(7)),
+        Payload=UadpDiscoveryAnnouncement(AnnouncementType=Byte(4), SequenceNumber=UInt16(9), Connections=[conn_cfg]),
+    )
+    expected = (
+        bytes([0x91, 0x81, 0x08])  # UADP version + PublisherId + ExtendedFlags1, type 010 in ExtendedFlags2
+        + Primitives.UInt16.pack(UInt16(7))
+        + bytes([0x04])
+        + Primitives.UInt16.pack(UInt16(9))
+        + Primitives.Int32.pack(1)
+        + to_binary(ua.PubSubConnectionDataType, conn_cfg)
+    )
+    assert msg.to_binary() == expected
+    parsed = UadpNetworkMessage.from_binary(Buffer(expected))
+    assert isinstance(parsed.Payload, UadpDiscoveryAnnouncement)
+    assert parsed.Payload.AnnouncementType == Byte(4)
+    assert parsed.Payload.SequenceNumber == UInt16(9)
+    assert len(parsed.Payload.Connections) == 1
+    announced = parsed.Payload.Connections[0]
+    assert announced.Name == String("Announced")
+    assert [w.Name for w in announced.WriterGroups] == [String("WG")]
+    assert announced.ReaderGroups == []
+
+
+def test_discovery_announcement_reserved_type_is_rejected() -> None:
+    # Part 14 Table 168: announcement types 0 and values above 6 are reserved.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0x08, 0x00, 0x00, 0x00])))
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0x08, 0x08, 0x00, 0x00])))
+
+
+def test_udp_settings_discovery_settings_roundtrip() -> None:
+    """Discovery announcement settings survive a configuration roundtrip through
+    the connection key-value properties; the default disables announcements."""
+    settings = UdpSettings(Url="opc.udp://127.0.0.1:4841", DiscoveryRate=30, DiscoveryAddr=("224.0.2.14", 4840))
+    restored = UdpSettings(Addr=("127.0.0.1", 4841))
+    restored.set_key_value(settings.get_key_value())
+    assert restored.DiscoveryRate == 30
+    assert restored.DiscoveryAddr == ("224.0.2.14", 4840)
+    default = UdpSettings(Url="opc.udp://127.0.0.1:4841")
+    assert default.DiscoveryRate == 0
+    assert default.discovery_address() == ("224.0.2.14", 4840)
+
+
+async def test_uadp_connection_sends_connection_config_announcements() -> None:
+    """The announcement is a type 4 message with the connection configuration
+    (Table 174: empty ReaderGroups) and the sequence number increments by one
+    per announcement in the scope of the PublisherId (Table 168)."""
+    con = PubSubConnection.udp_uadp(
+        "Announcing",
+        UInt16(7),
+        UdpSettings(Url="opc.udp://127.0.0.1:4841", DiscoveryRate=60, DiscoveryAddr=("127.0.0.1", 4999)),
+        writer_groups=[WriterGroup.new_uadp(String("WG"), UInt16(1))],
+    )
+    protocol = Mock()
+    protocol.get_publisher_id.return_value = UInt16(7)
+    con._protocol = protocol
+
+    con._send_discovery_announcement(("127.0.0.1", 4999))
+    con._send_discovery_announcement(("127.0.0.1", 4999))
+
+    assert protocol.send_uadp_to.call_count == 2
+    addr, msg = protocol.send_uadp_to.call_args[0]
+    assert addr == ("127.0.0.1", 4999)
+    assert msg.Header.PublisherId == UInt16(7)
+    assert isinstance(msg.Payload, UadpDiscoveryAnnouncement)
+    assert msg.Payload.AnnouncementType == Byte(4)
+    assert msg.Payload.SequenceNumber == UInt16(1)
+    announced = msg.Payload.Connections[0]
+    assert announced.Name == String("Announcing")
+    assert announced.ReaderGroups == []
+    assert [w.Name for w in announced.WriterGroups] == [String("WG")]
+
+
+async def test_uadp_connection_announces_on_start_and_stops_on_stop() -> None:
+    """A connection with a discovery announce rate sends its first announcement
+    right after starting and cancels the announcement task on stop."""
+    queue: asyncio.Queue[UadpNetworkMessage] = asyncio.Queue()
+
+    class Listener(asyncio.DatagramProtocol):
+        def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+            queue.put_nowait(UadpNetworkMessage.from_binary(Buffer(data)))
+
+    loop = asyncio.get_event_loop()
+    listener_transport, _ = await loop.create_datagram_endpoint(lambda: Listener(), local_addr=("127.0.0.1", 0))
+    try:
+        port = int(listener_transport.get_extra_info("sockname")[1])
+        con = PubSubConnection.udp_uadp(
+            "Announcer",
+            UInt16(7),
+            UdpSettings(Url="opc.udp://127.0.0.1:0", DiscoveryRate=3600, DiscoveryAddr=("127.0.0.1", port)),
+        )
+        pubsub.PubSub.new(connections=[con])
+        await con.start()
+        try:
+            msg = await asyncio.wait_for(queue.get(), 5)
+        finally:
+            await con.stop()
+        assert isinstance(msg.Payload, UadpDiscoveryAnnouncement)
+        assert msg.Payload.AnnouncementType == Byte(4)
+        assert msg.Payload.SequenceNumber == UInt16(0)
+        assert msg.Payload.Connections[0].Name == String("Announcer")
+        assert con._announcement_task is None
+    finally:
+        listener_transport.close()
