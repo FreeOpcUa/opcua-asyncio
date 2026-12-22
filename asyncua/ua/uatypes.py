@@ -11,6 +11,7 @@ import re
 import types
 import typing
 import uuid
+import weakref
 from base64 import b64decode, b64encode
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -1541,6 +1542,14 @@ def _set_ua_attribute(name: str, class_type: type, data_type: NodeId | None) -> 
     )
 
 
+def _clear_type_caches() -> None:
+    from asyncua.ua.ua_binary import clear_type_caches
+    from asyncua.ua.ua_json import _FIELD_TYPES_CACHE
+
+    clear_type_caches()
+    _FIELD_TYPES_CACHE.clear()
+
+
 # register of alias of basetypes
 def register_basetype(name: str, nodeid: NodeId, class_type: type) -> None:
     """
@@ -1554,14 +1563,16 @@ def register_basetype(name: str, nodeid: NodeId, class_type: type) -> None:
 
 # register of custom enums (Those loaded with load_enums())
 enums_by_datatype: dict[NodeId, type] = {}
-enums_datatypes: dict[type, NodeId] = {}
+enums_datatypes: weakref.WeakKeyDictionary[type, NodeId] = weakref.WeakKeyDictionary()
 
 
 def register_enum(name: str, nodeid: NodeId, class_type: type) -> None:
     """
     Register a new enum for automatic decoding and make them available in ua module
     """
-    _logger.info("registering new enum: %s %s %s", name, nodeid, class_type)
+    _logger.info("registering new enum: %s %s", name, nodeid)
+    if enums_by_datatype.get(nodeid, class_type) is not class_type:
+        _clear_type_caches()
     enums_by_datatype[nodeid] = class_type
     enums_datatypes[class_type] = nodeid
     class_type.data_type = nodeid  # type: ignore[attr-defined]
@@ -1572,8 +1583,8 @@ def register_enum(name: str, nodeid: NodeId, class_type: type) -> None:
 # decoding and encoding
 extension_objects_by_datatype: dict[NodeId, type] = {}
 extension_objects_by_typeid: dict[NodeId, type] = {}
-datatype_by_extension_object: dict[type, NodeId] = {}
-typeid_by_extension_objects: dict[type, NodeId] = {}
+datatype_by_extension_object: weakref.WeakKeyDictionary[type, NodeId] = weakref.WeakKeyDictionary()
+typeid_by_extension_objects: weakref.WeakKeyDictionary[type, NodeId] = weakref.WeakKeyDictionary()
 
 
 def register_extension_object(
@@ -1583,12 +1594,15 @@ def register_extension_object(
     Register a new extension object for automatic decoding and make them available in ua module
     """
     _logger.info(
-        "registering new extension object: %s %s %s %s",
+        "registering new extension object: %s %s %s",
         name,
         encoding_nodeid,
-        class_type,
         datatype_nodeid,
     )
+    replaced = extension_objects_by_typeid.get(encoding_nodeid, class_type) is not class_type
+    moved = typeid_by_extension_objects.get(class_type, encoding_nodeid) != encoding_nodeid
+    if replaced or moved:
+        _clear_type_caches()
     if datatype_nodeid:
         extension_objects_by_datatype[datatype_nodeid] = class_type
         datatype_by_extension_object[class_type] = datatype_nodeid

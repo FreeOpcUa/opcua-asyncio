@@ -1401,6 +1401,20 @@ def test_typeid_by_extension_objects_distinguishes_same_named_classes(restore_ua
     assert ua.extension_objects_by_datatype[dt_b] is CollideB
 
 
+def test_extension_object_encodes_with_its_latest_encoding_id(restore_ua_registry) -> None:
+    @dataclass
+    class Moved:
+        pass
+
+    first = ua.NodeId(70021, 5)
+    second = ua.NodeId(70022, 5)
+
+    ua.register_extension_object("Moved", first, Moved)
+    assert extensionobject_to_binary(Moved()).startswith(nodeid_to_binary(first))
+    ua.register_extension_object("Moved", second, Moved)
+    assert extensionobject_to_binary(Moved()).startswith(nodeid_to_binary(second))
+
+
 def test_get_type_resolves_by_nodeid(restore_ua_registry) -> None:
     @dataclass
     class MyStruct:

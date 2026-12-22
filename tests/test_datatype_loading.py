@@ -1,3 +1,4 @@
+import gc
 from collections.abc import AsyncIterator
 from struct import pack
 from typing import Any
@@ -7,6 +8,7 @@ import pytest
 from asyncua import Client, Node, Server, new_enum_with_id, new_struct_field, new_struct_with_id, ua
 from asyncua.common.structures104 import load_enums
 from asyncua.ua.ua_binary import extensionobject_from_binary, extensionobject_to_binary
+from asyncua.ua.ua_json import JsonContext, JsonEncoder
 
 from .conftest import find_free_port
 
@@ -124,6 +126,26 @@ async def test_two_clients_share_loaded_datatypes(datatype_server: tuple[Server,
         assert nodes.keys() - {"Value"} <= second.keys()
         await check_loaded_value(first_client, nodes, second)
         await check_loaded_value(second_client, nodes, second)
+
+
+def live_classes(name: str) -> int:
+    gc.collect()
+    return sum(isinstance(obj, type) and obj.__name__ == name for obj in gc.get_objects())
+
+
+async def test_overwriting_datatypes_frees_replaced_classes(
+    datatype_server: tuple[Server, str, dict[str, Node]],
+) -> None:
+    _, url, nodes = datatype_server
+    for _ in range(5):
+        async with Client(url) as client:
+            await client.load_data_type_definitions(overwrite_existing=True)
+            value = await client.get_node(nodes["Value"].nodeid).read_value()
+            await client.get_node(nodes["Value"].nodeid).write_value(value)
+            JsonEncoder(JsonContext()).encode_structure(value)
+            del value
+    assert live_classes("ReloadStruct") <= 2
+    assert live_classes("ReloadEnum") <= 2
 
 
 @pytest.mark.parametrize("option_set", [False, True])
