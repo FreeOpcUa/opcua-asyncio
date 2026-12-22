@@ -96,7 +96,7 @@ class PubSubConnection(PubSubInformationModel):
         ]:
             raise UaError(f"No valid publisher_id: {self._cfg.PublisherId}")
         if self._cfg.TransportProfileUri not in (UDP_UADP_PROFILE, MQTT_JSON_PROFILE):
-            raise UaError(f"Not supported PubSub Profile: f{self._cfg.TransportProfileUri}")
+            raise UaError(f"Not supported PubSub Profile: {self._cfg.TransportProfileUri}")
         self._mqtt_client: MqttClient | None = None
         self._mqtt_filters: list[str] = []
         self._network_factory: Any = OpcUdp

@@ -48,6 +48,16 @@ def _get_address_adapter(address: NetworkAddressUrlDataType) -> tuple[tuple[str,
     return _url_addr(str(address.Url)), addr
 
 
+def _validate_interface(host: str | None) -> str | None:
+    if host is None:
+        return None
+    try:
+        ip_address(host)
+    except ValueError:
+        raise UaError(f"The NetworkInterface {host!r} must be an IP address") from None
+    return host
+
+
 @dataclass
 class UdpSettings:
     """
@@ -66,6 +76,8 @@ class UdpSettings:
             self.Addr = _url_addr(Url)
         if self.Adapter is None:
             self.Adapter = (None, self.required_addr()[1])
+        elif not self.Adapter[0]:
+            self.Adapter = (None, self.Adapter[1])
 
     def required_addr(self) -> tuple[str, int]:
         if self.Addr is None:
@@ -115,42 +127,49 @@ class UdpSettings:
     def create_socket(
         self,
     ) -> tuple[socket.socket, tuple[str, int] | tuple[str, int, int, int] | tuple[int, bytes], tuple[str, int]]:
-        family, typ, proto, _, addr = socket.getaddrinfo(*self.required_addr(), 0, socket.SOCK_DGRAM)[0]
+        host, port = self._listening_adapter()
+        interface = _validate_interface(host)
+        destination = self.required_addr()
+        try:
+            family, typ, proto, _, addr = socket.getaddrinfo(*destination, 0, socket.SOCK_DGRAM)[0]
+        except OSError as exc:
+            raise UaError(f"Cannot resolve the UDP address {destination[0]}: {exc}") from exc
         sock = socket.socket(family, typ, proto)
-        if self.Reuse:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        if sock.family == socket.AF_INET:
-            host, port = self._listening_adapter()
-            local = ("0.0.0.0", port) if host is None else (host, port)
-            if self.Loopback:
-                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, self.Loopback)
-            if self.TTL is not None:
-                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, self.TTL)
-            try:
+        try:
+            if self.Reuse:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            local: tuple[str, int]
+            if family == socket.AF_INET:
+                target = ip_address(addr[0])
+                local = ("0.0.0.0", port) if interface is None else (interface, port)
+                if self.Loopback:
+                    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, self.Loopback)
+                if self.TTL is not None:
+                    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, self.TTL)
+                if target.is_multicast:
+                    if interface is not None:
+                        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(interface))
+                    join_interface = socket.inet_aton("0.0.0.0") if interface is None else socket.inet_aton(interface)
+                    membership = struct.pack("=4s4s", socket.inet_aton(str(target)), join_interface)
+                    sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+                elif str(target) == "255.255.255.255":
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            elif family == socket.AF_INET6:
+                local = ("::", port) if interface is None else (interface, port)
+                if self.Loopback:
+                    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_LOOP, int(self.Loopback))
+                if self.TTL is not None:
+                    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, self.TTL)
                 if ip_address(addr[0]).is_multicast:
-                    req = struct.pack("=4sl", socket.inet_aton(str(addr[0])), socket.INADDR_ANY)
-                    sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, req)
-            except ValueError:
-                # Invalid IPAddress => no multicast
-                pass
-        elif sock.family == socket.AF_INET6:
-            host, port = self._listening_adapter()
-            local = ("::", port) if host is None else (host, port)
-            if self.Loopback:
-                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_LOOP, int(self.Loopback))
-            if self.TTL is not None:
-                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, self.TTL)
-            try:
-                if ip_address(addr[0]).is_multicast:
-                    req = struct.pack("=16si", socket.inet_pton(socket.AF_INET6, str(addr[0])), 0)
-                    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, req)
-            except ValueError:
-                # Invalid IPAddress => no multicast
-                pass
-        else:
-            raise NotImplementedError("Unsupported socket family f{sock.family}")
+                    membership = struct.pack("=16sI", socket.inet_pton(socket.AF_INET6, str(addr[0])), 0)
+                    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, membership)
+            else:
+                raise NotImplementedError(f"Unsupported socket family {family}")
+            sock.bind(local)
+        except OSError as exc:
+            sock.close()
+            raise UaError(f"Cannot set up a UDP socket for {destination} on interface {interface!r}: {exc}") from exc
         sock.setblocking(False)
-        sock.bind(local)
         return (sock, addr, local)
 
 
