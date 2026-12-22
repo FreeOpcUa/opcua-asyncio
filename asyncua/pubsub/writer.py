@@ -1,7 +1,8 @@
 """
 missing features:
     Uadp: - implement a lot of specs correct  (timing, publishing)
-          - DeltaFrames
+          - DeltaFrames with RawData encoding
+          - ConfiguredSize padding
           - PromotedFields
     JsonEncoding: all
     DataSetWriter: implement state
@@ -73,7 +74,12 @@ from .json_message import (
 )
 from .protocols import IPubSub, JsonPubSubSender, PubSubSender, UadpPubSubSender
 from .uadp import (
+    DeltaDataValue,
+    DeltaVariant,
     UadpDataSetDataValue,
+    UadpDataSetDeltaDataValue,
+    UadpDataSetDeltaVariant,
+    UadpDataSetKeepAlive,
     UadpDataSetMessage,
     UadpDataSetMessageHeader,
     UadpDataSetRaw,
@@ -119,6 +125,8 @@ class DataSetWriter(PubSubInformationModel):
         self._json_count = 0
         self._last_metadata_sent = 0.0
         self._last_json_values: dict[str, Any] = {}
+        self._uadp_message_count = 0
+        self._last_uadp_values: list[Any] | None = None
         super().__init__()
 
     def _metadata_due(self, now: float) -> bool:
@@ -144,6 +152,7 @@ class DataSetWriter(PubSubInformationModel):
         *,
         message_timestamp: bool | None = None,
         message_status: bool | None = None,
+        key_frame_count: int = 1,
     ) -> Self:
         """
         Create a DataSetWriter for UADP with sane defaults
@@ -155,6 +164,8 @@ class DataSetWriter(PubSubInformationModel):
         raw: sends raw value. data either datavalue or raw can be used
         message_timestamp: whether the timestamp is added to message header
         message_status: whether the overall status is added to message header
+        key_frame_count: a keyframe is sent every n-th message, in between delta
+            frames (not with RawData encoding) or keep-alives are sent
         """
         message_mask = UadpDataSetMessageContentMask.SequenceNumber
         mask: DataSetFieldContentMask
@@ -183,7 +194,7 @@ class DataSetWriter(PubSubInformationModel):
             Enabled=bool(enabled),
             DataSetWriterId=dataset_writer_id,
             DataSetName=dataset_name,
-            KeyFrameCount=UInt32(1),
+            KeyFrameCount=UInt32(key_frame_count),
             MessageSettings=message_settings,
             DataSetFieldContentMask=mask,
         )
@@ -290,7 +301,7 @@ class DataSetWriter(PubSubInformationModel):
             ds: UadpDataSetMessage = UadpDataSetRaw(header, b"".join(raw))
         elif self._cfg.DataSetFieldContentMask == DataSetFieldContentMask(0):
             variants, status, dt = await pds.get_source().get_variant()
-            ds = UadpDataSetVariant(header, variants)
+            ds = self._uadp_message_with_deltas(UadpDataSetVariant, variants, [repr(v.Value) for v in variants], header)
         else:
             mask = self._cfg.DataSetFieldContentMask
             values = await pds.get_source().get_value(
@@ -298,7 +309,7 @@ class DataSetWriter(PubSubInformationModel):
                 DataSetFieldContentMask.ServerTimestamp in mask,
                 DataSetFieldContentMask.SourceTimestamp in mask,
             )
-            ds = UadpDataSetDataValue(header, values)
+            ds = self._uadp_message_with_deltas(UadpDataSetDataValue, values, [_comparable(v) for v in values], header)
             dt = DateTime.now(UTC)
             status = StatusCode(UInt32(status_codes.StatusCodes.Good))
         if UadpDataSetMessageContentMask.Status in msg_cfg.DataSetMessageContentMask:
@@ -307,6 +318,41 @@ class DataSetWriter(PubSubInformationModel):
         if UadpDataSetMessageContentMask.Timestamp in msg_cfg.DataSetMessageContentMask:
             ds.Header.Timestamp = dt
         return ds
+
+    def _uadp_message_with_deltas(
+        self,
+        key_cls: type[UadpDataSetVariant] | type[UadpDataSetDataValue],
+        variants: list[Any],
+        comparable: list[Any],
+        header: UadpDataSetMessageHeader,
+    ) -> UadpDataSetMessage:
+        """Pick key frame, delta frame or keep-alive for a UADP DataSetMessage.
+
+        A key frame is sent every KeyFrameCount messages (Part 14 6.2.6.2);
+        in between only changed fields are sent as delta frame, or a keep-alive
+        when nothing changed. A delta frame is only sent when it is smaller
+        than the key frame (Part 14 7.2.4.5.6).
+        """
+        key_frame_count = max(int(self._cfg.KeyFrameCount or 1), 1)
+        key_frame = self._uadp_message_count % key_frame_count == 0
+        self._uadp_message_count += 1
+        key_msg = key_cls(header, variants)
+        if key_frame or self._last_uadp_values is None or len(self._last_uadp_values) != len(variants):
+            self._last_uadp_values = comparable
+            return key_msg
+        changed = [i for i, (old, new) in enumerate(zip(self._last_uadp_values, comparable)) if old != new]
+        self._last_uadp_values = comparable
+        if not changed:
+            return UadpDataSetKeepAlive(header)
+        if key_cls is UadpDataSetVariant:
+            delta_msg: UadpDataSetMessage = UadpDataSetDeltaVariant(
+                header, [DeltaVariant(UInt16(i), variants[i]) for i in changed]
+            )
+        else:
+            delta_msg = UadpDataSetDeltaDataValue(header, [DeltaDataValue(UInt16(i), variants[i]) for i in changed])
+        if len(delta_msg.message_to_binary()) >= len(key_msg.message_to_binary()):
+            return key_msg
+        return delta_msg
 
     async def generate_json_dataset(
         self, pds: PublishedDataSet | PublishedDataItems | PublishedEvents, publisher_id: str, group_name: str
