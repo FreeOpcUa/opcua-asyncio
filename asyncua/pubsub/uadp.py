@@ -15,10 +15,12 @@ from ..ua import VariantType
 from ..ua.ua_binary import (
     Primitives,
     pack_uatype,
+    pack_uatype_array,
     struct_from_binary,
     struct_to_binary,
     to_binary,
     unpack_uatype,
+    unpack_uatype_array,
 )
 from ..ua.uaerrors import UaError
 from ..ua.uaprotocol_auto import PubSubConnectionDataType, VersionTime
@@ -356,9 +358,66 @@ class UadpDataSetMessageHeader:
 
 @dataclass
 class UadpDiscoveryProbe:
-    """UADP Discovery Probe NetworkMessage payload (Part 14 §7.2.4.6.12.3)."""
+    """UADP Discovery Probe NetworkMessage payload (Part 14 §7.2.4.6.12, Tables 178-182)."""
 
     ProbeType: Byte = field(default_factory=lambda: Byte(1))
+    InformationType: Byte | None = None
+    DataSetWriterIds: list[UInt16] = field(default_factory=list)
+    WriterGroupId: UInt16 = field(default_factory=lambda: UInt16(0))
+    IncludeWriterGroups: bool = True
+    IncludeDataSetWriters: bool = True
+    TransportProfileUris: list[String] = field(default_factory=list)
+
+    def to_binary(self) -> bytes:
+        probe_type = int(self.ProbeType)
+        if probe_type not in (1, 2):
+            raise UaError(f"Reserved UADP Discovery probe type {probe_type}")
+        b = [Primitives.Byte.pack(self.ProbeType)]
+        if probe_type == 2:
+            # FindApplications carries no additional fields (Table 178).
+            return b"".join(b)
+        info = self.InformationType
+        if info is None or int(info) not in range(1, 6):
+            raise UaError(f"Missing or reserved UADP publisher information type {info}")
+        b.append(Primitives.Byte.pack(info))
+        if int(info) in (2, 3):
+            b.append(pack_uatype_array(VariantType.UInt16, [int(i) for i in self.DataSetWriterIds]))
+        elif int(info) == 4:
+            b.append(Primitives.UInt16.pack(self.WriterGroupId))
+            b.append(Primitives.Boolean.pack(self.IncludeDataSetWriters))
+        elif int(info) == 5:
+            b.append(pack_uatype_array(VariantType.String, [str(u) for u in self.TransportProfileUris]))
+            b.append(Primitives.Boolean.pack(self.IncludeWriterGroups))
+            b.append(Primitives.Boolean.pack(self.IncludeDataSetWriters))
+        return b"".join(b)
+
+    @staticmethod
+    def from_binary(data: Buffer) -> UadpDiscoveryProbe:
+        probe = UadpDiscoveryProbe()
+        probe.ProbeType = Byte(Primitives.Byte.unpack(data))
+        probe_type = int(probe.ProbeType)
+        if probe_type == 2:
+            return probe
+        if probe_type != 1:
+            # Table 178: probe type 0 and values above 2 are reserved.
+            raise UaError(f"Reserved UADP Discovery probe type {probe_type}")
+        probe.InformationType = Byte(Primitives.Byte.unpack(data))
+        info = int(probe.InformationType)
+        if info not in range(1, 6):
+            # Table 179: information type 0 is reserved, values above 5 undefined.
+            raise UaError(f"Reserved UADP publisher information type {info}")
+        if info in (2, 3):
+            ids = unpack_uatype_array(VariantType.UInt16, data)
+            probe.DataSetWriterIds = [UInt16(i) for i in ids or ()]
+        elif info == 4:
+            probe.WriterGroupId = UInt16(Primitives.UInt16.unpack(data))
+            probe.IncludeDataSetWriters = bool(Primitives.Boolean.unpack(data))
+        elif info == 5:
+            uris = unpack_uatype_array(VariantType.String, data)
+            probe.TransportProfileUris = [String(u) for u in uris or ()]
+            probe.IncludeWriterGroups = bool(Primitives.Boolean.unpack(data))
+            probe.IncludeDataSetWriters = bool(Primitives.Boolean.unpack(data))
+        return probe
 
 
 @dataclass
@@ -663,7 +722,7 @@ class UadpNetworkMessage:
             for promoted in self.PromotedFields:
                 b.append(pack_uatype(VariantType.Variant, promoted))
         if isinstance(self.Payload, UadpDiscoveryProbe):
-            b.append(Primitives.Byte.pack(self.Payload.ProbeType))
+            b.append(self.Payload.to_binary())
         elif isinstance(self.Payload, UadpDiscoveryAnnouncement):
             b.append(Primitives.Byte.pack(self.Payload.AnnouncementType))
             b.append(Primitives.UInt16.pack(self.Payload.SequenceNumber))
@@ -693,7 +752,7 @@ class UadpNetworkMessage:
             int(flags) & int(MessageHeaderFlags.NETWORK_MESSAGE_TYPE_MASK)
         ) >> UADP_NETWORK_MESSAGE_TYPE_SHIFT
         if message_type == UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_PROBE:
-            msg.Payload = UadpDiscoveryProbe(ProbeType=Byte(Primitives.Byte.unpack(data)))
+            msg.Payload = UadpDiscoveryProbe.from_binary(data)
             return msg
         if message_type == UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_ANNOUNCEMENT:
             announcement_type = Primitives.Byte.unpack(data)
