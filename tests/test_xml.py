@@ -140,6 +140,22 @@ async def test_xml_export_ns_dependencies(opc, tmpdir):
     await _test_xml_var_type(opc, tmpdir, node, "cuint32")
 
 
+async def test_xml_export_reference_type_ns(opc: Any, tmpdir: Any) -> None:
+    tmp_path = tmpdir.join("tmp_test_export-reftype_ns.xml").strpath
+    ref_ns = await opc.opc.register_namespace("xml_reftype_ns")
+    ns = await opc.opc.register_namespace("xml_reftype_user_ns")
+    parent = opc.opc.get_node(ua.NodeIds.NonHierarchicalReferences)
+    ref_type = await parent.add_reference_type(ref_ns, "XmlFeeds")
+    pump = await opc.opc.nodes.objects.add_object(ns, "xmlpump")
+    tank = await opc.opc.nodes.objects.add_object(ns, "xmltank")
+    await pump.add_reference(tank.nodeid, ref_type.nodeid)
+    await opc.opc.export_xml([pump, tank], tmp_path)
+    await opc.opc.delete_nodes([pump, tank])
+    await opc.opc.import_xml(tmp_path)
+    assert await pump.get_referenced_nodes(ref_type.nodeid) == [tank]
+    await opc.opc.delete_nodes([pump, tank, ref_type])
+
+
 async def test_xml_method(opc, tmpdir):
     await opc.opc.register_namespace("foo")
     await opc.opc.register_namespace("bar")
