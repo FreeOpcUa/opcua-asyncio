@@ -1211,6 +1211,40 @@ async def test_uadp_reader_accepts_keepalive_without_updating_data() -> None:
         await reader.stop()
 
 
+async def test_uadp_reader_recovers_from_message_timeout_on_keepalive() -> None:
+    timed_out = asyncio.Event()
+    recovered = asyncio.Event()
+
+    class StateObserver:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            pass
+
+        async def on_state_change(self, meta: DataSetMeta, state: ua.PubSubState) -> None:
+            if state == ua.PubSubState.Error:
+                timed_out.set()
+            elif state == ua.PubSubState.Operational:
+                recovered.set()
+
+    reader = DataSetReader.new(
+        Variant.from_python(UInt16(1)),
+        UInt16(0),
+        UInt16(1),
+        enabled=True,
+        subscribed=StateObserver(),
+    )
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        await asyncio.wait_for(timed_out.wait(), 1)
+        assert await reader.get_state() == ua.PubSubState.Error
+        recovered.clear()
+        await reader.handle_dataset(UadpDataSetKeepAlive(UadpDataSetMessageHeader(SequenceNo=UInt16(1))))
+        await asyncio.wait_for(recovered.wait(), 1)
+        assert await reader.get_state() == ua.PubSubState.Operational
+    finally:
+        await reader.stop()
+
+
 async def test_failing_reader_does_not_block_other_readers() -> None:
     meta = DataSetMeta.Create("Isolated", dataset_fields=[pubsub.DataSetField.CreateScalar("Value", VariantType.Int32)])
 
