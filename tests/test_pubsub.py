@@ -1,6 +1,9 @@
 import asyncio
 import logging
+import selectors
+import socket
 import struct
+import time
 import uuid
 from datetime import UTC
 from typing import Any, ClassVar
@@ -596,6 +599,112 @@ def test_udp_settings_without_address_cannot_send() -> None:
     settings.Addr = None
     with pytest.raises(ua.UaError):
         settings.get_address()
+
+
+def _local_ipv4() -> str | None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect(("192.0.2.1", 1))
+            return probe.getsockname()[0]
+        except OSError:
+            return None
+
+
+def _free_udp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def test_udp_socket_sets_the_send_interface_for_multicast() -> None:
+    """Part 14 7.3.2.2: the configured NetworkInterface selects the outgoing interface."""
+    interface = _local_ipv4()
+    if interface is None:
+        pytest.skip("no usable IPv4 interface")
+    port = _free_udp_port()
+    settings = UdpSettings(Addr=("224.0.0.100", port), Adapter=(interface, port))
+    sock, _, _ = settings.create_socket()
+    try:
+        value = sock.getsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF)
+        if isinstance(value, int):
+            value = struct.pack("<I", value & 0xFFFFFFFF)
+        assert value == socket.inet_aton(interface)
+    finally:
+        sock.close()
+
+
+def test_udp_multicast_end_to_end_on_the_configured_interface() -> None:
+    """A socket joined and sending on the configured interface receives its own multicast."""
+    interface = _local_ipv4()
+    if interface is None:
+        pytest.skip("no usable IPv4 interface")
+    port = _free_udp_port()
+    settings = UdpSettings(Addr=("224.0.0.101", port), Adapter=(interface, port))
+    try:
+        sock, _, _ = settings.create_socket()
+    except (UaError, OSError) as exc:
+        pytest.skip(f"cannot join a multicast group on {interface} here: {exc}")
+    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(interface))
+        tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+        tx.sendto(b"ping", ("224.0.0.101", port))
+        deadline = time.monotonic() + 2.0
+        with selectors.DefaultSelector() as selector:
+            selector.register(sock, selectors.EVENT_READ)
+            while time.monotonic() < deadline:
+                if selector.select(deadline - time.monotonic()):
+                    assert sock.recvfrom(1024)[0] == b"ping"
+                    return
+        pytest.fail("no multicast datagram was received on the configured interface")
+    finally:
+        tx.close()
+        sock.close()
+
+
+def test_udp_socket_enables_broadcast_for_broadcast_addresses() -> None:
+    """Part 14 7.3.2.2 covers broadcast; sending there requires SO_BROADCAST."""
+    settings = UdpSettings(Addr=("255.255.255.255", _free_udp_port()))
+    sock, _, _ = settings.create_socket()
+    try:
+        assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST) == 1
+    finally:
+        sock.close()
+
+
+@pytest.mark.parametrize("destination", ["224.0.0.100", "127.0.0.1"])
+def test_udp_socket_reports_an_unusable_interface_clearly(destination: str) -> None:
+    port = _free_udp_port()
+    settings = UdpSettings(Addr=(destination, port), Adapter=("192.0.2.1", port))
+    with pytest.raises(UaError, match=r"192\.0\.2\.1"):
+        settings.create_socket()
+
+
+def test_udp_socket_rejects_a_non_ip_interface() -> None:
+    settings = UdpSettings(Addr=("224.0.0.100", _free_udp_port()), Adapter=("Ethernet", 4841))
+    with pytest.raises(UaError, match="Ethernet"):
+        settings.create_socket()
+
+
+def test_udp_socket_reports_an_unresolvable_host_clearly() -> None:
+    settings = UdpSettings(Addr=("no-such-host.invalid", 4841))
+    with pytest.raises(UaError, match=r"no-such-host\.invalid"):
+        settings.create_socket()
+
+
+def test_udp_settings_network_interface_roundtrip() -> None:
+    settings = UdpSettings(Addr=("224.0.0.1", 4840), Adapter=("192.168.1.10", 4840))
+    address = settings.get_address()
+    assert address.NetworkInterface == "192.168.1.10"
+    assert str(address.Url) == "opc.udp://224.0.0.1:4840"
+    from_cfg = UdpSettings.from_cfg(
+        ua.PubSubConnectionDataType(
+            Address=ua.NetworkAddressUrlDataType(NetworkInterface="192.168.1.10", Url="opc.udp://224.0.0.1:4840")
+        )
+    )
+    assert from_cfg.Adapter == ("192.168.1.10", 4840)
+    empty = UdpSettings(Url="opc.udp://224.0.0.1:4840", Adapter=("", 4840))
+    assert empty.Adapter == (None, 4840)
 
 
 async def test_raw_dataset_status_is_status_code():
