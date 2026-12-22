@@ -57,8 +57,8 @@ class PubSubReceiver(Protocol):
     Receiver for Pubsub Messages
     """
 
-    async def got_uadp(self, msg: UadpNetworkMessage) -> None:
-        """Called when a msg is received"""
+    async def got_uadp(self, msg: UadpNetworkMessage, addr: tuple[str, int] | None = None) -> None:
+        """Called when a msg is received; addr is the sender address when known"""
         raise NotImplementedError
 
 
