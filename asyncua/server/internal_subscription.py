@@ -47,6 +47,7 @@ class InternalSubscription:
         publishing_enabled: bool = True,
         max_notifications_per_publish: int = 0,
         user_identity: UserIdentity | None = None,
+        priority: int = 0,
     ) -> None:
         """
         :param loop: Event loop instance
@@ -85,6 +86,20 @@ class InternalSubscription:
         self._publish_cycles_count = 0
         self._task: asyncio.Task[None] | None = None
         self._closing = False
+        self.priority = priority
+        self.modify_count = 0
+        self.enable_count = 0
+        self.disable_count = 0
+        self.republish_request_count = 0
+        self.transfer_request_count = 0
+        self.transferred_to_alt_client_count = 0
+        self.transferred_to_same_client_count = 0
+        self.publish_request_count = 0
+        self.datachange_notifications_count = 0
+        self.event_notifications_count = 0
+        self.late_publish_request_count = 0
+        self.discarded_message_count = 0
+        self.monitoring_queue_overflow_count = 0
 
     def __str__(self) -> str:
         return f"Subscription(id:{self.data.SubscriptionId})"
@@ -191,6 +206,7 @@ class InternalSubscription:
             requestdata = self.pub_request_callback(self.data.SubscriptionId)
             if requestdata is None:
                 self._publish_cycles_count += 1
+                self.late_publish_request_count += 1
                 return False
         while True:
             result = self._pop_publish_result()
@@ -227,6 +243,7 @@ class InternalSubscription:
             while len(self._not_acknowledged_results) > self._no_acks_limit:
                 oldest = next(iter(self._not_acknowledged_results))
                 self._not_acknowledged_results.pop(oldest)
+                self.discarded_message_count += 1
         result.MoreNotifications = self._publishing_enabled and bool(
             self._triggered_datachanges or self._triggered_events
         )
@@ -253,6 +270,7 @@ class InternalSubscription:
             notif = ua.DataChangeNotification()
             notif.MonitoredItems = items
             result.NotificationMessage.NotificationData.append(notif)
+        self.datachange_notifications_count += len(items)
         return len(items)
 
     def _pop_triggered_events(self, result: ua.PublishResult, limit: int | None = None) -> None:
@@ -261,6 +279,7 @@ class InternalSubscription:
             notif = ua.EventNotificationList()
             notif.Events = items
             result.NotificationMessage.NotificationData.append(notif)
+        self.event_notifications_count += len(items)
 
     def _pop_triggered_statuschanges(self, result: ua.PublishResult) -> None:
         """Append all enqueued status changes to the given `PublishResult` and clear the queue."""
@@ -283,9 +302,59 @@ class InternalSubscription:
         result = self._not_acknowledged_results.get(nb)
         if result:
             self.logger.info("re-publishing ack %s in subscription %s", nb, self)
+            self.republish_request_count += 1
             return result.NotificationMessage
         self.logger.info("Error request to re-published non existing ack %s in subscription %s", nb, self)
         raise ua.UaStatusCodeError(ua.StatusCodes.BadMessageNotAvailable)
+
+    def diagnostics_snapshot(self) -> ua.SubscriptionDiagnosticsDataType:
+        entry = ua.SubscriptionDiagnosticsDataType()
+        entry.SessionId = self.session_id
+        entry.SubscriptionId = self.data.SubscriptionId
+        entry.Priority = self.priority
+        entry.PublishingInterval = self.data.RevisedPublishingInterval
+        entry.MaxKeepAliveCount = self.data.RevisedMaxKeepAliveCount
+        entry.MaxLifetimeCount = self.data.RevisedLifetimeCount
+        entry.MaxNotificationsPerPublish = self.max_notifications_per_publish
+        entry.PublishingEnabled = self._publishing_enabled
+        entry.ModifyCount = self.modify_count
+        entry.EnableCount = self.enable_count
+        entry.DisableCount = self.disable_count
+        entry.RepublishRequestCount = self.republish_request_count
+        entry.RepublishMessageRequestCount = self.republish_request_count
+        entry.RepublishMessageCount = self.republish_request_count
+        entry.TransferRequestCount = self.transfer_request_count
+        entry.TransferredToAltClientCount = self.transferred_to_alt_client_count
+        entry.TransferredToSameClientCount = self.transferred_to_same_client_count
+        entry.PublishRequestCount = self.publish_request_count
+        entry.DataChangeNotificationsCount = self.datachange_notifications_count
+        entry.EventNotificationsCount = self.event_notifications_count
+        entry.NotificationsCount = self.datachange_notifications_count + self.event_notifications_count
+        entry.LatePublishRequestCount = self.late_publish_request_count
+        entry.CurrentKeepAliveCount = self._keep_alive_count
+        entry.CurrentLifetimeCount = self._publish_cycles_count
+        entry.UnacknowledgedMessageCount = len(self._not_acknowledged_results)
+        entry.DiscardedMessageCount = self.discarded_message_count
+        entry.MonitoredItemCount = self.monitored_item_srv.monitored_items_count
+        entry.DisabledMonitoredItemCount = self.monitored_item_srv.disabled_monitored_items_count
+        entry.MonitoringQueueOverflowCount = self.monitoring_queue_overflow_count
+        entry.NextSequenceNumber = self._notification_seq
+        return entry
+
+    def reset_diagnostics_counters(self) -> None:
+        self.modify_count = 0
+        self.enable_count = 0
+        self.disable_count = 0
+        self.republish_request_count = 0
+        self.transfer_request_count = 0
+        self.transferred_to_alt_client_count = 0
+        self.transferred_to_same_client_count = 0
+        self.publish_request_count = 0
+        self.datachange_notifications_count = 0
+        self.event_notifications_count = 0
+        self.late_publish_request_count = 0
+        self.discarded_message_count = 0
+        self.monitoring_queue_overflow_count = 0
 
     async def enqueue_datachange_event(self, mid: int, eventdata: ua.MonitoredItemNotification, maxsize: int) -> None:
         """
@@ -294,7 +363,9 @@ class InternalSubscription:
         :param eventdata: Monitored Item Notification
         :param maxsize: Max queue size (0: No limit)
         """
-        await self._enqueue_event(mid, eventdata, maxsize, self._triggered_datachanges)
+        discarded = await self._enqueue_event(mid, eventdata, maxsize, self._triggered_datachanges)
+        if discarded and maxsize > 1:
+            self.monitoring_queue_overflow_count += 1
 
     async def enqueue_event(self, mid: int, eventdata: ua.EventFieldList, maxsize: int) -> None:
         """
@@ -319,14 +390,17 @@ class InternalSubscription:
         eventdata: ua.MonitoredItemNotification | ua.EventFieldList,
         size: int,
         queue: dict[int, deque[Any]],
-    ) -> None:
+    ) -> bool:
         if mid not in queue:
             # New Monitored Item Id
             queue[mid] = deque([eventdata])
             await self._trigger_publish()
-            return
+            return False
+        discarded = False
         if size != 0:
             # Limit queue size
             if len(queue[mid]) >= size:
                 queue[mid].popleft()
+                discarded = True
         queue[mid].append(eventdata)
+        return discarded

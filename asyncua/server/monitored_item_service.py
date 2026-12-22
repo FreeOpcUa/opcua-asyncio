@@ -109,6 +109,14 @@ class MonitoredItemService:
     def __str__(self) -> str:
         return f"MonitoredItemService({self.isub.data.SubscriptionId})"
 
+    @property
+    def monitored_items_count(self) -> int:
+        return len(self._monitored_items)
+
+    @property
+    def disabled_monitored_items_count(self) -> int:
+        return sum(1 for mdata in self._monitored_items.values() if mdata.mode == ua.MonitoringMode.Disabled)
+
     def delete_all_monitored_items(self) -> None:
         self.delete_monitored_items(list(self._monitored_items))
 
