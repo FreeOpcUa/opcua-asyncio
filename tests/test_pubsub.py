@@ -1423,7 +1423,7 @@ async def test_failing_reader_group_does_not_block_other_reader_groups() -> None
     assert received == [msg]
 
 
-def test_uadp_writer_group_validates_keepalive_time() -> None:
+def test_uadp_writer_group_warns_on_keepalive_time(caplog: pytest.LogCaptureFixture) -> None:
     group = pubsub.WriterGroup.new_uadp(
         name=String("G"),
         writer_group_id=UInt16(1),
@@ -1431,17 +1431,17 @@ def test_uadp_writer_group_validates_keepalive_time() -> None:
         keep_alive_time=ua.Duration(5000),
     )
     assert group._cfg.KeepAliveTime == 5000
-    with pytest.raises(UaError, match="KeepAliveTime"):
-        pubsub.WriterGroup.new_uadp(
-            name=String("G"),
-            writer_group_id=UInt16(1),
-            publishing_interval=ua.Duration(1000),
-            keep_alive_time=ua.Duration(500),
-        )
-    pubsub.WriterGroup.new_uadp(name=String("G"), writer_group_id=UInt16(1), publishing_interval=ua.Duration(1000))
+    assert "KeepAliveTime" not in caplog.text
+    group = pubsub.WriterGroup.new_uadp(
+        name=String("G"),
+        writer_group_id=UInt16(1),
+        publishing_interval=ua.Duration(10000),
+    )
+    assert group._cfg.PublishingInterval == 10000
+    assert "exceeds KeepAliveTime" in caplog.text
 
 
-async def test_uadp_connection_start_rejects_invalid_keepalive() -> None:
+async def test_uadp_connection_start_warns_on_keepalive(caplog: pytest.LogCaptureFixture) -> None:
     cfg = ua.WriterGroupDataType(
         Name="G",
         PublishingInterval=ua.Duration(1000),
@@ -1450,8 +1450,11 @@ async def test_uadp_connection_start_rejects_invalid_keepalive() -> None:
     )
     group = pubsub.WriterGroup(cfg)
     con = PubSubConnection.udp_uadp(
-        "Invalid keepalive", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+        "Long publishing interval", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
     )
-    with pytest.raises(UaError, match="KeepAliveTime"):
-        await con.start()
-    assert con._transport is None
+    pubsub.PubSub.new(connections=[con])
+    await con.start()
+    try:
+        assert "exceeds KeepAliveTime" in caplog.text
+    finally:
+        await con.stop()
