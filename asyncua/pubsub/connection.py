@@ -292,9 +292,11 @@ class PubSubConnection(PubSubInformationModel):
             msg_cfg = group.get_msg_cfg()
             if isinstance(msg_cfg, JsonWriterGroupMessageDataType) != is_json:
                 raise UaError("WriterGroup message encoding does not match the connection transport")
-            WriterGroup._validate_keepalive(group._cfg.PublishingInterval, group._cfg.KeepAliveTime)
             if isinstance(msg_cfg, JsonWriterGroupMessageDataType):
+                WriterGroup._validate_keepalive(group._cfg.PublishingInterval, group._cfg.KeepAliveTime)
                 WriterGroup._validate_qos_override(group._writer)
+            else:
+                WriterGroup._warn_keepalive(group._cfg.PublishingInterval, group._cfg.KeepAliveTime)
         for reader_group in self._reader_groups:
             for reader in reader_group._reader:
                 message_settings = reader._cfg.MessageSettings
