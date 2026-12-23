@@ -22,6 +22,7 @@ from asyncua.pubsub.uadp import (
     MessageHeaderFlags,
     UadpChunk,
     UadpDataSetDataValue,
+    UadpDataSetKeepAlive,
     UadpDataSetMessageHeader,
     UadpDataSetRaw,
     UadpDataSetVariant,
@@ -1274,3 +1275,183 @@ def test_dataset_meta_remove_field():
     meta.remove_field("Removed")
     assert meta.get_field("Removed") is None
     assert [f.Name for f in meta.get_config().Fields] == ["Kept"]
+
+
+def test_uadp_keepalive_message_roundtrip() -> None:
+    msg = UadpNetworkMessage(
+        UadpHeader(UInt16(16)),
+        GroupHeader=UadpGroupHeader(UInt16(2), NetworkMessageNo=UInt16(3), SequenceNo=UInt16(5)),
+        DataSetPayloadHeader=[UInt16(5)],
+        Payload=[UadpDataSetKeepAlive(UadpDataSetMessageHeader(SequenceNo=UInt16(7)))],
+    )
+    decoded = UadpNetworkMessage.from_binary(Buffer(msg.to_binary()))
+    assert isinstance(decoded.Payload, list)
+    assert len(decoded.Payload) == 1
+    keepalive = decoded.Payload[0]
+    assert isinstance(keepalive, UadpDataSetKeepAlive)
+    assert keepalive.Header.SequenceNo == UInt16(7)
+
+
+async def test_uadp_reader_accepts_keepalive_without_updating_data() -> None:
+    received: list[list[pubsub.DataSetValue]] = []
+
+    class RecordingSubscribed:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            received.append(fields)
+
+        async def on_state_change(self, meta: DataSetMeta, state: ua.PubSubState) -> None:
+            pass
+
+    reader = DataSetReader.new(
+        Variant.from_python(UInt16(1)),
+        UInt16(0),
+        UInt16(1),
+        enabled=True,
+        subscribed=RecordingSubscribed(),
+    )
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        assert reader.timeout_ev is not None
+        await reader.handle_dataset(UadpDataSetKeepAlive(UadpDataSetMessageHeader(SequenceNo=UInt16(1))))
+        assert not received
+        assert reader.timeout_ev.is_set()
+    finally:
+        await reader.stop()
+
+
+async def test_uadp_reader_recovers_from_message_timeout_on_keepalive() -> None:
+    timed_out = asyncio.Event()
+    recovered = asyncio.Event()
+
+    class StateObserver:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            pass
+
+        async def on_state_change(self, meta: DataSetMeta, state: ua.PubSubState) -> None:
+            if state == ua.PubSubState.Error:
+                timed_out.set()
+            elif state == ua.PubSubState.Operational:
+                recovered.set()
+
+    reader = DataSetReader.new(
+        Variant.from_python(UInt16(1)),
+        UInt16(0),
+        UInt16(1),
+        enabled=True,
+        subscribed=StateObserver(),
+    )
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        await asyncio.wait_for(timed_out.wait(), 1)
+        assert await reader.get_state() == ua.PubSubState.Error
+        recovered.clear()
+        await reader.handle_dataset(UadpDataSetKeepAlive(UadpDataSetMessageHeader(SequenceNo=UInt16(1))))
+        await asyncio.wait_for(recovered.wait(), 1)
+        assert await reader.get_state() == ua.PubSubState.Operational
+    finally:
+        await reader.stop()
+
+
+async def test_failing_reader_does_not_block_other_readers() -> None:
+    meta = DataSetMeta.Create("Isolated", dataset_fields=[pubsub.DataSetField.CreateScalar("Value", VariantType.Int32)])
+
+    class FailingSubscribed:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            raise RuntimeError("handler failed")
+
+    received: list[list[pubsub.DataSetValue]] = []
+
+    class RecordingSubscribed:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            received.append(fields)
+
+    group = ReaderGroup.new(
+        name="Isolated readers",
+        reader=[
+            DataSetReader.new(
+                Variant.from_python(UInt16(1)),
+                UInt16(0),
+                UInt16(5),
+                meta=meta,
+                enabled=True,
+                subscribed=FailingSubscribed(),
+            ),
+            DataSetReader.new(
+                Variant.from_python(UInt16(1)),
+                UInt16(0),
+                UInt16(5),
+                meta=meta,
+                enabled=True,
+                subscribed=RecordingSubscribed(),
+            ),
+        ],
+        enable=True,
+    )
+    msg = UadpNetworkMessage(
+        UadpHeader(UInt16(1)),
+        DataSetPayloadHeader=[UInt16(5)],
+        Payload=[UadpDataSetVariant(UadpDataSetMessageHeader(), [Variant.from_python(42)])],
+    )
+    await group.handle_msg(msg)
+    assert len(received) == 1
+
+
+async def test_failing_reader_group_does_not_block_other_reader_groups() -> None:
+    con = _udp_connection("Isolated reader groups")
+
+    class FailingReaderGroup:
+        async def handle_msg(self, msg: UadpNetworkMessage) -> None:
+            raise RuntimeError("group failed")
+
+        def get_name(self) -> String | None:
+            return "Failing"
+
+    received: list[UadpNetworkMessage] = []
+
+    class RecordingReaderGroup:
+        async def handle_msg(self, msg: UadpNetworkMessage) -> None:
+            received.append(msg)
+
+        def get_name(self) -> String | None:
+            return "Recording"
+
+    con._reader_groups = [FailingReaderGroup(), RecordingReaderGroup()]
+    msg = _get_test_msg()
+    await con.got_uadp(msg)
+    assert received == [msg]
+
+
+def test_uadp_writer_group_validates_keepalive_time() -> None:
+    group = pubsub.WriterGroup.new_uadp(
+        name=String("G"),
+        writer_group_id=UInt16(1),
+        publishing_interval=ua.Duration(1000),
+        keep_alive_time=ua.Duration(5000),
+    )
+    assert group._cfg.KeepAliveTime == 5000
+    with pytest.raises(UaError, match="KeepAliveTime"):
+        pubsub.WriterGroup.new_uadp(
+            name=String("G"),
+            writer_group_id=UInt16(1),
+            publishing_interval=ua.Duration(1000),
+            keep_alive_time=ua.Duration(500),
+        )
+    pubsub.WriterGroup.new_uadp(name=String("G"), writer_group_id=UInt16(1), publishing_interval=ua.Duration(1000))
+
+
+async def test_uadp_connection_start_rejects_invalid_keepalive() -> None:
+    cfg = ua.WriterGroupDataType(
+        Name="G",
+        PublishingInterval=ua.Duration(1000),
+        KeepAliveTime=ua.Duration(500),
+        MessageSettings=ua.UadpWriterGroupMessageDataType(),
+    )
+    group = pubsub.WriterGroup(cfg)
+    con = PubSubConnection.udp_uadp(
+        "Invalid keepalive", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+    )
+    with pytest.raises(UaError, match="KeepAliveTime"):
+        await con.start()
+    assert con._transport is None
