@@ -1,9 +1,11 @@
-"""Tests for the ServerDiagnostics counters (OPC UA Part 5, section 6.3.3 and 12.9)."""
+"""Tests for the ServerDiagnostics counters (OPC UA Part 5, sections 6.3.3, 6.3.4, 12.9, 12.11, 12.12 and 12.15)."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import fields
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -11,12 +13,23 @@ import pytest
 
 from asyncua import Client, Server, ua
 from asyncua.common.subscription import DataChangeEvent
-from asyncua.server.server_diagnostics import ServerDiagnostics, SessionCloseReason
+from asyncua.common.utils import Buffer
+from asyncua.crypto.permission_rules import User
+from asyncua.server.internal_session import ChannelSecurity
+from asyncua.server.server_diagnostics import _SERVICE_FIELD_BY_TYPEID, ServerDiagnostics, SessionCloseReason
+from asyncua.ua.ua_binary import variant_from_binary, variant_to_binary
 
 from .conftest import find_free_port
 
 _SUMMARY_NODE = ua.NodeId(ua.ObjectIds.Server_ServerDiagnostics_ServerDiagnosticsSummary)
 _ENABLED_FLAG_NODE = ua.NodeId(ua.ObjectIds.Server_ServerDiagnostics_EnabledFlag)
+_SESSION_ARRAY_NODE = ua.NodeId(
+    ua.ObjectIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionDiagnosticsArray
+)
+_SECURITY_ARRAY_NODE = ua.NodeId(
+    ua.ObjectIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionSecurityDiagnosticsArray
+)
+_SUBSCRIPTION_ARRAY_NODE = ua.NodeId(ua.ObjectIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray)
 _SUMMARY_FIELDS = (
     "ServerViewCount",
     "CurrentSessionCount",
@@ -351,8 +364,234 @@ async def test_datachange_notification_on_summary_child() -> None:
         await srv.stop()
 
 
+async def test_session_diagnostics_array_counters() -> None:
+    port = find_free_port()
+    srv = await _start_server(port, enable_diagnostics=True)
+    ns = await srv.register_namespace("http://example.org/diagnostics-test/")
+    server_var = await srv.get_node(ua.NodeId(ua.ObjectIds.ObjectsFolder)).add_variable(
+        ns, "DiagTestVar", 0, ua.VariantType.Int32
+    )
+    await server_var.set_writable(True)
+    client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
+    client.server_uri = f"opc.tcp://127.0.0.1:{port}"
+    client.set_locale(["en-US"])
+    requested_timeout = client.session_timeout
+    started = datetime.now(UTC)
+    try:
+        await client.connect()
+        client_var = client.get_node(server_var.nodeid)
+        await client_var.read_value()
+        await client_var.write_value(42, ua.VariantType.Int32)
+        sub = await client.create_subscription(1000)
+        await sub.subscribe_data_change(client_var)
+
+        async def counters_updated() -> bool:
+            value = await srv.get_node(_SESSION_ARRAY_NODE).read_value()
+            if not isinstance(value, list) or len(value) != 1:
+                return False
+            entry = value[0]
+            return (
+                entry.ReadCount.TotalCount >= 1
+                and entry.WriteCount.TotalCount >= 1
+                and entry.CreateMonitoredItemsCount.TotalCount >= 1
+            )
+
+        await _wait_until(counters_updated)
+        value = await srv.get_node(_SESSION_ARRAY_NODE).read_value()
+        assert isinstance(value, list) and len(value) == 1
+        entry = value[0]
+        assert isinstance(entry, ua.SessionDiagnosticsDataType)
+        assert entry.SessionName == f"{client.description} Session1"
+        assert entry.ClientDescription.ApplicationUri == client.application_uri
+        assert entry.ServerUri == client.server_uri
+        assert entry.EndpointUrl is not None
+        assert entry.LocaleIds == ["en-US"]
+        assert entry.ActualSessionTimeout == requested_timeout
+        assert entry.MaxResponseMessageSize > 0
+        assert entry.ClientConnectionTime >= started
+        assert entry.ClientLastContactTime >= started
+        assert entry.CurrentSubscriptionsCount == 1
+        assert entry.CurrentMonitoredItemsCount == 1
+        assert entry.ReadCount.TotalCount >= 1
+        assert entry.WriteCount.TotalCount == 1
+        assert entry.CreateSubscriptionCount.TotalCount == 1
+        assert entry.CreateMonitoredItemsCount.TotalCount == 1
+        assert entry.TotalRequestCount.TotalCount >= 4
+        assert entry.TotalRequestCount.ErrorCount == 0
+        assert entry.UnauthorizedRequestCount == 0
+        sessions = srv.iserver.diagnostics._sessions
+        assert len(sessions) == 1
+        assert entry.SessionId == next(iter(sessions))
+
+        wire_value = await client.get_node(_SESSION_ARRAY_NODE).read_value()
+        assert isinstance(wire_value, list) and len(wire_value) == 1
+        wire_entry = wire_value[0]
+        assert isinstance(wire_entry, ua.SessionDiagnosticsDataType)
+        assert wire_entry.SessionId == entry.SessionId
+        assert wire_entry.SessionName == entry.SessionName
+    finally:
+        await client.disconnect()
+        await srv.stop()
+
+
+async def test_session_diagnostics_array_entry_lifecycle() -> None:
+    port = find_free_port()
+    srv = await _start_server(port, enable_diagnostics=True)
+    client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
+    try:
+        await client.connect()
+
+        async def one_entry() -> bool:
+            value = await srv.get_node(_SESSION_ARRAY_NODE).read_value()
+            return isinstance(value, list) and len(value) == 1
+
+        await _wait_until(one_entry)
+        value = await srv.get_node(_SESSION_ARRAY_NODE).read_value()
+        assert isinstance(value, list) and len(value) == 1
+        sessions = srv.iserver.diagnostics._sessions
+        assert len(sessions) == 1
+        assert value[0].SessionId == next(iter(sessions))
+        await client.disconnect()
+
+        async def no_entries() -> bool:
+            value = await srv.get_node(_SESSION_ARRAY_NODE).read_value()
+            return isinstance(value, list) and len(value) == 0
+
+        await _wait_until(no_entries)
+    finally:
+        await srv.stop()
+
+
+async def test_unauthorized_request_count_on_rejected_activation() -> None:
+    port = find_free_port()
+    srv = await _start_server(port, enable_diagnostics=True)
+    srv.iserver.set_user_manager(_DenyAllUserManager())
+    client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
+    try:
+        await client.connect_socket()
+        await client.send_hello()
+        await client.open_secure_channel()
+        await client.create_session()
+        with pytest.raises(ua.uaerrors.BadUserAccessDenied):
+            await client.activate_session()
+        sessions = srv.iserver.diagnostics._sessions
+        assert len(sessions) == 1
+        session = next(iter(sessions.values()))
+        assert session.unauthorized_request_count == 1
+        assert session.service_counters["TotalRequestCount"].ErrorCount == 1
+        assert session.service_counters["TotalRequestCount"].TotalCount >= 1
+        assert "ActivateSessionCount" not in session.service_counters
+        client.disconnect_socket()
+    finally:
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+        await srv.stop()
+
+
+async def test_session_security_diagnostics_array() -> None:
+    port = find_free_port()
+    srv = await _start_server(port, enable_diagnostics=True)
+    client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
+    client.server_uri = f"opc.tcp://127.0.0.1:{port}"
+    client.set_user("alice")
+    try:
+        await client.connect()
+
+        async def entry_available() -> bool:
+            value = await srv.get_node(_SECURITY_ARRAY_NODE).read_value()
+            return isinstance(value, list) and len(value) == 1
+
+        await _wait_until(entry_available)
+        value = await srv.get_node(_SECURITY_ARRAY_NODE).read_value()
+        assert isinstance(value, list) and len(value) == 1
+        entry = value[0]
+        assert isinstance(entry, ua.SessionSecurityDiagnosticsDataType)
+        assert entry.ClientUserIdOfSession == "alice"
+        assert entry.ClientUserIdHistory == ["alice"]
+        assert entry.AuthenticationMechanism == "UserName"
+        assert entry.Encoding == "UA Binary"
+        assert entry.TransportProtocol == "opc.tcp"
+        assert entry.SecurityMode == ua.MessageSecurityMode.None_
+        assert entry.SecurityPolicyUri == "http://opcfoundation.org/UA/SecurityPolicy#None"
+        assert entry.ClientCertificate is None
+    finally:
+        await client.disconnect()
+        await srv.stop()
+
+
+async def test_subscription_diagnostics_array() -> None:
+    port = find_free_port()
+    srv = await _start_server(port, enable_diagnostics=True)
+    ns = await srv.register_namespace("http://example.org/diagnostics-test/")
+    server_var = await srv.get_node(ua.NodeId(ua.ObjectIds.ObjectsFolder)).add_variable(
+        ns, "DiagSubVar", 0, ua.VariantType.Int32
+    )
+    await server_var.set_writable(True)
+    client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
+    client.server_uri = f"opc.tcp://127.0.0.1:{port}"
+    client.set_locale(["en-US"])
+    try:
+        await client.connect()
+        client_var = client.get_node(server_var.nodeid)
+        sub = await client.create_subscription(1000)
+        await sub.subscribe_data_change(client_var)
+
+        async def notifications_published() -> bool:
+            value = await srv.get_node(_SUBSCRIPTION_ARRAY_NODE).read_value()
+            if not isinstance(value, list) or len(value) != 1:
+                return False
+            entry = value[0]
+            return entry.DataChangeNotificationsCount >= 1 and entry.PublishRequestCount >= 1
+
+        await client_var.write_value(42, ua.VariantType.Int32)
+        await _wait_until(notifications_published)
+        value = await srv.get_node(_SUBSCRIPTION_ARRAY_NODE).read_value()
+        assert isinstance(value, list) and len(value) == 1
+        entry = value[0]
+        assert isinstance(entry, ua.SubscriptionDiagnosticsDataType)
+        assert entry.PublishingInterval == 1000
+        assert entry.PublishingEnabled is True
+        assert entry.Priority == 0
+        assert entry.MaxKeepAliveCount > 0
+        assert entry.MaxLifetimeCount > 0
+        assert entry.MaxNotificationsPerPublish == 10000
+        assert entry.MonitoredItemCount == 1
+        assert entry.DisabledMonitoredItemCount == 0
+        assert entry.DataChangeNotificationsCount >= 1
+        assert entry.NotificationsCount >= 1
+        assert entry.PublishRequestCount >= 1
+        assert entry.NextSequenceNumber >= 2
+    finally:
+        await client.disconnect()
+        await srv.stop()
+
+
 def _fake_session(session_id: int) -> Any:
-    return SimpleNamespace(session_id=ua.NodeId(session_id))
+    session = SimpleNamespace(session_id=ua.NodeId(session_id))
+    session.session_name = f"session-{session_id}"
+    session.client_description = ua.ApplicationDescription()
+    session.server_uri = "opc.tcp://server"
+    session.endpoint_url = "opc.tcp://server"
+    session.locale_ids = []
+    session.requested_session_timeout = 60000.0
+    session.max_response_message_size = 1234
+    session.connection_time = datetime.now(UTC)
+    session.last_contact = session.connection_time
+    session.service_counters = {}
+    session.unauthorized_request_count = 0
+    session.channel_owner = None
+    session.user = User()
+    session.user_identity = None
+    session.client_user_id_of_session = None
+    session.client_user_id_history = []
+    session.channel_security = None
+    return session
+
+
+def _noop() -> None:
+    pass
 
 
 def _fake_subscription_service() -> Any:
@@ -363,6 +602,7 @@ def _fake_subscription(interval: float) -> Any:
     sub = SimpleNamespace()
     sub.data = ua.CreateSubscriptionResult()
     sub.data.RevisedPublishingInterval = interval
+    sub.reset_diagnostics_counters = _noop
     return sub
 
 
@@ -487,8 +727,280 @@ def test_node_values_cover_summary_and_children() -> None:
     diag = ServerDiagnostics(service)
     summary = diag.snapshot()
     values = diag.node_values(summary)
-    assert len(values) == 13
+    assert len(values) == 16
     assert _SUMMARY_NODE in values
     for field in _SUMMARY_FIELDS:
         assert _child_node(field) in values, field
         assert values[_child_node(field)].VariantType == ua.VariantType.UInt32
+    for array_node in (_SESSION_ARRAY_NODE, _SECURITY_ARRAY_NODE, _SUBSCRIPTION_ARRAY_NODE):
+        array_variant = values[array_node]
+        assert array_variant.VariantType == ua.VariantType.ExtensionObject
+        assert array_variant.is_array
+        assert array_variant.Value == []
+
+
+def test_service_field_map_covers_all_service_counters() -> None:
+    defaults = ua.SessionDiagnosticsDataType()
+    expected = {
+        field.name
+        for field in fields(defaults)
+        if field.name.endswith("Count") and isinstance(getattr(defaults, field.name), ua.ServiceCounterDataType)
+    } - {"TotalRequestCount"}
+    assert len(expected) == 28
+    assert set(_SERVICE_FIELD_BY_TYPEID.values()) == expected
+
+
+def test_request_counters() -> None:
+    diag = ServerDiagnostics(_fake_subscription_service())
+    diag.on_enabled_flag_written(True)
+    session = _fake_session(1)
+    diag.on_session_created(session)
+    read_typeid = ua.NodeId(ua.ObjectIds.ReadRequest_Encoding_DefaultBinary)
+    write_typeid = ua.NodeId(ua.ObjectIds.WriteRequest_Encoding_DefaultBinary)
+    create_typeid = ua.NodeId(ua.ObjectIds.CreateSessionRequest_Encoding_DefaultBinary)
+    publish_typeid = ua.NodeId(ua.ObjectIds.PublishRequest_Encoding_DefaultBinary)
+    diag.on_request_processed(session, read_typeid, None)
+    diag.on_request_processed(session, read_typeid, None)
+    diag.on_request_processed(session, write_typeid, ua.StatusCode(ua.StatusCodes.BadInternalError))
+    diag.on_request_processed(session, create_typeid, None)
+    counters = session.service_counters
+    assert counters["TotalRequestCount"].TotalCount == 4
+    assert counters["TotalRequestCount"].ErrorCount == 1
+    assert counters["ReadCount"].TotalCount == 2
+    assert counters["ReadCount"].ErrorCount == 0
+    assert counters["WriteCount"].TotalCount == 1
+    assert counters["WriteCount"].ErrorCount == 1
+    assert "CreateSessionCount" not in counters
+    assert session.unauthorized_request_count == 0
+    diag.on_request_processed(session, publish_typeid, ua.StatusCode(ua.StatusCodes.BadUserAccessDenied))
+    assert session.unauthorized_request_count == 1
+    assert counters["PublishCount"].TotalCount == 1
+    assert counters["PublishCount"].ErrorCount == 1
+    assert counters["TotalRequestCount"].TotalCount == 5
+    foreign_typeid = ua.NodeId(ua.ObjectIds.ReadRequest_Encoding_DefaultBinary, 1)
+    diag.on_request_processed(session, foreign_typeid, None)
+    assert counters["TotalRequestCount"].TotalCount == 6
+    assert counters["ReadCount"].TotalCount == 2
+    entry = diag.session_snapshot(session)
+    assert entry.TotalRequestCount.TotalCount == 6
+    assert entry.TotalRequestCount.ErrorCount == 2
+    assert entry.ReadCount.TotalCount == 2
+    assert entry.WriteCount.ErrorCount == 1
+    assert entry.UnauthorizedRequestCount == 1
+
+
+def test_request_counters_not_collected_when_disabled() -> None:
+    diag = ServerDiagnostics(_fake_subscription_service())
+    session = _fake_session(1)
+    diag.on_session_created(session)
+    read_typeid = ua.NodeId(ua.ObjectIds.ReadRequest_Encoding_DefaultBinary)
+    diag.on_request_processed(session, read_typeid, None)
+    diag.on_request_processed(session, read_typeid, ua.StatusCode(ua.StatusCodes.BadUserAccessDenied))
+    assert session.service_counters == {}
+    assert session.unauthorized_request_count == 0
+
+
+def test_reset_clears_session_counters() -> None:
+    diag = ServerDiagnostics(_fake_subscription_service())
+    session = _fake_session(1)
+    diag.on_session_created(session)
+    diag.on_enabled_flag_written(True)
+    read_typeid = ua.NodeId(ua.ObjectIds.ReadRequest_Encoding_DefaultBinary)
+    diag.on_request_processed(session, read_typeid, None)
+    diag.on_request_processed(session, read_typeid, ua.StatusCode(ua.StatusCodes.BadUserAccessDenied))
+    assert session.service_counters["ReadCount"].TotalCount == 2
+    assert session.unauthorized_request_count == 1
+    diag.on_enabled_flag_written(True)
+    assert session.service_counters == {}
+    assert session.unauthorized_request_count == 0
+    diag.on_request_processed(session, read_typeid, None)
+    assert session.service_counters["ReadCount"].TotalCount == 1
+
+
+def test_session_snapshot_fields() -> None:
+    service = _fake_subscription_service()
+    diag = ServerDiagnostics(service)
+    diag.on_enabled_flag_written(True)
+    session = _fake_session(1)
+    diag.on_session_created(session)
+    sub = _fake_subscription(1000)
+    sub.session_id = session.session_id
+    sub.monitored_item_srv = SimpleNamespace(monitored_items_count=2)
+    service.subscriptions[10] = sub
+    foreign = _fake_subscription(2000)
+    foreign.session_id = ua.NodeId(99)
+    foreign.monitored_item_srv = SimpleNamespace(monitored_items_count=7)
+    service.subscriptions[11] = foreign
+    session.channel_owner = SimpleNamespace(_publish_requests=[object(), object()])
+    read_typeid = ua.NodeId(ua.ObjectIds.ReadRequest_Encoding_DefaultBinary)
+    diag.on_request_processed(session, read_typeid, None)
+    entry = diag.session_snapshot(session)
+    assert entry.SessionId == session.session_id
+    assert entry.SessionName == "session-1"
+    assert entry.ServerUri == "opc.tcp://server"
+    assert entry.EndpointUrl == "opc.tcp://server"
+    assert entry.ActualSessionTimeout == 60000.0
+    assert entry.MaxResponseMessageSize == 1234
+    assert entry.ClientConnectionTime == session.connection_time
+    assert entry.ClientLastContactTime == session.last_contact
+    assert entry.CurrentSubscriptionsCount == 1
+    assert entry.CurrentMonitoredItemsCount == 2
+    assert entry.CurrentPublishRequestsInQueue == 2
+    assert entry.ReadCount.TotalCount == 1
+    assert entry.UnauthorizedRequestCount == 0
+    entry.ReadCount.TotalCount = 99
+    assert session.service_counters["ReadCount"].TotalCount == 1
+
+
+def test_session_security_snapshot_fields() -> None:
+    diag = ServerDiagnostics(_fake_subscription_service())
+    session = _fake_session(1)
+    session.user = User(name="alice")
+    session.user_identity = ("UserName", "alice")
+    session.client_user_id_of_session = "alice"
+    session.client_user_id_history = ["alice"]
+    session.endpoint_url = "opc.tcp://server:4840/ua"
+    session.channel_security = ChannelSecurity(
+        b"cert-der",
+        "http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256",
+        ua.MessageSecurityMode.SignAndEncrypt,
+    )
+    entry = diag.session_security_snapshot(session)
+    assert entry.SessionId == session.session_id
+    assert entry.ClientUserIdOfSession == "alice"
+    assert entry.ClientUserIdHistory == ["alice"]
+    entry.ClientUserIdHistory.append("bob")
+    assert session.client_user_id_history == ["alice"]
+    assert entry.AuthenticationMechanism == "UserName"
+    assert entry.Encoding == "UA Binary"
+    assert entry.TransportProtocol == "opc.tcp"
+    assert entry.SecurityMode == ua.MessageSecurityMode.SignAndEncrypt
+    assert entry.SecurityPolicyUri == "http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256"
+    assert entry.ClientCertificate == b"cert-der"
+
+    anonymous = _fake_session(2)
+    entry = diag.session_security_snapshot(anonymous)
+    assert entry.ClientUserIdOfSession is None
+    assert entry.ClientUserIdHistory == []
+    assert entry.AuthenticationMechanism is None
+    assert entry.Encoding == "UA Binary"
+    assert entry.TransportProtocol == "opc.tcp"
+    assert entry.SecurityMode == ua.MessageSecurityMode.Invalid
+    assert entry.SecurityPolicyUri is None
+    assert entry.ClientCertificate is None
+
+
+def test_session_diagnostics_array_encoding_roundtrip() -> None:
+    diag = ServerDiagnostics(_fake_subscription_service())
+    diag.on_enabled_flag_written(True)
+    session = _fake_session(1)
+    diag.on_session_created(session)
+    session.service_counters["ReadCount"] = ua.ServiceCounterDataType(3, 1)
+    values = diag.node_values(diag.snapshot())
+    variant = values[_SESSION_ARRAY_NODE]
+    assert variant.VariantType == ua.VariantType.ExtensionObject
+    assert variant.is_array
+    decoded = variant_from_binary(Buffer(variant_to_binary(variant)))
+    assert decoded.is_array
+    assert len(decoded.Value) == 1
+    assert decoded.Value[0] == diag.session_snapshot(session)
+
+    empty_diag = ServerDiagnostics(_fake_subscription_service())
+    empty_variant = empty_diag.node_values(empty_diag.snapshot())[_SESSION_ARRAY_NODE]
+    assert empty_variant.Value == []
+    decoded_empty = variant_from_binary(Buffer(variant_to_binary(empty_variant)))
+    assert decoded_empty.is_array
+    assert decoded_empty.Value == []
+
+
+def test_session_security_diagnostics_array_encoding_roundtrip() -> None:
+    diag = ServerDiagnostics(_fake_subscription_service())
+    session = _fake_session(1)
+    diag.on_session_created(session)
+    session.user_identity = ("X509", b"cert")
+    session.client_user_id_of_session = "alice"
+    session.client_user_id_history = ["alice", "bob"]
+    session.channel_security = ChannelSecurity(
+        b"cert-der",
+        "http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256",
+        ua.MessageSecurityMode.Sign,
+    )
+    values = diag.node_values(diag.snapshot())
+    variant = values[_SECURITY_ARRAY_NODE]
+    assert variant.VariantType == ua.VariantType.ExtensionObject
+    assert variant.is_array
+    decoded = variant_from_binary(Buffer(variant_to_binary(variant)))
+    assert decoded.is_array
+    assert len(decoded.Value) == 1
+    assert decoded.Value[0] == diag.session_security_snapshot(session)
+    assert decoded.Value[0].ClientCertificate == b"cert-der"
+
+
+def test_subscription_diagnostics_snapshot_mapping() -> None:
+    from asyncua.server.address_space import AddressSpace
+    from asyncua.server.internal_subscription import InternalSubscription
+
+    async def _callback(*args: Any, **kwargs: Any) -> None:
+        pass
+
+    data = ua.CreateSubscriptionResult()
+    data.SubscriptionId = 42
+    data.RevisedPublishingInterval = 500.0
+    data.RevisedMaxKeepAliveCount = 20
+    data.RevisedLifetimeCount = 100
+    sub = InternalSubscription(data, AddressSpace(), _callback, ua.NodeId(7), priority=3)
+    sub.modify_count = 1
+    sub.enable_count = 2
+    sub.disable_count = 1
+    sub.republish_request_count = 4
+    sub.transfer_request_count = 5
+    sub.transferred_to_same_client_count = 5
+    sub.publish_request_count = 6
+    sub.datachange_notifications_count = 7
+    sub.event_notifications_count = 8
+    sub.late_publish_request_count = 9
+    sub.discarded_message_count = 10
+    sub.monitoring_queue_overflow_count = 11
+    sub._keep_alive_count = 12
+    sub._publish_cycles_count = 13
+
+    service = _fake_subscription_service()
+    service.subscriptions[42] = sub
+    diag = ServerDiagnostics(service)
+    variant = diag.node_values(diag.snapshot())[_SUBSCRIPTION_ARRAY_NODE]
+    decoded = variant_from_binary(Buffer(variant_to_binary(variant)))
+    assert decoded.is_array
+    assert len(decoded.Value) == 1
+    entry = decoded.Value[0]
+    assert isinstance(entry, ua.SubscriptionDiagnosticsDataType)
+    assert entry.SessionId == ua.NodeId(7)
+    assert entry.SubscriptionId == 42
+    assert entry.Priority == 3
+    assert entry.PublishingInterval == 500.0
+    assert entry.MaxKeepAliveCount == 20
+    assert entry.MaxLifetimeCount == 100
+    assert entry.MaxNotificationsPerPublish == 0
+    assert entry.PublishingEnabled is True
+    assert entry.ModifyCount == 1
+    assert entry.EnableCount == 2
+    assert entry.DisableCount == 1
+    assert entry.RepublishRequestCount == 4
+    assert entry.RepublishMessageRequestCount == 4
+    assert entry.RepublishMessageCount == 4
+    assert entry.TransferRequestCount == 5
+    assert entry.TransferredToAltClientCount == 0
+    assert entry.TransferredToSameClientCount == 5
+    assert entry.PublishRequestCount == 6
+    assert entry.DataChangeNotificationsCount == 7
+    assert entry.EventNotificationsCount == 8
+    assert entry.NotificationsCount == 15
+    assert entry.LatePublishRequestCount == 9
+    assert entry.CurrentKeepAliveCount == 12
+    assert entry.CurrentLifetimeCount == 13
+    assert entry.UnacknowledgedMessageCount == 0
+    assert entry.DiscardedMessageCount == 10
+    assert entry.MonitoredItemCount == 0
+    assert entry.DisabledMonitoredItemCount == 0
+    assert entry.MonitoringQueueOverflowCount == 11
+    assert entry.NextSequenceNumber == 1
+    assert entry.EventQueueOverflowCount == 0
