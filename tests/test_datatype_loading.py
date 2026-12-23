@@ -129,7 +129,8 @@ async def test_two_clients_share_loaded_datatypes(datatype_server: tuple[Server,
 
 
 def live_classes(name: str) -> int:
-    gc.collect()
+    for _ in range(3):
+        gc.collect()
     return sum(isinstance(obj, type) and obj.__name__ == name for obj in gc.get_objects())
 
 
