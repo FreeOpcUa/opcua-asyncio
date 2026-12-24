@@ -8,7 +8,7 @@ import pytest
 from pytz import timezone
 
 from asyncua import Client, Node, XmlExporter, new_enum, new_struct, new_struct_field, ua, uamethod
-from asyncua.common.structures104 import new_enum_field, new_enum_with_id
+from asyncua.common.structures104 import new_enum_field, new_enum_with_id, new_struct_with_id
 from asyncua.ua import uaerrors
 
 _logger = logging.getLogger("asyncua.common.xmlimporter")
@@ -831,6 +831,58 @@ async def test_xml_var_with_abstract_datatype(opc, tmpdir, datatype, value):
     )
     await _test_xml_var_type(opc, tmpdir, o, "abstract_datatype")
     await opc.opc.delete_nodes([o])
+
+
+@pytest.mark.parametrize(
+    "datatype, value",
+    [
+        (ua.ObjectIds.Duration, ua.Variant([1.5, 2.5], ua.VariantType.Double)),
+        (ua.ObjectIds.LocaleId, ua.Variant(["en", "fr"], ua.VariantType.String)),
+        (ua.ObjectIds.ApplicationType, ua.Variant([0, 1], ua.VariantType.Int32)),
+        (ua.ObjectIds.AttributeWriteMask, ua.Variant([1, 2], ua.VariantType.UInt32)),
+    ],
+)
+async def test_xml_array_with_derived_datatype(opc: Any, tmpdir: Any, datatype: int, value: ua.Variant) -> None:
+    idx = await opc.opc.register_namespace("http://examples.freeopcua.github.io/derived_array")
+    o = await opc.opc.nodes.objects.add_variable_with_id(
+        ua.NodeId(NamespaceIndex=idx), ua.QualifiedName("derived_array", idx), value, datatype=ua.NodeId(datatype)
+    )
+    await _test_xml_var_type(opc, tmpdir, o, "derived_array")
+    await opc.opc.delete_nodes([o])
+
+
+async def test_xml_array_with_string_datatype_nodeid(opc: Any, tmpdir: Any) -> None:
+    idx = await opc.opc.register_namespace("http://examples.freeopcua.github.io/string_id_array")
+    dtype = await opc.opc.get_node(ua.NodeIds.Double).add_data_type_with_id(
+        ua.NodeId("|type|MyDouble", idx), ua.QualifiedName("MyDouble", idx)
+    )
+    o = await opc.opc.nodes.objects.add_variable_with_id(
+        ua.NodeId(NamespaceIndex=idx),
+        ua.QualifiedName("string_id_array", idx),
+        ua.Variant([1.5, 2.5], ua.VariantType.Double),
+        datatype=dtype.nodeid,
+    )
+    await _test_xml_var_type(opc, tmpdir, o, "string_id_array")
+    await opc.opc.delete_nodes([o, dtype])
+
+
+async def test_xml_struct_array_with_string_datatype_nodeid(opc: Any, tmpdir: Any, restore_ua_registry: Any) -> None:
+    idx = await opc.opc.register_namespace("http://examples.freeopcua.github.io/string_id_struct_array")
+    dtype, encodings = await new_struct_with_id(
+        opc.opc,
+        ua.NodeId("|type|MyStringIdStruct", idx),
+        ua.QualifiedName("MyStringIdStruct", idx),
+        [new_struct_field("MyInt", ua.NodeIds.Int32)],
+    )
+    await opc.opc.load_data_type_definitions()
+    o = await opc.opc.nodes.objects.add_variable_with_id(
+        ua.NodeId(NamespaceIndex=idx),
+        ua.QualifiedName("string_id_struct_array", idx),
+        ua.Variant.from_python([ua.MyStringIdStruct(MyInt=1), ua.MyStringIdStruct(MyInt=2)]),
+        datatype=dtype.nodeid,
+    )
+    await _test_xml_var_type(opc, tmpdir, o, "string_id_struct_array")
+    await opc.opc.delete_nodes([o, dtype, *encodings])
 
 
 async def test_xml_var_with_abstract_datatype_custom_struct(opc, tmpdir):
