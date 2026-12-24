@@ -89,6 +89,7 @@ Not implemented: WebSocket and HTTPS transports, the XML encoding, views, select
 
 The interoperability of the client and the server is tested against open62541, async-opcua and the Prosys
 simulation server in [interop-testing](https://github.com/FreeOpcUa/interop-testing).
+For a ready-made zero-hardware test environment, [ProtoForge](https://github.com/suoten/ProtoForge) simulates OPC UA servers (among 39 industrial protocols: Modbus, Siemens S7, IEC 104, DNP3, ...) with realistic value generation and fault injection - useful for exercising OPC UA clients without physical devices.
 
 Loading the standard address space is the slowest part of a server start. On small devices, pass a cache file to
 `Server.init(shelf_file=...)`: it is written on the first start and loaded on the following ones.
