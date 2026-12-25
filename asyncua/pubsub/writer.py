@@ -58,7 +58,7 @@ from ..ua.uatypes import (
     UInt32,
     VariantType,
 )
-from .dataset import PublishedDataItems, PublishedDataSet, PublishedEvents
+from .dataset import PublishedDataItems, PublishedDataSet, PublishedEvents, pack_raw_fields
 from .information_model import PubSubInformationModel
 from .json_message import (
     DATASET_DELTAFRAME,
@@ -286,8 +286,11 @@ class DataSetWriter(PubSubInformationModel):
             header.SequenceNo = UInt16(self._seq_no)
             self._seq_no = (self._seq_no + 1) % 0x10000
         if DataSetFieldContentMask.RawData in self._cfg.DataSetFieldContentMask:
-            raw, status, dt = await pds.get_source().get_raw()
-            ds: UadpDataSetMessage = UadpDataSetRaw(header, b"".join(raw))
+            values = await pds.get_source().get_value(True, False, False)
+            raw, status, valid = pack_raw_fields(pds.dataset._fields, values)
+            header.Valid = valid
+            ds: UadpDataSetMessage = UadpDataSetRaw(header, raw)
+            dt = DateTime.now(UTC)
         elif self._cfg.DataSetFieldContentMask == DataSetFieldContentMask(0):
             variants, status, dt = await pds.get_source().get_variant()
             ds = UadpDataSetVariant(header, variants)

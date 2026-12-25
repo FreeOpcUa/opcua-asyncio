@@ -19,6 +19,7 @@ from asyncua.pubsub.dataset import DataSetMeta, PublishedDataSet
 from asyncua.pubsub.reader import DataSetReader, ReaderGroup
 from asyncua.pubsub.uadp import (
     InformationType,
+    MessageDataSetFlags,
     MessageHeaderFlags,
     UadpChunk,
     UadpDataSetDataValue,
@@ -44,6 +45,7 @@ from asyncua.ua.uatypes import (
     DateTime,
     Int16,
     Int32,
+    Int64,
     NodeId,
     StatusCode,
     String,
@@ -756,6 +758,298 @@ def test_dataset_add_array_declares_a_one_dimensional_field() -> None:
     assert dataset.get_config().Fields[0].ValueRank == 1
 
 
+class _FieldCapture:
+    def __init__(self) -> None:
+        self.fields: list[pubsub.DataSetValue] = []
+
+    async def on_dataset_received(self, meta: pubsub.DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+        self.fields = fields
+
+    async def on_state_change(self, meta: pubsub.DataSetMeta, state: ua.PubSubState) -> None:
+        pass
+
+
+async def test_variant_encoding_carries_field_status() -> None:
+    dataset = DataSetMeta.Create(String("Field statuses"))
+    dataset.add_scalar(String("Good"), VariantType.Int32)
+    dataset.add_scalar(String("Uncertain"), VariantType.Int64)
+    dataset.add_scalar(String("Bad"), VariantType.Int32)
+    pds = pubsub.PublishedDataSet.Create(String("Field statuses"), dataset)
+    pds.get_source().datasources["Field statuses"] = {
+        "Good": DataValue(Variant.from_python(Int32(42))),
+        "Uncertain": DataValue(
+            Variant.from_python(Int64(7)), StatusCode(UInt32(StatusCodes.UncertainSensorNotAccurate))
+        ),
+        "Bad": DataValue(None, StatusCode(UInt32(StatusCodes.BadNodeIdUnknown))),
+    }
+    writer = DataSetWriter.new_uadp(String("Status writer"), String("Field statuses"), UInt16(1))
+
+    msg = await writer.generate_uadp_dataset(pds)
+
+    assert isinstance(msg, UadpDataSetVariant)
+    good, uncertain, bad = msg.Data
+    assert good.VariantType == VariantType.Int32
+    assert good.Value == 42
+    # Table 34 note (b): an uncertain field is encoded as a DataValue inside the Variant.
+    assert uncertain.VariantType == VariantType.DataValue
+    assert isinstance(uncertain.Value, DataValue)
+    assert uncertain.Value.Value.Value == 7
+    assert uncertain.Value.StatusCode is not None
+    assert uncertain.Value.StatusCode.value == StatusCodes.UncertainSensorNotAccurate
+    # Table 34 note (c): a bad field transfers its StatusCode instead of the value.
+    assert bad.VariantType == VariantType.StatusCode
+    assert bad.Value.value == StatusCodes.BadNodeIdUnknown
+    # Table 34: with the Variant representation the header status stays Good.
+    assert msg.Header.Status == UInt16(0)
+    # The payload matches hand-built Variant bytes (Part 6 encoding, Table 162).
+    expected_variants = bytes.fromhex("062a0000001703080700000000000000000093401300003480")
+    assert msg.message_to_binary() == (
+        msg.Header.to_binary(MessageDataSetFlags(0)) + Primitives.UInt16.pack(3) + expected_variants
+    )
+
+
+async def test_variant_field_status_wire_decoding() -> None:
+    dataset = DataSetMeta.Create(String("Wire statuses"))
+    dataset.add_scalar(String("Good"), VariantType.Int32)
+    dataset.add_scalar(String("Uncertain"), VariantType.Int64)
+    dataset.add_scalar(String("Bad"), VariantType.Int32)
+    capture = _FieldCapture()
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(1)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(1),
+        meta=dataset,
+        subscribed=capture,
+    )
+    # Hand-built per the Part 6 Variant encoding and Part 14 Table 162:
+    # Int32 42 | DataValue{Int64 7, UncertainSensorNotAccurate} | StatusCode BadNodeIdUnknown
+    variants = bytes.fromhex("062a0000001703080700000000000000000093401300003480")
+    payload = Primitives.UInt16.pack(3) + variants
+    header = UadpDataSetMessageHeader(Valid=True)
+    ds = UadpDataSetVariant.message_from_binary(header, Buffer(payload), len(payload))
+
+    await reader.handle_dataset(ds)
+
+    assert len(capture.fields) == 3
+    good, uncertain, bad = (field.Value for field in capture.fields)
+    assert good.Value.Value == 42
+    assert good.StatusCode.is_good()
+    assert uncertain.Value.Value == 7
+    assert uncertain.StatusCode.value == StatusCodes.UncertainSensorNotAccurate
+    assert bad.Value.VariantType == VariantType.Null
+    assert bad.StatusCode.value == StatusCodes.BadNodeIdUnknown
+
+
+async def test_raw_encoding_pads_strings_to_their_maximum_length() -> None:
+    dataset = DataSetMeta.Create(String("Raw strings"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Greeting"), VariantType.String, max_string_length=8))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Blob"), VariantType.ByteString, max_string_length=4))
+    pds = pubsub.PublishedDataSet.Create(String("Raw strings"), dataset)
+    pds.get_source().datasources["Raw strings"] = {
+        "Greeting": DataValue(Variant.from_python("abc")),
+        "Blob": DataValue(Variant.from_python(b"\x01\x02")),
+    }
+    writer = DataSetWriter.new_uadp(String("Raw writer"), String("Raw strings"), UInt16(1), raw=True)
+
+    msg = await writer.generate_uadp_dataset(pds)
+
+    assert isinstance(msg, UadpDataSetRaw)
+    assert msg.Header.Valid
+    assert msg.Data == (struct.pack("<i", 3) + b"abc" + b"\x00" * 5 + struct.pack("<i", 2) + b"\x01\x02" + b"\x00" * 2)
+
+
+async def test_raw_encoding_pads_arrays_to_their_declared_dimensions() -> None:
+    dataset = DataSetMeta.Create(String("Raw arrays"))
+    dataset.add_field(pubsub.DataSetField.CreateArray(String("Short"), VariantType.Int32, array_dimensions=[3]))
+    dataset.add_field(pubsub.DataSetField.CreateArray(String("Grid"), VariantType.Int16, array_dimensions=[2, 2]))
+    pds = pubsub.PublishedDataSet.Create(String("Raw arrays"), dataset)
+    pds.get_source().datasources["Raw arrays"] = {
+        "Short": DataValue(Variant.from_python([Int32(1), Int32(2)])),
+        "Grid": DataValue(Variant.from_python([Int16(1), Int16(2), Int16(3), Int16(4)])),
+    }
+    writer = DataSetWriter.new_uadp(String("Raw writer"), String("Raw arrays"), UInt16(1), raw=True)
+
+    msg = await writer.generate_uadp_dataset(pds)
+
+    assert isinstance(msg, UadpDataSetRaw)
+    assert msg.Data == struct.pack("<iii", 1, 2, 0) + struct.pack("<hhhh", 1, 2, 3, 4)
+
+
+async def test_raw_decoding_consumes_padding_and_arrays() -> None:
+    dataset = DataSetMeta.Create(String("Raw decode"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Greeting"), VariantType.String, max_string_length=8))
+    dataset.add_field(pubsub.DataSetField.CreateArray(String("Numbers"), VariantType.Int32, array_dimensions=[3]))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Temp"), VariantType.Float))
+    capture = _FieldCapture()
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(1)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(1),
+        meta=dataset,
+        subscribed=capture,
+    )
+    # Hand-built per Part 14 7.2.4.5.11: a length-prefixed string padded to its
+    # maximum length, three Int32 without a length prefix, then one Float.
+    payload = struct.pack("<i", 3) + b"abc" + b"\x00" * 5 + struct.pack("<iii", 1, 2, 3) + struct.pack("<f", 1.5)
+    header = UadpDataSetMessageHeader(Valid=True, Status=UInt16(0))
+
+    await reader.handle_dataset(UadpDataSetRaw(header, payload))
+
+    assert len(capture.fields) == 3
+    greeting, numbers, temp = (field.Value for field in capture.fields)
+    assert greeting.Value.Value == "abc"
+    assert numbers.Value.Value == [1, 2, 3]
+    assert numbers.Value.VariantType == VariantType.Int32
+    assert temp.Value.Value == 1.5
+    assert all(field.Value.StatusCode.is_good() for field in capture.fields)
+
+
+async def test_raw_encoding_rejects_values_it_cannot_represent() -> None:
+    dataset = DataSetMeta.Create(String("Raw rejects"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Number"), VariantType.Int32))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Text"), VariantType.String, max_string_length=4))
+    pds = pubsub.PublishedDataSet.Create(String("Raw rejects"), dataset)
+    source = pds.get_source()
+    writer = DataSetWriter.new_uadp(String("Reject writer"), String("Raw rejects"), UInt16(1), raw=True)
+
+    # A missing value with a Good status cannot be encoded without misleading readers.
+    source.datasources["Raw rejects"] = {"Number": DataValue(None)}
+    with pytest.raises(UaError):
+        await writer.generate_uadp_dataset(pds)
+
+    # A value that does not match the declared field type.
+    source.datasources["Raw rejects"] = {"Number": DataValue(Variant.from_python("abc"))}
+    with pytest.raises(UaError):
+        await writer.generate_uadp_dataset(pds)
+
+    # A string longer than the declared maximum length.
+    source.datasources["Raw rejects"] = {
+        "Number": DataValue(Variant.from_python(Int32(1))),
+        "Text": DataValue(Variant.from_python("abcdef")),
+    }
+    with pytest.raises(UaError):
+        await writer.generate_uadp_dataset(pds)
+
+
+async def test_raw_encoding_rejects_oversized_arrays() -> None:
+    dataset = DataSetMeta.Create(String("Raw oversized"))
+    dataset.add_field(pubsub.DataSetField.CreateArray(String("Numbers"), VariantType.Int32, array_dimensions=[2]))
+    pds = pubsub.PublishedDataSet.Create(String("Raw oversized"), dataset)
+    pds.get_source().datasources["Raw oversized"] = {
+        "Numbers": DataValue(Variant.from_python([Int32(1), Int32(2), Int32(3)]))
+    }
+    writer = DataSetWriter.new_uadp(String("Oversized writer"), String("Raw oversized"), UInt16(1), raw=True)
+
+    with pytest.raises(UaError):
+        await writer.generate_uadp_dataset(pds)
+
+
+async def test_raw_encoding_rejects_unsupported_field_types() -> None:
+    dataset = DataSetMeta.Create(String("Raw unsupported"))
+    field = pubsub.DataSetField.CreateArray(String("Names"), VariantType.String, array_dimensions=[2])
+    field._meta.MaxStringLength = UInt32(4)
+    dataset.add_field(field)
+    pds = pubsub.PublishedDataSet.Create(String("Raw unsupported"), dataset)
+    pds.get_source().datasources["Raw unsupported"] = {"Names": DataValue(Variant.from_python(["a", "b"]))}
+    writer = DataSetWriter.new_uadp(String("Unsupported writer"), String("Raw unsupported"), UInt16(1), raw=True)
+
+    with pytest.raises(UaError):
+        await writer.generate_uadp_dataset(pds)
+
+
+async def test_raw_encoding_marks_messages_with_invalid_metadata() -> None:
+    dataset = DataSetMeta.Create(String("Raw invalid meta"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Text"), VariantType.String))
+    dataset.add_field(pubsub.DataSetField.CreateArray(String("Numbers"), VariantType.Int32))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Id"), VariantType.NodeId))
+    pds = pubsub.PublishedDataSet.Create(String("Raw invalid meta"), dataset)
+    writer = DataSetWriter.new_uadp(String("Invalid meta writer"), String("Raw invalid meta"), UInt16(1), raw=True)
+
+    msg = await writer.generate_uadp_dataset(pds)
+
+    # 7.2.4.5.11: fields without MaxStringLength/ArrayDimensions or with a forbidden
+    # BuiltInType make the message invalid; it must not carry a misleading payload.
+    assert isinstance(msg, UadpDataSetRaw)
+    assert not msg.Header.Valid
+    assert msg.Data == b""
+
+
+@pytest.mark.parametrize("array_dimensions", [[0], [2, 0], [0, 2]])
+async def test_raw_encoding_marks_messages_with_zero_array_dimension(array_dimensions: list[int]) -> None:
+    dataset = DataSetMeta.Create(String("Raw zero dimension"))
+    dataset.add_field(
+        pubsub.DataSetField.CreateArray(String("Numbers"), VariantType.Int32, array_dimensions=array_dimensions)
+    )
+    pds = pubsub.PublishedDataSet.Create(String("Raw zero dimension"), dataset)
+    pds.get_source().datasources["Raw zero dimension"] = {"Numbers": DataValue(Variant.from_python([Int32(1)]))}
+    writer = DataSetWriter.new_uadp(String("Zero dimension writer"), String("Raw zero dimension"), UInt16(1), raw=True)
+
+    msg = await writer.generate_uadp_dataset(pds)
+
+    assert isinstance(msg, UadpDataSetRaw)
+    assert not msg.Header.Valid
+    assert msg.Data == b""
+
+
+async def test_raw_header_status_aggregates_field_statuses() -> None:
+    dataset = DataSetMeta.Create(String("Raw status"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("A"), VariantType.Int32))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("B"), VariantType.Int32))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("C"), VariantType.Int32))
+    pds = pubsub.PublishedDataSet.Create(String("Raw status"), dataset)
+    source = pds.get_source()
+    writer = DataSetWriter.new_uadp(String("Raw status writer"), String("Raw status"), UInt16(1), raw=True)
+
+    def set_statuses(*statuses: int) -> None:
+        source.datasources["Raw status"] = {
+            field_name: DataValue(Variant.from_python(Int32(index + 1)), StatusCode(UInt32(status)))
+            for index, (field_name, status) in enumerate(zip(("A", "B", "C"), statuses))
+        }
+
+    set_statuses(StatusCodes.Good, StatusCodes.Good, StatusCodes.Good)
+    msg = await writer.generate_uadp_dataset(pds)
+    assert msg.Header.Status == UInt16(0x0000)
+    assert msg.Data == struct.pack("<iii", 1, 2, 3)
+
+    # Table 34 note (d): one or more uncertain fields make the header Uncertain.
+    set_statuses(StatusCodes.Uncertain, StatusCodes.Good, StatusCodes.Good)
+    msg = await writer.generate_uadp_dataset(pds)
+    assert msg.Header.Status == UInt16(0x4000)
+    assert msg.Data == struct.pack("<iii", 1, 2, 3)
+
+    # Table 34 note (e): some fields bad -> Uncertain_SubNormal, and bad fields
+    # carry the default value of their DataType.
+    set_statuses(StatusCodes.BadNodeIdUnknown, StatusCodes.Good, StatusCodes.Uncertain)
+    msg = await writer.generate_uadp_dataset(pds)
+    assert msg.Header.Status == UInt16(0x4095)
+    assert msg.Data == struct.pack("<iii", 0, 2, 3)
+
+    set_statuses(StatusCodes.Bad, StatusCodes.Bad, StatusCodes.Bad)
+    msg = await writer.generate_uadp_dataset(pds)
+    assert msg.Header.Status == UInt16(0x8000)
+    assert msg.Data == struct.pack("<iii", 0, 0, 0)
+
+
+async def test_raw_decoding_promotes_the_header_status() -> None:
+    dataset = DataSetMeta.Create(String("Raw promote"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Val"), VariantType.Int32))
+    capture = _FieldCapture()
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(1)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(1),
+        meta=dataset,
+        subscribed=capture,
+    )
+    header = UadpDataSetMessageHeader(Valid=True, Status=UInt16(0x4095))
+
+    await reader.handle_dataset(UadpDataSetRaw(header, struct.pack("<i", 7)))
+
+    value = capture.fields[0].Value
+    assert value.Value.Value == 7
+    assert value.StatusCode.value == StatusCodes.UncertainSubNormal
+
+
 def _udp_connection(name: str) -> PubSubConnection:
     return PubSubConnection.udp_uadp(name, UInt16(1), UdpSettings(Url="opc.udp://239.0.0.1:4840"))
 
@@ -1255,13 +1549,15 @@ async def test_pubsub_config_includes_published_data_items(server: Server) -> No
     assert ps.get_config().PublishedDataSets == [items.get_config()]
 
 
-async def test_dict_source_publishes_a_null_variant_for_a_missing_value():
+async def test_dict_source_publishes_a_status_variant_for_a_missing_value():
     meta = DataSetMeta.Create("Missing", dataset_fields=[pubsub.DataSetField.CreateScalar("Value", VariantType.Int32)])
     source = pubsub.PubSubDataSourceDict(meta)
     source.datasources["Missing"] = {}
     variants, status, _ = await source.get_variant()
-    assert variants == [Variant(None, VariantType.Null)]
-    assert status.value == StatusCodes.BadNoDataAvailable
+    # Table 34 note (c): a bad field transfers its StatusCode instead of the value,
+    # and the header status of the Variant representation stays Good.
+    assert variants == [Variant(StatusCode(UInt32(StatusCodes.BadNoDataAvailable)), VariantType.StatusCode)]
+    assert status.value == StatusCodes.Good
 
 
 def test_dataset_meta_remove_field():

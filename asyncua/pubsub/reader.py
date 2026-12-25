@@ -25,8 +25,6 @@ from ..common.node import Node
 from ..common.utils import Buffer
 from ..ua.node_ids import NodeIds
 from ..ua.object_ids import ObjectIds
-from ..ua.ua_binary import unpack_uatype
-from ..ua.uaerrors import UaError
 from ..ua.uaprotocol_auto import (
     BrokerDataSetReaderTransportDataType,
     BrokerTransportQualityOfService,
@@ -56,7 +54,7 @@ from ..ua.uatypes import (
     Variant,
     VariantType,
 )
-from .dataset import DataSetField, DataSetMeta, DataSetValue
+from .dataset import DataSetField, DataSetMeta, DataSetValue, unpack_raw_field
 from .information_model import PubSubInformationModel
 from .json_message import JsonDataSetMsg, JsonMetaDataMsg, JsonNetworkMsg, decode_payload, decode_promoted_field
 from .protocols import SubscribedDataSet
@@ -90,6 +88,22 @@ def status_to_status_code(status: UInt16 | None) -> StatusCode:
 
 def datavalue_from_variant(v: Variant, header: UadpDataSetMessageHeader) -> DataValue:
     """Upgrade a Variant-encoded field of a Data Key Frame to DataValue for our callback."""
+    if v.VariantType == VariantType.StatusCode and isinstance(v.Value, StatusCode):
+        return DataValue(
+            None,
+            v.Value,
+            SourceTimestamp=None,
+            ServerTimestamp=header.Timestamp,
+            SourcePicoseconds=None,
+            ServerPicoseconds=header.PicoSeconds,
+        )
+    if v.VariantType == VariantType.DataValue and isinstance(v.Value, DataValue):
+        embedded = v.Value
+        if embedded.ServerTimestamp is None:
+            embedded.ServerTimestamp = header.Timestamp
+        if embedded.ServerPicoseconds is None:
+            embedded.ServerPicoseconds = header.PicoSeconds
+        return embedded
     return DataValue(
         v,
         status_to_status_code(header.Status),
@@ -318,23 +332,17 @@ class DataSetReader(PubSubInformationModel):
         buf = Buffer(data.Data)
         values = []
         for field in self._meta._fields:
-            vt = field.BuiltInType
-            if vt:
-                # FIXME: Properly we should use field.DataType, due to BuiltInType special cases 2, 4, & 5
-                # in https://reference.opcfoundation.org/Core/Part14/v105/docs/6.2.3.2.4
-                v = unpack_uatype(VariantType(vt), buf)
-                values.append(
-                    DataValue(
-                        Variant(v, VariantType(vt)),
-                        status_to_status_code(header.Status),
-                        SourceTimestamp=None,
-                        ServerTimestamp=header.Timestamp,
-                        SourcePicoseconds=None,
-                        ServerPicoseconds=header.PicoSeconds,
-                    )
+            v = unpack_raw_field(field, buf)
+            values.append(
+                DataValue(
+                    Variant(v, VariantType(field.BuiltInType)),
+                    status_to_status_code(header.Status),
+                    SourceTimestamp=None,
+                    ServerTimestamp=header.Timestamp,
+                    SourcePicoseconds=None,
+                    ServerPicoseconds=header.PicoSeconds,
                 )
-            else:
-                raise UaError(f"Unimplemented field found in decoding {field}")
+            )
         return values
 
     async def _timeout_task(self) -> None:
