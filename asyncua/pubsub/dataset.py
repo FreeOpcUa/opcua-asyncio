@@ -250,6 +250,8 @@ def _raw_field_violations(field: DataSetField) -> list[str]:
         violations.append(f"field {field.Name} has unsupported ValueRank {rank}")
     if rank > 0 and not field.ArrayDimensions:
         violations.append(f"field {field.Name} has no ArrayDimensions")
+    elif any(int(dimension) == 0 for dimension in field.ArrayDimensions or []):
+        violations.append(f"field {field.Name} has an ArrayDimension of 0")
     return violations
 
 

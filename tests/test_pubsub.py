@@ -864,6 +864,23 @@ async def test_raw_encoding_marks_messages_with_invalid_metadata() -> None:
     assert msg.Data == b""
 
 
+@pytest.mark.parametrize("array_dimensions", [[0], [2, 0], [0, 2]])
+async def test_raw_encoding_marks_messages_with_zero_array_dimension(array_dimensions: list[int]) -> None:
+    dataset = DataSetMeta.Create(String("Raw zero dimension"))
+    dataset.add_field(
+        pubsub.DataSetField.CreateArray(String("Numbers"), VariantType.Int32, array_dimensions=array_dimensions)
+    )
+    pds = pubsub.PublishedDataSet.Create(String("Raw zero dimension"), dataset)
+    pds.get_source().datasources["Raw zero dimension"] = {"Numbers": DataValue(Variant.from_python([Int32(1)]))}
+    writer = DataSetWriter.new_uadp(String("Zero dimension writer"), String("Raw zero dimension"), UInt16(1), raw=True)
+
+    msg = await writer.generate_uadp_dataset(pds)
+
+    assert isinstance(msg, UadpDataSetRaw)
+    assert not msg.Header.Valid
+    assert msg.Data == b""
+
+
 async def test_raw_header_status_aggregates_field_statuses() -> None:
     dataset = DataSetMeta.Create(String("Raw status"))
     dataset.add_field(pubsub.DataSetField.CreateScalar(String("A"), VariantType.Int32))
