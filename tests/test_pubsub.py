@@ -19,6 +19,7 @@ from asyncua.pubsub.dataset import DataSetMeta, PublishedDataSet
 from asyncua.pubsub.reader import DataSetReader, ReaderGroup
 from asyncua.pubsub.uadp import (
     InformationType,
+    MessageDataSetFlags,
     MessageHeaderFlags,
     UadpChunk,
     UadpDataSetDataValue,
@@ -1458,3 +1459,143 @@ async def test_uadp_connection_start_warns_on_keepalive(caplog: pytest.LogCaptur
         assert "exceeds KeepAliveTime" in caplog.text
     finally:
         await con.stop()
+
+
+def _enabled_flag_publisher(*writer_enabled: bool) -> tuple[WriterGroup, Mock, Mock]:
+    dataset = DataSetMeta.Create(String("Enabled flags"))
+    pds = pubsub.PublishedDataSet.Create(String("Enabled flags"), dataset)
+    writers = [
+        DataSetWriter.new_uadp(String(f"Writer {index}"), String("Enabled flags"), UInt16(index), enabled=enabled)
+        for index, enabled in enumerate(writer_enabled, start=1)
+    ]
+    group = WriterGroup.new_uadp(String("Enabled flags group"), UInt16(1), writer=writers)
+    sender = Mock()
+    sender.get_publisher_id.return_value = UInt16(1)
+    app = Mock()
+    app.get_published_dataset.return_value = pds
+    return group, sender, app
+
+
+async def test_uadp_writer_group_skips_disabled_dataset_writers() -> None:
+    group, sender, app = _enabled_flag_publisher(True, False, True)
+
+    await group._generate_uadp(sender, app)
+
+    [msgs] = sender.send_uadp.call_args.args
+    [msg] = msgs
+    assert msg.DataSetPayloadHeader == [1, 3]
+    assert len(msg.Payload) == 2
+
+
+async def test_uadp_writer_group_sends_nothing_without_enabled_dataset_writers() -> None:
+    group, sender, app = _enabled_flag_publisher(False, False)
+
+    await group._generate_uadp(sender, app)
+
+    sender.send_uadp.assert_not_called()
+
+
+async def test_disabled_writer_group_does_not_publish_until_it_is_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    group, sender, app = _enabled_flag_publisher(True)
+    group._cfg.Enabled = False
+    cycles = 0
+    states: list[ua.PubSubState] = []
+    sends_while_disabled: list[int] = []
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(delay: float) -> None:
+        nonlocal cycles
+        cycles += 1
+        states.append(await group.get_state())
+        if cycles == 2:
+            sends_while_disabled.append(sender.send_uadp.call_count)
+            group._cfg.Enabled = True
+        if cycles == 4:
+            raise asyncio.CancelledError
+        await real_sleep(0)
+
+    monkeypatch.setattr("asyncua.pubsub.writer.asyncio.sleep", fake_sleep)
+
+    with pytest.raises(asyncio.CancelledError):
+        await group.run(sender, app)
+
+    assert sends_while_disabled == [0]
+    assert sender.send_uadp.call_count == 2
+    assert states == [
+        ua.PubSubState.Disabled,
+        ua.PubSubState.Disabled,
+        ua.PubSubState.Operational,
+        ua.PubSubState.Operational,
+    ]
+
+
+def test_uadp_dataset_message_header_roundtrips_the_valid_flag() -> None:
+    for valid in (True, False):
+        encoded = UadpDataSetMessageHeader(Valid=valid, SequenceNo=UInt16(3)).to_binary(MessageDataSetFlags(0))
+        _, decoded = UadpDataSetMessageHeader.from_binary(Buffer(encoded))
+        assert decoded.Valid is valid
+        assert decoded.SequenceNo == 3
+
+
+async def test_uadp_reader_skips_invalid_dataset_messages() -> None:
+    received: list[list[pubsub.DataSetValue]] = []
+
+    class RecordingSubscribed:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            received.append(fields)
+
+        async def on_state_change(self, meta: DataSetMeta, state: ua.PubSubState) -> None:
+            pass
+
+    meta = DataSetMeta.Create("Invalid", dataset_fields=[pubsub.DataSetField.CreateScalar("Value", VariantType.Int32)])
+    reader = DataSetReader.new(
+        Variant.from_python(UInt16(1)), UInt16(0), UInt16(5), meta=meta, enabled=True, subscribed=RecordingSubscribed()
+    )
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        assert reader.timeout_ev is not None
+        await reader.handle_dataset(UadpDataSetVariant(UadpDataSetMessageHeader(Valid=False), [Variant.from_python(1)]))
+        assert not received
+        assert reader.timeout_ev.is_set()
+        await reader.handle_dataset(UadpDataSetVariant(UadpDataSetMessageHeader(Valid=True), [Variant.from_python(2)]))
+        assert len(received) == 1
+    finally:
+        await reader.stop()
+
+
+async def test_uadp_reader_group_delivers_invalid_wire_message_to_no_reader() -> None:
+    received: list[list[pubsub.DataSetValue]] = []
+
+    class RecordingSubscribed:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            received.append(fields)
+
+        async def on_state_change(self, meta: DataSetMeta, state: ua.PubSubState) -> None:
+            pass
+
+    meta = DataSetMeta.Create("Wire", dataset_fields=[pubsub.DataSetField.CreateScalar("Value", VariantType.Int32)])
+    group = ReaderGroup.new(
+        name="Wire invalid",
+        reader=[
+            DataSetReader.new(
+                Variant.from_python(UInt16(1)),
+                UInt16(0),
+                UInt16(5),
+                meta=meta,
+                enabled=True,
+                subscribed=RecordingSubscribed(),
+            )
+        ],
+        enable=True,
+    )
+    sent = UadpNetworkMessage(
+        UadpHeader(UInt16(1)),
+        DataSetPayloadHeader=[UInt16(5)],
+        Payload=[UadpDataSetVariant(UadpDataSetMessageHeader(Valid=False), [Variant.from_python(42)])],
+    )
+    decoded = UadpNetworkMessage.from_binary(Buffer(sent.to_binary()))
+
+    await group.handle_msg(decoded)
+
+    assert not received
