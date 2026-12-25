@@ -37,7 +37,7 @@ def val_to_string(val: Any, truncate: bool = False) -> str:
     if isinstance(val, list | tuple):
         res = []
         for v in val:
-            res.append(val_to_string(v))
+            res.append(val_to_string(v, truncate=truncate))
         return "[{}]".format(", ".join(res))
 
     if hasattr(val, "to_string"):
@@ -47,7 +47,7 @@ def val_to_string(val: Any, truncate: bool = False) -> str:
     elif isinstance(val, Enum | IntEnum | IntFlag):
         val = val.name
     elif isinstance(val, ua.DataValue):
-        val = variant_to_string(val.Value) if val.Value is not None else ""
+        val = val_to_string(val.Value.Value, truncate=truncate) if val.Value is not None else ""
     elif isinstance(val, ua.XmlElement):
         val = val.Value
     elif isinstance(val, str):
