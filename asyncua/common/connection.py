@@ -273,6 +273,7 @@ class SecureConnection:
         """
         Called on client side when getting secure channel data from server.
         """
+        params.SecurityToken.CreatedAt = datetime.now(UTC)
         if request_type == ua.SecurityTokenRequestType.Issue:
             self.security_token = params.SecurityToken
             self.local_nonce = client_nonce
