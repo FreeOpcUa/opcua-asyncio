@@ -265,7 +265,7 @@ async def create_srv_events(history_server: HistoryServer):
     await asyncio.sleep(2)
 
 
-async def create_var(history_server: HistoryServer):
+async def create_var(history_server: HistoryServer) -> None:
     o = history_server.srv.nodes.objects
     history_server.values = [i for i in range(20)]
     history_server.var = await o.add_variable(3, "history_var", 0)
