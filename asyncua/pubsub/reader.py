@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable
 from typing import TYPE_CHECKING, Self
 
 from ..common import instantiate_util
@@ -72,6 +71,7 @@ from .uadp import (
     UadpDataSetMessage,
     UadpDataSetMessageHeader,
     UadpDataSetRaw,
+    UadpDataSetSkipped,
     UadpDataSetVariant,
     UadpNetworkMessage,
 )
@@ -209,6 +209,12 @@ class DataSetReader(PubSubInformationModel):
         self._meta = meta
         self._cfg.DataSetMetaData = meta._meta
 
+    def _delta_field_meta(self, no: UInt16) -> DataSetField:
+        try:
+            return self._meta._fields[no]
+        except IndexError:
+            raise UaError(f"UADP DeltaFrame references unknown field index {no}") from None
+
     async def handle_dataset(self, ds: UadpDataSetMessage) -> None:
         if self.timeout_ev is not None:
             self.timeout_ev.set()
@@ -217,7 +223,9 @@ class DataSetReader(PubSubInformationModel):
         if isinstance(ds, UadpDataSetDataValue):
             fields = [DataSetValue(m.Name, d, m) for d, m in zip(ds.Data, self._meta._fields)]
         elif isinstance(ds, UadpDataSetDeltaDataValue):
-            fields = [DataSetValue(self._meta._fields[d.No].Name, d.Value, self._meta._fields[d.No]) for d in ds.Data]
+            fields = [
+                DataSetValue(self._delta_field_meta(d.No).Name, d.Value, self._delta_field_meta(d.No)) for d in ds.Data
+            ]
         elif isinstance(ds, UadpDataSetVariant):
             fields = [
                 DataSetValue(m.Name, datavalue_from_variant(d, ds.Header), m)
@@ -226,9 +234,9 @@ class DataSetReader(PubSubInformationModel):
         elif isinstance(ds, UadpDataSetDeltaVariant):
             fields = [
                 DataSetValue(
-                    self._meta._fields[d.No].Name,
+                    self._delta_field_meta(d.No).Name,
                     datavalue_from_variant(d.Value, ds.Header),
-                    self._meta._fields[d.No],
+                    self._delta_field_meta(d.No),
                 )
                 for d in ds.Data
             ]
@@ -502,9 +510,22 @@ class ReaderGroup(PubSubInformationModel):
             writer_group_id = msg.GroupHeader.WriterGroupId
         else:
             writer_group_id = None
-        assert isinstance(msg.Payload, Iterable)
+        if not isinstance(msg.Payload, list):
+            logger.debug(
+                "Skipping UadpNetworkMessage with %s payload for reader group %s",
+                type(msg.Payload).__name__,
+                self._cfg.Name,
+            )
+            return
         if msg.DataSetPayloadHeader:
             ds_writer_ids = msg.DataSetPayloadHeader
+            if len(ds_writer_ids) > len(msg.Payload):
+                logger.warning(
+                    "UadpNetworkMessage declares more DataSetWriterIds (%d) than DataSetMessages (%d), skipping",
+                    len(ds_writer_ids),
+                    len(msg.Payload),
+                )
+                return
         else:
             logger.info("Got UadpMessage without Payload header!")
             # This raw"fixed layout" is extremely hard to parse, because without DataSetWriterIds,
@@ -522,19 +543,24 @@ class ReaderGroup(PubSubInformationModel):
                         if reader._cfg.DataSetWriterId != 0:
                             for i, ds_w_id in enumerate(ds_writer_ids):
                                 if ds_w_id == reader._cfg.DataSetWriterId:
+                                    payload_msg = msg.Payload[i]
+                                    if isinstance(payload_msg, UadpDataSetSkipped):
+                                        continue
                                     found_reader = True
                                     try:
-                                        await reader.handle_dataset(msg.Payload[i])
+                                        await reader.handle_dataset(payload_msg)
                                     except Exception:
                                         logger.exception(
                                             "DataSetReader %s failed to handle a DataSetMessage",
                                             reader._cfg.Name,
                                         )
                         else:
-                            for i, _ in enumerate(ds_writer_ids):
+                            for payload_msg in msg.Payload:
+                                if isinstance(payload_msg, UadpDataSetSkipped):
+                                    continue
                                 found_reader = True
                                 try:
-                                    await reader.handle_dataset(msg.Payload[i])
+                                    await reader.handle_dataset(payload_msg)
                                 except Exception:
                                     logger.exception(
                                         "DataSetReader %s failed to handle a DataSetMessage",

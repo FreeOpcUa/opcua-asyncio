@@ -18,15 +18,18 @@ from asyncua.pubsub.connection import PubSubConnection
 from asyncua.pubsub.dataset import DataSetMeta, PublishedDataSet
 from asyncua.pubsub.reader import DataSetReader, ReaderGroup
 from asyncua.pubsub.uadp import (
-    InformationType,
+    DeltaVariant,
     MessageHeaderFlags,
     UadpChunk,
     UadpDataSetDataValue,
+    UadpDataSetDeltaVariant,
     UadpDataSetKeepAlive,
     UadpDataSetMessageHeader,
     UadpDataSetRaw,
+    UadpDataSetSkipped,
     UadpDataSetVariant,
-    UadpDiscoveryRequest,
+    UadpDiscoveryAnnouncement,
+    UadpDiscoveryProbe,
     UadpGroupHeader,
     UadpHeader,
     UadpNetworkMessage,
@@ -578,9 +581,215 @@ def test_udp_settings_key_names_consistent():
     assert "ttl" in key_names
 
 
-def test_discovery_request_roundtrip() -> None:
-    msg = UadpNetworkMessage(Payload=UadpDiscoveryRequest(InformationType.DataSetWriter, [UInt16(1), UInt16(2)]))
+def test_discovery_probe_wire_format() -> None:
+    # Part 14 Table 154: ExtendedFlags2 bits 2-4 = 001 selects a Discovery
+    # Probe; §7.2.4.6.12.3 Table 178: payload is a single ProbeType byte.
+    msg = UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0x04, 0x02])))
+    assert msg.Payload == UadpDiscoveryProbe(ProbeType=Byte(2))
+
+
+def test_discovery_probe_roundtrip() -> None:
+    msg = UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(2)))
     assert UadpNetworkMessage.from_binary(Buffer(msg.to_binary())).Payload == msg.Payload
+
+
+def test_discovery_announcement_wire_format() -> None:
+    # Part 14 Table 154: ExtendedFlags2 bits 2-4 = 010 selects a Discovery
+    # Announcement; §7.2.4.6.3 Table 168: payload is AnnouncementType + SequenceNumber.
+    msg = UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0x08, 0x03, 0x2A, 0x00])))
+    assert msg.Payload == UadpDiscoveryAnnouncement(AnnouncementType=Byte(3), SequenceNumber=UInt16(42))
+
+
+def test_discovery_announcement_roundtrip() -> None:
+    msg = UadpNetworkMessage(Payload=UadpDiscoveryAnnouncement(AnnouncementType=Byte(1), SequenceNumber=UInt16(7)))
+    assert UadpNetworkMessage.from_binary(Buffer(msg.to_binary())).Payload == msg.Payload
+
+
+def test_reserved_network_message_type_is_rejected() -> None:
+    # Part 14 Table 154: ExtendedFlags2 bits 2-4 = 011 and 1xx are reserved.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0x0C])))
+
+
+def test_security_header_is_rejected() -> None:
+    # Part 14 Table 154: ExtendedFlags1 bit 4 enables a SecurityHeader,
+    # which asyncua does not support; the message must be skipped.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x10, 0x00])))
+
+
+def test_action_header_is_rejected() -> None:
+    # Part 14 Table 154: ExtendedFlags2 bit 5 enables an ActionHeader,
+    # which asyncua does not support; the message must be skipped.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0x20])))
+
+
+def test_reserved_extended_flags_2_bits_are_rejected() -> None:
+    # Part 14 Table 154: ExtendedFlags2 bits 6-7 are reserved.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0xC0])))
+
+
+def test_promoted_fields_are_rejected() -> None:
+    # PromotedFields encoding depends on the promoted field structure and is
+    # not supported; the message must be skipped instead of misparsed.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0x02])))
+
+
+def test_reserved_field_encoding_is_rejected() -> None:
+    # Part 14 Table 162: DataSetFlags1 bits 1-2 = 11 (RawData and DataValue
+    # set at the same time) is a reserved field encoding.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x01, 0x06])))
+
+
+def test_reserved_dataset_flags_2_bits_are_rejected() -> None:
+    # Part 14 Table 163: DataSetFlags2 bits 6-7 are reserved.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x01, 0x80, 0xC0])))
+
+
+def test_event_dataset_message_is_skipped() -> None:
+    # Part 14 Table 163: DataSetFlags2 bits 0-3 = 0010 selects an Event
+    # DataSetMessage, which asyncua does not support; it must be skipped
+    # (keeping a placeholder slot) instead of being parsed as a key frame.
+    msg = UadpNetworkMessage.from_binary(Buffer(bytes([0x01, 0x80, 0x02, 0x00, 0x00])))
+    payload = msg.Payload
+    assert isinstance(payload, list)
+    assert len(payload) == 1
+    assert isinstance(payload[0], UadpDataSetSkipped)
+
+
+def test_skipped_event_keeps_dataset_writer_id_positions() -> None:
+    # Review regression (Part 14 Table 154/161): the payload header carries one
+    # DataSetWriterId and one size per DataSetMessage, positionally. Skipping an
+    # Event must consume its bytes and keep its slot, otherwise the following
+    # DataSetMessage is read from the wrong offset.
+    event = bytes([0x81, 0x02, 0x00, 0x01, 0xFF])
+    key_frame = UadpDataSetVariant(
+        Header=UadpDataSetMessageHeader(), Data=[Variant.from_python(42)]
+    ).message_to_binary()
+    payload_header = bytes([0x41, 0x02, 0x00, 0x05, 0x00, 0x06])
+    for event_first in (True, False):
+        messages = [event, key_frame] if event_first else [key_frame, event]
+        sizes = b"".join(Primitives.UInt16.pack(len(m)) for m in messages)
+        msg = UadpNetworkMessage.from_binary(Buffer(payload_header + sizes + b"".join(messages)))
+        payload = msg.Payload
+        assert isinstance(payload, list)
+        assert len(payload) == 2
+        skipped = payload[0] if event_first else payload[1]
+        decoded = payload[1] if event_first else payload[0]
+        assert isinstance(skipped, UadpDataSetSkipped)
+        assert isinstance(decoded, UadpDataSetVariant)
+        assert decoded.Data == [Variant.from_python(42)]
+
+
+def test_dataset_message_size_smaller_than_header_is_rejected() -> None:
+    # A wire-supplied size smaller than the parsed header would make the decoder
+    # read or skip a negative byte count; reject the message instead.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(
+            Buffer(bytes([0x41, 0x02, 0x00, 0x05, 0x00, 0x06, 0x00, 0x00, 0x06, 0x00, 0x01]))
+        )
+
+
+def test_action_dataset_message_is_rejected() -> None:
+    # Part 14 Table 163: DataSetFlags2 bits 0-3 = 0101/0110 select Action
+    # messages, which are reserved for this parser.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x01, 0x80, 0x05])))
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x01, 0x80, 0x06])))
+
+
+def test_raw_delta_frame_is_rejected() -> None:
+    # RawData-encoded DeltaFrames are not supported; decoding must raise a
+    # clear UaError instead of NotImplementedError or a misparse.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x01, 0x82, 0x01])))
+
+
+async def test_reader_group_skips_non_dataset_payloads() -> None:
+    group = ReaderGroup.new()
+    await group.handle_msg(UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(1))))
+    await group.handle_msg(UadpNetworkMessage(Payload=UadpChunk()))
+
+
+async def test_reader_group_rejects_inconsistent_payload_header() -> None:
+    group = ReaderGroup.new()
+    msg = UadpNetworkMessage(DataSetPayloadHeader=[UInt16(1)], Payload=[])
+    await group.handle_msg(msg)
+
+
+class _FieldRecorder:
+    def __init__(self) -> None:
+        self.fields: list[pubsub.DataSetValue] = []
+
+    async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+        self.fields.extend(fields)
+
+    async def on_state_change(self, meta: DataSetMeta, state: ua.PubSubState) -> None:
+        pass
+
+
+async def test_reader_group_delivers_data_around_skipped_event() -> None:
+    # Review regression: a skipped Event DataSetMessage must not drop the whole
+    # NetworkMessage; the placeholder keeps the DataSetWriterId positions so the
+    # following DataSetMessage still reaches its reader, and the placeholder
+    # itself must not be handed to wildcard readers.
+    specific = _FieldRecorder()
+    wildcard = _FieldRecorder()
+    dataset = DataSetMeta.Create(String("SkippedEvent"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Val"), VariantType.Int32))
+    group = ReaderGroup.new(
+        reader=[
+            DataSetReader.new(
+                publisherId=Variant.from_python(UInt16(1)),
+                writer_group_id=UInt16(0),
+                dataset_writer_id=UInt16(6),
+                meta=dataset,
+                enabled=True,
+                subscribed=specific,
+            ),
+            DataSetReader.new(
+                publisherId=Variant.from_python(UInt16(1)),
+                writer_group_id=UInt16(0),
+                dataset_writer_id=UInt16(0),
+                meta=dataset,
+                enabled=True,
+                subscribed=wildcard,
+            ),
+        ]
+    )
+    key_frame = UadpDataSetVariant(Header=UadpDataSetMessageHeader(), Data=[Variant.from_python(42)])
+    msg = UadpNetworkMessage(
+        Header=UadpHeader(PublisherId=UInt16(1)),
+        DataSetPayloadHeader=[UInt16(5), UInt16(6)],
+        Payload=[UadpDataSetSkipped(), key_frame],
+    )
+    await group.handle_msg(msg)
+    assert len(specific.fields) == 1
+    assert specific.fields[0].Name == String("Val")
+    variant = specific.fields[0].Value.Value
+    assert isinstance(variant, Variant)
+    assert variant.Value == 42
+    assert len(wildcard.fields) == 1
+
+
+async def test_reader_delta_field_index_out_of_range() -> None:
+    dataset = DataSetMeta.Create(String("Test"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Val"), VariantType.Int32))
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(1)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(1),
+        meta=dataset,
+    )
+    ds = UadpDataSetDeltaVariant(Data=[DeltaVariant(No=UInt16(5), Value=Variant.from_python(1))])
+    with pytest.raises(UaError):
+        await reader.handle_dataset(ds)
 
 
 def test_udp_settings_take_the_address_from_the_url() -> None:
