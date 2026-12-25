@@ -448,11 +448,12 @@ class WhereClauseEvaluator:
             return self._eval_el(op.Index, event)
         if isinstance(op, ua.AttributeOperand):
             if op.BrowsePath:
-                return getattr(event, op.BrowsePath.Elements[0].TargetName.Name)
+                names = [element.TargetName for element in op.BrowsePath.Elements]
+                return getattr(event, event.browse_path_to_attribute_name(names))
             return self._read_attribute_value(event.EventType, op.AttributeId)
         if isinstance(op, ua.SimpleAttributeOperand):
             if op.BrowsePath:
-                return getattr(event, op.BrowsePath[0].Name)
+                return getattr(event, event.browse_path_to_attribute_name(op.BrowsePath))
             return self._read_attribute_value(event.EventType, op.AttributeId)
         if isinstance(op, ua.LiteralOperand):
             return op.Value.Value if op.Value is not None else None

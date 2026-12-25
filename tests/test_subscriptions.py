@@ -1159,6 +1159,29 @@ async def test_events_CustomEvent_CustomFilter(opc):
     await opc.opc.delete_nodes([etype])
 
 
+async def test_events_where_clause_on_a_nested_field(opc):
+    evgen = await opc.server.get_event_generator(ua.NodeIds.ExclusiveLevelAlarmType)
+    efilter = await opc.opc.get_event_filter([ua.NodeIds.ExclusiveLevelAlarmType], where_clause_generation=False)
+    active_id = ua.SimpleAttributeOperand(
+        TypeDefinitionId=ua.NodeIds.AlarmConditionType,
+        BrowsePath=[ua.QualifiedName("ActiveState"), ua.QualifiedName("Id")],
+        AttributeId=ua.AttributeIds.Value,
+    )
+    active = ua.LiteralOperand(Value=ua.Variant(True, ua.VariantType.Boolean))
+    efilter.WhereClause.Elements.append(ua.ContentFilterElement(ua.FilterOperator.Equals, [active_id, active]))
+    myhandler = MySubHandler()
+    sub = await opc.opc.create_subscription(100, myhandler)
+    handle = await sub.subscribe_events_with_filter(ua.NodeIds.Server, efilter)
+    setattr(evgen.event, "ActiveState/Id", False)
+    await evgen.trigger(message="level is back to normal")
+    setattr(evgen.event, "ActiveState/Id", True)
+    await evgen.trigger(message="level is too high")
+    ev = await myhandler.result()
+    assert ev.Message.Text == "level is too high"
+    await sub.unsubscribe(handle)
+    await sub.delete()
+
+
 async def test_events_CustomEvent_MyObject(opc):
     objects = opc.server.nodes.objects
     o = await objects.add_object(3, "MyObject")
