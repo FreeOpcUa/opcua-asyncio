@@ -1110,6 +1110,34 @@ def test_where_clause():
     assert wce.eval(ev)
 
 
+@pytest.mark.parametrize(
+    "operand",
+    [
+        ua.SimpleAttributeOperand(
+            BrowsePath=[ua.QualifiedName("LimitState"), ua.QualifiedName("CurrentState"), ua.QualifiedName("Id")]
+        ),
+        ua.AttributeOperand(
+            BrowsePath=ua.RelativePath(
+                [
+                    ua.RelativePathElement(TargetName=ua.QualifiedName("LimitState")),
+                    ua.RelativePathElement(TargetName=ua.QualifiedName("CurrentState")),
+                    ua.RelativePathElement(TargetName=ua.QualifiedName("Id")),
+                ]
+            )
+        ),
+    ],
+    ids=["SimpleAttributeOperand", "AttributeOperand"],
+)
+def test_where_clause_follows_the_whole_browse_path(operand):
+    high = ua.NodeIds.ExclusiveLimitStateMachineType_High
+    literal = ua.LiteralOperand(Value=ua.Variant(high, ua.VariantType.NodeId))
+    element = ua.ContentFilterElement(ua.FilterOperator.Equals, [operand, literal])
+    wce = WhereClauseEvaluator(logging.getLogger(__name__), None, ua.ContentFilter([element]))
+    ev = BaseEvent()
+    ev.add_property("LimitState/CurrentState/Id", high, ua.VariantType.NodeId)
+    assert wce.eval(ev)
+
+
 class MyEnum(_MaskEnum):
     member1 = 0
     member2 = 1
