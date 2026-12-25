@@ -445,7 +445,7 @@ class XmlImporter:
         if (
             obj.displayname != "Default Binary"
             and obj.displayname != "Default XML"
-            and obj.displayname != "Default Json"
+            and obj.displayname != "Default JSON"
         ):
             res[0].StatusCode.check()
         return res[0].AddedNodeId
