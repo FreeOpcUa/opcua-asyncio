@@ -205,7 +205,7 @@ class _Receiver:
     def __init__(self) -> None:
         self.msgs = []
 
-    async def got_uadp(self, msg: UadpNetworkMessage):
+    async def got_uadp(self, msg: UadpNetworkMessage, addr: tuple[str, int] | None = None):
         # Called when a msg is received
         self.msgs.append(msg)
 
@@ -1788,3 +1788,180 @@ async def test_uadp_connection_announces_on_start_and_stops_on_stop() -> None:
         assert con._announcement_task is None
     finally:
         listener_transport.close()
+
+
+def test_discovery_probe_publisher_info_wire_format() -> None:
+    """Hand-built wire vector for a Publisher information probe (Part 14
+    §7.2.4.6.12.3 Table 178, §7.2.4.6.12.4 Tables 179/182): ProbeType 1,
+    InformationType 5, TransportProfileUris array, IncludeWriterGroups and
+    IncludeDataSetWriters flags."""
+    uri = "opc.udp://224.0.2.14:4840"
+    expected = (
+        bytes([0x81, 0x80, 0x04])  # UADP version, ExtendedFlags1, type 001 in ExtendedFlags2
+        + bytes([0x01, 0x05])
+        + Primitives.Int32.pack(1)
+        + Primitives.String.pack(uri)
+        + bytes([0x01, 0x00])
+    )
+    msg = UadpNetworkMessage.from_binary(Buffer(expected))
+    assert isinstance(msg.Payload, UadpDiscoveryProbe)
+    assert msg.Payload.ProbeType == Byte(1)
+    assert msg.Payload.InformationType == Byte(5)
+    assert msg.Payload.TransportProfileUris == [String(uri)]
+    assert msg.Payload.IncludeWriterGroups is True
+    assert msg.Payload.IncludeDataSetWriters is False
+
+
+def test_discovery_probe_roundtrip_publisher_info() -> None:
+    writers = UadpDiscoveryProbe(ProbeType=Byte(1), InformationType=Byte(3), DataSetWriterIds=[UInt16(5), UInt16(6)])
+    group = UadpDiscoveryProbe(
+        ProbeType=Byte(1), InformationType=Byte(4), WriterGroupId=UInt16(2), IncludeDataSetWriters=False
+    )
+    connections = UadpDiscoveryProbe(
+        ProbeType=Byte(1),
+        InformationType=Byte(5),
+        TransportProfileUris=[String("opc.udp://127.0.0.1:4840")],
+        IncludeWriterGroups=False,
+        IncludeDataSetWriters=False,
+    )
+    for probe in (writers, group, connections):
+        msg = UadpNetworkMessage(Payload=probe)
+        assert UadpNetworkMessage.from_binary(Buffer(msg.to_binary())).Payload == probe
+
+
+def test_discovery_probe_reserved_types_rejected() -> None:
+    # Part 14 Table 178: probe type 0 and values above 2 are reserved;
+    # Table 179: information type 0 is reserved.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0x04, 0x00])))
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0x04, 0x03])))
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0x04, 0x01, 0x00])))
+
+
+async def test_uadp_connection_answers_connection_config_probe() -> None:
+    """A Publisher information probe (Part 14 §7.2.4.6.12.4 InformationType 5)
+    is answered with a connection configuration announcement (type 4) to the
+    probe source; duplicate probes within 500 ms are discarded (§7.2.4.6.12.2)."""
+    con = PubSubConnection.udp_uadp(
+        "Answerer",
+        UInt16(7),
+        UdpSettings(Url="opc.udp://127.0.0.1:4841"),
+        writer_groups=[WriterGroup.new_uadp(String("WG"), UInt16(1))],
+    )
+    protocol = Mock()
+    protocol.get_publisher_id.return_value = UInt16(7)
+    con._protocol = protocol
+    probe = UadpNetworkMessage(
+        Payload=UadpDiscoveryProbe(
+            ProbeType=Byte(1),
+            InformationType=Byte(5),
+            TransportProfileUris=[String("http://opcfoundation.org/UA-Profile/Transport/pubsub-udp-uadp")],
+        )
+    )
+    await con.got_uadp(probe, ("127.0.0.1", 5555))
+    await con.got_uadp(probe, ("127.0.0.1", 5555))
+
+    protocol.send_uadp_to.assert_called_once()
+    addr, msg = protocol.send_uadp_to.call_args[0]
+    assert addr == ("127.0.0.1", 5555)
+    assert isinstance(msg.Payload, UadpDiscoveryAnnouncement)
+    assert msg.Payload.AnnouncementType == Byte(4)
+    assert msg.Payload.SequenceNumber == UInt16(0)
+    announced = msg.Payload.Connections[0]
+    assert announced.Name == String("Answerer")
+    assert [w.Name for w in announced.WriterGroups] == [String("WG")]
+
+
+async def test_uadp_connection_probe_answer_respects_include_flags() -> None:
+    """The probe flags IncludeWriterGroups and IncludeDataSetWriters control the
+    content of the PubSubConnection configuration announcement (Table 182)."""
+    writer = DataSetWriter.new_uadp(String("DW"), String("DS"), UInt16(5))
+
+    def connection() -> PubSubConnection:
+        con = PubSubConnection.udp_uadp(
+            "Answerer",
+            UInt16(7),
+            UdpSettings(Url="opc.udp://127.0.0.1:4841"),
+            writer_groups=[WriterGroup.new_uadp(String("WG"), UInt16(1), writer=[writer])],
+        )
+        protocol = Mock()
+        protocol.get_publisher_id.return_value = UInt16(7)
+        con._protocol = protocol
+        return con
+
+    def probe(**kwargs: Any) -> UadpNetworkMessage:
+        return UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(1), InformationType=Byte(5), **kwargs))
+
+    con = connection()
+    await con.got_uadp(probe(IncludeWriterGroups=False), ("127.0.0.1", 5555))
+    assert con._protocol.send_uadp_to.call_args[0][1].Payload.Connections[0].WriterGroups == []
+
+    con = connection()
+    await con.got_uadp(probe(IncludeDataSetWriters=False), ("127.0.0.1", 5555))
+    announced = con._protocol.send_uadp_to.call_args[0][1].Payload.Connections[0]
+    assert [w.Name for w in announced.WriterGroups] == [String("WG")]
+    assert announced.WriterGroups[0].DataSetWriters == []
+
+    con = connection()
+    await con.got_uadp(probe(), ("127.0.0.1", 5555))
+    announced = con._protocol.send_uadp_to.call_args[0][1].Payload.Connections[0]
+    assert [w.Name for w in announced.WriterGroups[0].DataSetWriters] == [String("DW")]
+
+
+async def test_uadp_connection_ignores_probes_it_cannot_answer() -> None:
+    """Probes filtered by TransportProfileUris, FindApplications probes (they
+    need the application information announcement, Table 169) and probes for
+    announcement types that are not implemented yet are not answered."""
+    con = PubSubConnection.udp_uadp("Answerer", UInt16(7), UdpSettings(Url="opc.udp://127.0.0.1:4841"))
+    protocol = Mock()
+    protocol.get_publisher_id.return_value = UInt16(7)
+    con._protocol = protocol
+
+    await con.got_uadp(
+        UadpNetworkMessage(
+            Payload=UadpDiscoveryProbe(
+                ProbeType=Byte(1),
+                InformationType=Byte(5),
+                TransportProfileUris=[String("http://example.org/other-profile")],
+            )
+        ),
+        ("127.0.0.1", 5555),
+    )
+    await con.got_uadp(UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(2))), ("127.0.0.1", 5555))
+    await con.got_uadp(
+        UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(1), InformationType=Byte(1))),
+        ("127.0.0.1", 5555),
+    )
+    protocol.send_uadp_to.assert_not_called()
+
+
+async def test_uadp_connection_answers_probe_over_udp() -> None:
+    """A probe datagram arriving at a running connection is answered with a
+    type 4 announcement sent back to the probe source."""
+    queue: asyncio.Queue[UadpNetworkMessage] = asyncio.Queue()
+
+    class ProbeSender(asyncio.DatagramProtocol):
+        def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+            queue.put_nowait(UadpNetworkMessage.from_binary(Buffer(data)))
+
+    loop = asyncio.get_event_loop()
+    sender_transport, _ = await loop.create_datagram_endpoint(lambda: ProbeSender(), local_addr=("127.0.0.1", 0))
+    try:
+        con = PubSubConnection.udp_uadp("Probed", UInt16(7), UdpSettings(Url="opc.udp://127.0.0.1:0"))
+        pubsub.PubSub.new(connections=[con])
+        await con.start()
+        try:
+            port = int(con._transport.get_extra_info("sockname")[1])
+            probe = UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(1), InformationType=Byte(5)))
+            sender_transport.sendto(probe.to_binary(), ("127.0.0.1", port))
+            msg = await asyncio.wait_for(queue.get(), 5)
+        finally:
+            await con.stop()
+        assert isinstance(msg.Payload, UadpDiscoveryAnnouncement)
+        assert msg.Payload.AnnouncementType == Byte(4)
+        assert msg.Payload.SequenceNumber == UInt16(0)
+        assert msg.Payload.Connections[0].Name == String("Probed")
+    finally:
+        sender_transport.close()

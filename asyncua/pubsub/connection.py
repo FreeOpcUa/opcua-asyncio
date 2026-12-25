@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Self
 
 from ..common.event_objects import PubSubTransportLimitsExceedEvent
@@ -62,7 +63,13 @@ from .mqtt import (
 from .mqtt_json import MqttJsonTransport
 from .protocols import IPubSub, PubSubReceiver
 from .reader import DataSetReader, ReaderGroup
-from .uadp import UADP_ANNOUNCEMENT_TYPE_CONNECTION_CONFIG, UadpDiscoveryAnnouncement, UadpHeader, UadpNetworkMessage
+from .uadp import (
+    UADP_ANNOUNCEMENT_TYPE_CONNECTION_CONFIG,
+    UadpDiscoveryAnnouncement,
+    UadpDiscoveryProbe,
+    UadpHeader,
+    UadpNetworkMessage,
+)
 from .udp import OpcUdp, UdpSettings
 from .utils import browse_name
 from .writer import WriterGroup
@@ -75,6 +82,10 @@ logger = logging.getLogger(__name__)
 
 
 UDP_UADP_PROFILE = String("http://opcfoundation.org/UA-Profile/Transport/pubsub-udp-uadp")
+
+# Part 14 7.2.4.6.12.2: subsequent announcements for the same probe are
+# delayed at least 500 ms; duplicate probes within the window are discarded.
+_PROBE_RESPONSE_MIN_INTERVAL = 0.5
 
 
 class PubSubConnection(PubSubInformationModel):
@@ -121,6 +132,7 @@ class PubSubConnection(PubSubInformationModel):
         self._reader_tasks = None
         self._announcement_task: asyncio.Task[None] | None = None
         self._announcement_seq = 0
+        self._probe_responses: dict[tuple[int, int, tuple[int, ...], int], float] = {}
         self._nodes: dict[NodeId, Node] = {}
 
     @staticmethod
@@ -574,11 +586,21 @@ class PubSubConnection(PubSubInformationModel):
                 self._protocol = None
             await self._set_state(PubSubState.Disabled)
 
-    def _send_discovery_announcement(self, addr: tuple[str, int]) -> None:
+    def _send_discovery_announcement(
+        self,
+        addr: tuple[str, int],
+        include_writer_groups: bool = True,
+        include_data_set_writers: bool = True,
+    ) -> None:
         """Sends a PubSubConnection configuration announcement (Part 14
         §7.2.4.6.8, Table 174) to the given discovery address."""
         if self._protocol is None:
             return
+        writer_groups = [writer._cfg for writer in self._writer_groups] if include_writer_groups else []
+        if not include_data_set_writers:
+            # Table 182: the DataSetWriters lists are only contained when the
+            # probe requested them.
+            writer_groups = [replace(cfg, DataSetWriters=[]) for cfg in writer_groups]
         announced = PubSubConnectionDataType(
             Name=self._cfg.Name,
             Enabled=self._cfg.Enabled,
@@ -586,7 +608,7 @@ class PubSubConnection(PubSubInformationModel):
             TransportProfileUri=self._cfg.TransportProfileUri,
             Address=self._cfg.Address,
             TransportSettings=self._cfg.TransportSettings,
-            WriterGroups=[writer._cfg for writer in self._writer_groups],
+            WriterGroups=writer_groups,
             ReaderGroups=[],
         )
         msg = UadpNetworkMessage(
@@ -633,13 +655,51 @@ class PubSubConnection(PubSubInformationModel):
             self._protocol.set_receiver(receiver)
         self._receiver = receiver
 
-    async def got_uadp(self, msg: UadpNetworkMessage) -> None:
+    async def got_uadp(self, msg: UadpNetworkMessage, addr: tuple[str, int] | None = None) -> None:
         """Handels a Uadp Message"""
+        if isinstance(msg.Payload, UadpDiscoveryProbe):
+            self._handle_discovery_probe(msg.Payload, addr)
+            return
         for r in self._reader_groups:
             try:
                 await r.handle_msg(msg)
             except Exception:
                 logger.exception("ReaderGroup %s failed to handle a UADP message", r.get_name())
+
+    def _handle_discovery_probe(self, probe: UadpDiscoveryProbe, addr: tuple[str, int] | None) -> None:
+        """Answers discovery probes the connection is able to serve (Part 14
+        §7.2.4.6.12.4); other probes are ignored until the matching announcement
+        types are implemented."""
+        if addr is None or self._protocol is None:
+            return
+        if int(probe.ProbeType) != 1 or int(probe.InformationType or 0) != 5:
+            # FindApplications probes need the application information
+            # announcement (Table 169) and the other publisher information
+            # probes are answered with announcements not implemented yet.
+            logger.debug(
+                "Discovery probe type %s information %s is not answered", probe.ProbeType, probe.InformationType
+            )
+            return
+        uris = [str(uri) for uri in probe.TransportProfileUris]
+        if uris and str(self._cfg.TransportProfileUri) not in uris:
+            return
+        key = (
+            int(probe.ProbeType),
+            int(probe.InformationType or 0),
+            tuple(probe.DataSetWriterIds),
+            probe.WriterGroupId,
+        )
+        now = asyncio.get_event_loop().time()
+        last = self._probe_responses.get(key)
+        if last is not None and now - last < _PROBE_RESPONSE_MIN_INTERVAL:
+            # Duplicate probes are discarded (§7.2.4.6.12.2).
+            return
+        self._probe_responses[key] = now
+        self._send_discovery_announcement(
+            addr,
+            include_writer_groups=probe.IncludeWriterGroups,
+            include_data_set_writers=probe.IncludeDataSetWriters,
+        )
 
     @uamethod
     async def _add_reader_group(self, parent: NodeId, rg: ReaderGroupDataType) -> NodeId:
