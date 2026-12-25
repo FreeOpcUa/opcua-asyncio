@@ -436,9 +436,14 @@ class WhereClauseEvaluator:
             self.logger.warning("Cast operand not implemented, assuming True")
             return True
         if el.FilterOperator == ua.FilterOperator.OfType:
-            return event.EventType == self._eval_op(ops[0], event)
+            return self._is_of_type(event.EventType, self._eval_op(ops[0], event))
         self.logger.warning("WhereClause not implemented for element: %s", el)
         raise NotImplementedError
+
+    def _is_of_type(self, event_type: ua.NodeId, type_id: Any) -> bool:
+        if event_type == type_id:
+            return True
+        return isinstance(type_id, ua.NodeId) and event_type in self._aspace._reference_subtypes_of(type_id)
 
     def _like_operator(self, string: str, pattern: str) -> bool:
         raise NotImplementedError
