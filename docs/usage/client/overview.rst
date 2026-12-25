@@ -35,6 +35,9 @@ session on an open secure channel, then activate it with its own credentials.
 ``close_session_object(id)`` use the server-assigned SessionId.
 ``disconnect()`` closes all owned sessions and the connection.
 
-The server must support multiple sessions per channel. Callers manage channel
-renewal and keep each session active; additional sessions are not automatically
-recovered.
+The server must support multiple sessions per channel.
+
+With ``Client.connect(auto_reconnect=True)``, pass an async
+``activation_callback`` to opt into session recovery. It receives the session and
+returns fresh ``ActivateSessionParameters`` for the same user. Subscriptions on
+additional sessions still require manual recovery.
