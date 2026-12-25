@@ -419,6 +419,57 @@ async def test_xml_import_reference_type_symmetric(opc: Any) -> None:
     await opc.opc.delete_nodes(nodes)
 
 
+async def test_xml_import_struct_default_encoding_is_binary(opc: Any, restore_ua_registry: Any) -> None:
+    name = f"BinaryEncodingLastStruct{type(opc.opc).__name__}"
+    xml = f"""
+    <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <NamespaceUris>
+        <Uri>http://examples.freeopcua.github.io/binaryencodinglast</Uri>
+      </NamespaceUris>
+      <UADataType NodeId="ns=1;i=3001" BrowseName="1:{name}">
+        <DisplayName>{name}</DisplayName>
+        <References>
+          <Reference ReferenceType="i=38">ns=1;i=5001</Reference>
+          <Reference ReferenceType="i=38">ns=1;i=5002</Reference>
+          <Reference ReferenceType="i=38">ns=1;i=5003</Reference>
+          <Reference ReferenceType="i=45" IsForward="false">i=22</Reference>
+        </References>
+        <Definition Name="1:{name}">
+          <Field Name="Number" DataType="i=6"/>
+        </Definition>
+      </UADataType>
+      <UAObject NodeId="ns=1;i=5001" BrowseName="Default XML">
+        <DisplayName>Default XML</DisplayName>
+        <References>
+          <Reference ReferenceType="i=38" IsForward="false">ns=1;i=3001</Reference>
+          <Reference ReferenceType="i=40">i=76</Reference>
+        </References>
+      </UAObject>
+      <UAObject NodeId="ns=1;i=5002" BrowseName="Default JSON">
+        <DisplayName>Default JSON</DisplayName>
+        <References>
+          <Reference ReferenceType="i=38" IsForward="false">ns=1;i=3001</Reference>
+          <Reference ReferenceType="i=40">i=76</Reference>
+        </References>
+      </UAObject>
+      <UAObject NodeId="ns=1;i=5003" BrowseName="Default Binary">
+        <DisplayName>Default Binary</DisplayName>
+        <References>
+          <Reference ReferenceType="i=38" IsForward="false">ns=1;i=3001</Reference>
+          <Reference ReferenceType="i=40">i=76</Reference>
+        </References>
+      </UAObject>
+    </UANodeSet>
+    """
+    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml_string(xml)]
+    idx = await opc.opc.get_namespace_index("http://examples.freeopcua.github.io/binaryencodinglast")
+    datatype = opc.opc.get_node(ua.NodeId(3001, idx))
+    binary_encoding = ua.NodeId(5003, idx)
+    assert (await datatype.read_data_type_definition()).DefaultEncodingId == binary_encoding
+    assert ua.extension_objects_by_typeid[binary_encoding] is getattr(ua, name)
+    await opc.opc.delete_nodes(nodes)
+
+
 async def test_xml_roundtrip_historizing(opc, tmpdir):
     tmp_path = tmpdir.join("tmp_test_export-historizing.xml").strpath
     v = await opc.opc.nodes.objects.add_variable(await opc.opc.register_namespace("xmlhist"), "xmlhistorizing", 1)
