@@ -20,7 +20,7 @@ from typing import Any, ClassVar
 
 import asyncua
 from asyncua import ua
-from asyncua.ua.uaerrors import UaError, UaInvalidParameterError
+from asyncua.ua.uaerrors import UaError
 from asyncua.ua.uatypes import (
     type_from_list,
     type_from_optional,
@@ -544,49 +544,43 @@ class XmlExporter:
                 dtype = ua.NodeId(variant.VariantType.value)
                 dtype_name = o_ids.ObjectIdNames[variant.VariantType.value]
             val_el = Et.SubElement(el, "Value")
-            await self._value_to_etree(val_el, dtype_name, dtype, variant.Value)
+            await self._variant_value_to_etree(val_el, dtype_name, dtype, variant.VariantType, variant.Value)
+
+    async def _variant_value_to_etree(
+        self, el: Et.Element, type_name: str, dtype: ua.NodeId, variant_type: ua.VariantType, val: Any
+    ) -> None:
+        if isinstance(val, list | tuple):
+            list_el = Et.SubElement(el, "uax:ListOf" + variant_type.name)
+            for nval in val:
+                await self._variant_value_to_etree(list_el, type_name, dtype, variant_type, nval)
+        else:
+            await self._value_to_etree(el, type_name, dtype, val)
 
     async def _value_to_etree(self, el: Et.Element, type_name: str, dtype: ua.NodeId, val: Any) -> None:
         if val is None:
             return
 
-        if isinstance(val, list | tuple):
-            if not isinstance(dtype.Identifier, int):
-                raise UaInvalidParameterError(f"Expected int, got {type(dtype.Identifier)}")
-            if dtype.NamespaceIndex == 0 and dtype.Identifier <= 21:
-                elname = "uax:ListOf" + type_name
-            else:  # this is an extensionObject:
-                elname = "uax:ListOfExtensionObject"
-
-            list_el = Et.SubElement(el, elname)
-            for nval in val:
-                await self._value_to_etree(list_el, type_name, dtype, nval)
-        else:
-            if dtype in _ABSTRACT_DATATYPES:
-                dtype = _structure_datatype(val)
-                if dtype.NamespaceIndex == 0:
-                    type_name = o_ids.ObjectIdNames[int(dtype.Identifier)]
-                else:
-                    type_name = self._node_to_string(dtype)
-            dtype_base = (await get_base_data_type(self.server.get_node(dtype))).nodeid
-
-            if dtype_base == ua.NodeId(ua.ObjectIds.Enumeration):
-                dtype_base = ua.NodeId(ua.ObjectIds.Int32)
-                type_name = ua.ObjectIdNames[int(dtype_base.Identifier)]
-            elif dtype_base == ua.NodeId(ua.ObjectIds.Structure) and isinstance(val, IntFlag):
-                dtype_base = ua.NodeId(ua.ObjectIds.UInt32)
-                type_name = ua.ObjectIdNames[int(dtype_base.Identifier)]
-
-            if (
-                dtype_base.NamespaceIndex == 0
-                and isinstance(dtype_base.Identifier, int)
-                and dtype_base.Identifier <= 21
-            ):
-                type_name = ua.ObjectIdNames[dtype_base.Identifier]
-                val_el = Et.SubElement(el, "uax:" + type_name)
-                await self._val_to_etree(val_el, dtype_base, val)
+        if dtype in _ABSTRACT_DATATYPES:
+            dtype = _structure_datatype(val)
+            if dtype.NamespaceIndex == 0:
+                type_name = o_ids.ObjectIdNames[int(dtype.Identifier)]
             else:
-                await self._extobj_to_etree(el, type_name, dtype, val)
+                type_name = self._node_to_string(dtype)
+        dtype_base = (await get_base_data_type(self.server.get_node(dtype))).nodeid
+
+        if dtype_base == ua.NodeId(ua.ObjectIds.Enumeration):
+            dtype_base = ua.NodeId(ua.ObjectIds.Int32)
+            type_name = ua.ObjectIdNames[int(dtype_base.Identifier)]
+        elif dtype_base == ua.NodeId(ua.ObjectIds.Structure) and isinstance(val, IntFlag):
+            dtype_base = ua.NodeId(ua.ObjectIds.UInt32)
+            type_name = ua.ObjectIdNames[int(dtype_base.Identifier)]
+
+        if dtype_base.NamespaceIndex == 0 and isinstance(dtype_base.Identifier, int) and dtype_base.Identifier <= 21:
+            type_name = ua.ObjectIdNames[dtype_base.Identifier]
+            val_el = Et.SubElement(el, "uax:" + type_name)
+            await self._val_to_etree(val_el, dtype_base, val)
+        else:
+            await self._extobj_to_etree(el, type_name, dtype, val)
 
     async def _extobj_to_etree(self, val_el: Et.Element, name: str, dtype: ua.NodeId, val: Any) -> None:
         if "=" in name:
