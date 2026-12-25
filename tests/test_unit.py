@@ -11,7 +11,7 @@ import pickle
 import re
 import uuid
 from dataclasses import FrozenInstanceError, dataclass, field, fields, make_dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import IntEnum, IntFlag
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,6 +31,7 @@ from asyncua.common.event_objects import BaseEvent
 from asyncua.common.structures import StructGenerator
 from asyncua.common.structures104 import clean_name, make_enum, make_structure
 from asyncua.common.ua_utils import string_to_val, string_to_variant, val_to_string
+from asyncua.common.utils import Buffer
 from asyncua.crypto import cert_gen, uacrypto
 from asyncua.crypto.security_policies import SecurityPolicyBasic256Sha256, SecurityPolicyNone
 from asyncua.server.history_sql import HistorySQLite
@@ -46,6 +47,7 @@ from asyncua.ua.ua_binary import (
     _reshape,
     extensionobject_from_binary,
     extensionobject_to_binary,
+    header_from_binary,
     nodeid_from_binary,
     nodeid_to_binary,
     struct_from_binary,
@@ -2599,3 +2601,21 @@ async def test_absolute_deadband_on_arrays_and_non_numbers(
 )
 def test_type_string_from_type_strips_string_wrappers(annotation: str, expected: str) -> None:
     assert ua.uatypes.type_string_from_type(annotation) == expected
+
+
+@pytest.mark.parametrize("skew", [timedelta(hours=-3), timedelta(0), timedelta(hours=3)])
+def test_client_accepts_previous_token_when_server_clock_differs(skew: timedelta) -> None:
+    client = _connection(TransportLimits())
+    server = _connection(TransportLimits())
+    for token_id, request_type in ((1, ua.SecurityTokenRequestType.Issue), (2, ua.SecurityTokenRequestType.Renew)):
+        token = ua.ChannelSecurityToken(
+            ChannelId=1, TokenId=token_id, CreatedAt=datetime.now(UTC) + skew, RevisedLifetime=3600000
+        )
+        client.set_channel(ua.OpenSecureChannelResult(SecurityToken=token), request_type, b"")
+    client.revolve_tokens()
+    server.security_token.TokenId = 1
+    data = Buffer(server.message_to_binary(b"sent with the old token", request_id=1))
+
+    message = client.receive_from_header_and_body(header_from_binary(data), data)
+
+    assert message.body().read(len(b"sent with the old token")) == b"sent with the old token"
