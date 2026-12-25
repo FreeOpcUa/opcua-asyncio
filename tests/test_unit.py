@@ -1935,6 +1935,8 @@ async def test_absolute_deadband_compares_against_last_reported_value() -> None:
         ua.DataValue(ua.Variant.from_python("text"), StatusCode=ua.StatusCode.UncertainLastUsableValue),
         ua.DataValue(ua.Variant(None, ua.VariantType.Null), StatusCode=ua.StatusCode.BadNoData),
         ua.DataValue(ua.Variant([1, 2, 3], ua.VariantType.Int32)),
+        ua.DataValue(ua.Variant([], ua.VariantType.Double), StatusCode=ua.StatusCode.UncertainLastUsableValue),
+        ua.DataValue(ua.Variant(["a", None], ua.VariantType.String)),
         ua.DataValue(ua.Variant([[1, 2], [3, 4]], ua.VariantType.Int32)),
         ua.DataValue(ua.Variant.from_python(ua.Argument(Name="a"))),
         ua.DataValue(ua.Variant.from_python(ua.NodeId(4, 2))),
@@ -1949,6 +1951,25 @@ def test_monitored_item_snapshot_is_an_independent_equal_copy(dv: ua.DataValue) 
     assert snapshot.StatusCode is not dv.StatusCode
     if isinstance(dv.Value.Value, (list, ua.Argument, ua.NodeId)):
         assert snapshot.Value.Value is not dv.Value.Value
+
+
+def test_monitored_item_snapshot_of_array_is_not_reached_by_later_changes() -> None:
+    numbers = [1.5, 2.5]
+    matrix = [[1, 2], [3, 4]]
+    arguments = [ua.Argument(Name="a")]
+    snapshots = [
+        _snapshot_datavalue(ua.DataValue(ua.Variant(numbers, ua.VariantType.Double))),
+        _snapshot_datavalue(ua.DataValue(ua.Variant(matrix, ua.VariantType.Int32))),
+        _snapshot_datavalue(ua.DataValue(ua.Variant(arguments, ua.VariantType.ExtensionObject))),
+    ]
+    numbers[0] = 9.0
+    matrix[0][0] = 9
+    arguments[0].Name = "b"
+    assert [snapshot.to_python() for snapshot in snapshots] == [
+        [1.5, 2.5],
+        [[1, 2], [3, 4]],
+        [ua.Argument(Name="a")],
+    ]
 
 
 @pytest.mark.parametrize(
