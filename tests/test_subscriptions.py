@@ -1063,6 +1063,24 @@ async def test_events_wrong_source(opc):
     await opc.opc.delete_nodes([o])
 
 
+async def test_events_of_type_filter_includes_subtypes(opc):
+    base = await opc.server.get_event_generator()
+    alarm = await opc.server.get_event_generator(ua.NodeIds.ExclusiveLevelAlarmType)
+    efilter = await opc.opc.get_event_filter([ua.NodeIds.BaseEventType], where_clause_generation=False)
+    alarm_type = ua.LiteralOperand(Value=ua.Variant(ua.NodeIds.AlarmConditionType, ua.VariantType.NodeId))
+    efilter.WhereClause.Elements.append(ua.ContentFilterElement(ua.FilterOperator.OfType, [alarm_type]))
+    myhandler = MySubHandler()
+    sub = await opc.opc.create_subscription(100, myhandler)
+    handle = await sub.subscribe_events_with_filter(ua.NodeIds.Server, efilter)
+    await base.trigger(message="not an alarm")
+    await alarm.trigger(message="level is too high")
+    ev = await myhandler.result()
+    assert ev.EventType == ua.NodeIds.ExclusiveLevelAlarmType
+    assert ev.Message.Text == "level is too high"
+    await sub.unsubscribe(handle)
+    await sub.delete()
+
+
 async def test_events_CustomEvent(opc):
     etype = await opc.server.create_custom_event_type(
         2,
