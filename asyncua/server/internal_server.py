@@ -21,7 +21,9 @@ from asyncua.crypto.permission_rules import User, UserRole
 
 from ..common.callback import CallbackService, EventName
 from ..common.node import Node
+from ..common.utils import ServiceError
 from ..crypto import uacrypto
+from ..crypto.security_policies import SecurityPolicy, security_policy_from_uri
 from ..crypto.validator import CertificateValidatorMethod
 from .address_space import AddressSpace, AttributeService, MethodService, NodeData, NodeManagementService, ViewService
 from .event_generator import EventGenerator
@@ -543,6 +545,33 @@ class InternalServer:
         """
         self.user_manager = _checked_user_manager(user_manager)
 
+    def _user_token_policy(
+        self, isession: InternalSession, token_type: ua.UserTokenType
+    ) -> type[SecurityPolicy] | None:
+        """
+        Security policy the endpoint used by the session requires for a user token,
+        None when the session does not use an endpoint
+        """
+        security = isession.channel_security
+        if security is None:
+            return None
+        for edp in self.endpoints:
+            if edp.SecurityMode != security.mode or edp.SecurityPolicyUri != security.policy_uri:
+                continue
+            for policy in edp.UserIdentityTokens:
+                if policy.TokenType == token_type:
+                    return security_policy_from_uri(policy.SecurityPolicyUri or security.policy_uri)
+        self.logger.warning("Rejected %s user token, the endpoint does not offer it", token_type.name)
+        raise ServiceError(ua.StatusCodes.BadIdentityTokenRejected)
+
+    def _check_user_token_algorithm(self, algorithm: str | None, required: str) -> None:
+        """
+        See specs part 4, 7.40.4: the user token policy selects the algorithm
+        """
+        if (algorithm or "") != required:
+            self.logger.warning("Rejected user token with algorithm %r, the endpoint requires %r", algorithm, required)
+            raise ServiceError(ua.StatusCodes.BadSecurityPolicyRejected)
+
     def decrypt_user_token(
         self, isession: InternalSession, token: ua.UserNameIdentityToken
     ) -> tuple[str | None, str | None]:
@@ -552,7 +581,9 @@ class InternalServer:
         user_name = token.UserName
         password = token.Password
 
-        # TODO check if algorithm is allowed, throw BadSecurityPolicyRejected if not
+        policy = self._user_token_policy(isession, ua.UserTokenType.UserName)
+        if policy is not None and password:
+            self._check_user_token_algorithm(token.EncryptionAlgorithm, policy.AsymmetricEncryptionURI)
 
         if not token.EncryptionAlgorithm:
             return user_name, None if password is None else password.decode("utf-8")
@@ -592,8 +623,6 @@ class InternalServer:
         alg = signature.Algorithm
         sig = signature.Signature
 
-        # TODO check if algorithm is allowed, throw BadSecurityPolicyRejected if not
-
         challenge = b""
         if self.certificate is not None:
             challenge += uacrypto.der_from_x509(self.certificate)
@@ -604,6 +633,10 @@ class InternalServer:
             raise ValueError("No signature")
         if cert is None or certificate_data is None:
             raise ValueError("No certificate")
+
+        policy = self._user_token_policy(isession, ua.UserTokenType.Certificate)
+        if policy is not None:
+            self._check_user_token_algorithm(alg, policy.AsymmetricSignatureURI)
 
         if alg == "http://www.w3.org/2000/09/xmldsig#rsa-sha1":
             uacrypto.verify_sha1(cert, challenge, sig)

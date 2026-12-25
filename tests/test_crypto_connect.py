@@ -6,6 +6,7 @@ from struct import pack
 
 import anyio
 import pytest
+from cryptography import x509
 
 from asyncua import CertProperties, Client, Server, ua
 from asyncua.crypto import security_policies, uacrypto
@@ -716,6 +717,152 @@ async def test_encrypted_password_is_rejected_when_sent_again_in_its_session(srv
         send_user_token(clt, tokens[0])
         with pytest.raises(ua.uaerrors.BadIdentityTokenInvalid):
             await clt.activate_session("admin", "secret")
+
+
+def send_password_encrypted_for(clt: Client, policy: type[security_policies.SecurityPolicy]) -> None:
+    def add_user_auth(params: ua.ActivateSessionParameters, username: str | None, password: str | None) -> None:
+        data, algorithm = clt._encrypt_password(password, policy.URI)
+        params.UserIdentityToken = ua.UserNameIdentityToken(
+            PolicyId=clt.server_policy(ua.UserTokenType.UserName).PolicyId,
+            UserName=username,
+            Password=data,
+            EncryptionAlgorithm=algorithm or None,
+        )
+
+    clt._add_user_auth = add_user_auth
+
+
+@pytest.mark.parametrize(
+    ("channel_policy", "password_policy"),
+    [
+        (security_policies.SecurityPolicyBasic256Sha256, security_policies.SecurityPolicyBasic128Rsa15),
+        (security_policies.SecurityPolicyBasic256Sha256, security_policies.SecurityPolicyAes256Sha256RsaPss),
+        (security_policies.SecurityPolicyAes128Sha256RsaOaep, security_policies.SecurityPolicyBasic128Rsa15),
+        (security_policies.SecurityPolicyAes256Sha256RsaPss, security_policies.SecurityPolicyBasic256Sha256),
+        (security_policies.SecurityPolicyAes256Sha256RsaPss, security_policies.SecurityPolicyBasic128Rsa15),
+    ],
+)
+async def test_password_encrypted_with_an_algorithm_of_another_policy_is_rejected(
+    srv_crypto_password: Path,
+    channel_policy: type[security_policies.SecurityPolicy],
+    password_policy: type[security_policies.SecurityPolicy],
+) -> None:
+    clt = await password_client(channel_policy, srv_crypto_password)
+    send_password_encrypted_for(clt, password_policy)
+    with pytest.raises(ua.uaerrors.BadSecurityPolicyRejected):
+        await clt.connect()
+    await clt.disconnect()
+
+
+@pytest.mark.parametrize("policy", user_token_policies)
+async def test_plaintext_password_is_rejected_when_the_endpoint_requires_encryption(
+    srv_crypto_password: Path, policy: type[security_policies.SecurityPolicy]
+) -> None:
+    clt = await password_client(policy, srv_crypto_password)
+    send_user_token(clt, ua.UserNameIdentityToken(PolicyId="username", UserName="admin", Password=b"secret"))
+    with pytest.raises(ua.uaerrors.BadSecurityPolicyRejected):
+        await clt.connect()
+    await clt.disconnect()
+
+
+async def test_plaintext_password_is_rejected_on_a_none_channel_that_offers_encryption(
+    srv_crypto_password: Path,
+) -> None:
+    clt = Client(uri_crypto)
+    clt.set_user("admin")
+    clt.set_password("secret")
+    async with clt:
+        assert await clt.nodes.objects.get_children()
+        send_user_token(clt, ua.UserNameIdentityToken(PolicyId="username", UserName="admin", Password=b"secret"))
+        with pytest.raises(ua.uaerrors.BadSecurityPolicyRejected):
+            await clt.activate_session("admin", "secret")
+
+
+async def test_user_name_without_password_reaches_the_user_manager(srv_crypto_password: Path) -> None:
+    clt = await password_client(security_policies.SecurityPolicyBasic256Sha256, srv_crypto_password)
+    clt.set_password("")
+    with pytest.raises(ua.uaerrors.BadUserAccessDenied):
+        await clt.connect()
+    await clt.disconnect()
+
+
+async def user_certificate_client(
+    server_cert: Path, signature_policy: type[security_policies.SecurityPolicy]
+) -> Client:
+    clt = Client(uri_crypto_cert)
+    await clt.set_security(
+        security_policies.SecurityPolicyBasic256Sha256,
+        peer_creds["certificate"],
+        peer_creds["private_key"],
+        None,
+        server_cert,
+        ua.MessageSecurityMode.SignAndEncrypt,
+    )
+    user_certificate = await uacrypto.load_certificate(peer_creds["certificate"])
+    user_private_key = await uacrypto.load_private_key(peer_creds["private_key"])
+
+    def add_user_auth(params: ua.ActivateSessionParameters, username: str | None, password: str | None) -> None:
+        assert clt.security_policy.peer_certificate and clt._server_nonce
+        challenge = clt.security_policy.peer_certificate + clt._server_nonce
+        signature, algorithm = security_policies.sign_asymmetric(user_private_key, challenge, signature_policy.URI)
+        params.UserIdentityToken = ua.X509IdentityToken(
+            PolicyId=clt.server_policy(ua.UserTokenType.Certificate).PolicyId,
+            CertificateData=uacrypto.der_from_x509(user_certificate),
+        )
+        params.UserTokenSignature = ua.SignatureData(Algorithm=algorithm, Signature=signature)
+
+    clt.set_user("test1")
+    clt._add_user_auth = add_user_auth
+    return clt
+
+
+async def test_user_certificate_signed_with_the_algorithm_of_the_endpoint(srv_crypto_one_cert) -> None:
+    _, cert = srv_crypto_one_cert
+    async with await user_certificate_client(cert, security_policies.SecurityPolicyBasic256Sha256) as clt:
+        assert await clt.nodes.objects.get_children()
+
+
+@pytest.mark.parametrize(
+    "signature_policy",
+    [security_policies.SecurityPolicyBasic128Rsa15, security_policies.SecurityPolicyAes256Sha256RsaPss],
+)
+async def test_user_certificate_signed_with_an_algorithm_of_another_policy_is_rejected(
+    srv_crypto_one_cert, signature_policy: type[security_policies.SecurityPolicy]
+) -> None:
+    _, cert = srv_crypto_one_cert
+    clt = await user_certificate_client(cert, signature_policy)
+    with pytest.raises(ua.uaerrors.BadSecurityPolicyRejected):
+        await clt.connect()
+    await clt.disconnect()
+
+
+async def test_user_certificate_is_rejected_when_the_endpoint_does_not_offer_it() -> None:
+    srv = Server(user_manager=PasswordUserManager())
+    await srv.init()
+    srv.set_endpoint(uri_no_crypto)
+    srv.set_security_policy([ua.SecurityPolicyType.NoSecurity])
+    clt = Client(uri_no_crypto)
+    clt.user_certificate = await uacrypto.load_certificate(peer_creds["certificate"])
+    clt.user_private_key = await uacrypto.load_private_key(peer_creds["private_key"])
+    add_certificate_auth = clt._add_certificate_auth
+
+    def add_signed_certificate_auth(
+        params: ua.ActivateSessionParameters,
+        certificate: x509.Certificate,
+        challenge: bytes,
+        chain: list[x509.Certificate] | None = None,
+    ) -> None:
+        add_certificate_auth(params, certificate, challenge, chain)
+        signature, algorithm = security_policies.sign_asymmetric(
+            clt.user_private_key, challenge, security_policies.SecurityPolicyBasic256Sha256.URI
+        )
+        params.UserTokenSignature = ua.SignatureData(Algorithm=algorithm, Signature=signature)
+
+    clt._add_certificate_auth = add_signed_certificate_auth
+    async with srv:
+        with pytest.raises(ua.uaerrors.BadIdentityTokenRejected):
+            await clt.connect()
+        await clt.disconnect()
 
 
 def encrypted_user_token(srv: Server, secret: bytes) -> ua.UserNameIdentityToken:
