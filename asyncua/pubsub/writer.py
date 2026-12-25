@@ -523,8 +523,12 @@ class WriterGroup(PubSubInformationModel):
         writer_group_id: Id for the subscriber to identify the writer_group
         enabled: if not enabled no msg are generated
         publishing_interval: time between each publish
+        keep_alive_time: no keep-alive messages are sent because a DataSetMessage is
+            sent on every PublishingInterval; a warning is logged when PublishingInterval
+            exceeds KeepAliveTime (Part 14 6.2.6.3), 0 disables the check
         payload_header: add the count and list of DataSetWriterIds to the UADP header
         """
+        WriterGroup._warn_keepalive(publishing_interval or Duration(0), keep_alive_time or Duration(0))
         mask = (
             UadpNetworkMessageContentMask.PublisherId
             | UadpNetworkMessageContentMask.GroupHeader
@@ -618,6 +622,13 @@ class WriterGroup(PubSubInformationModel):
         if keep_alive_time > 0 and publishing_interval > keep_alive_time:
             raise UaError(
                 f"PublishingInterval ({publishing_interval} ms) must not exceed KeepAliveTime ({keep_alive_time} ms)"
+            )
+
+    @staticmethod
+    def _warn_keepalive(publishing_interval: Duration, keep_alive_time: Duration) -> None:
+        if keep_alive_time > 0 and publishing_interval > keep_alive_time:
+            logger.warning(
+                "PublishingInterval (%s ms) exceeds KeepAliveTime (%s ms)", publishing_interval, keep_alive_time
             )
 
     @staticmethod

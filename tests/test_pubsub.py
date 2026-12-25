@@ -1,6 +1,9 @@
 import asyncio
 import logging
+import selectors
+import socket
 import struct
+import time
 import uuid
 from datetime import UTC
 from typing import Any, ClassVar
@@ -20,6 +23,7 @@ from asyncua.pubsub.uadp import (
     UadpChunk,
     UadpDataSetDataValue,
     UadpDataSetDeltaVariant,
+    UadpDataSetKeepAlive,
     UadpDataSetMessageHeader,
     UadpDataSetRaw,
     UadpDataSetSkipped,
@@ -807,6 +811,112 @@ def test_udp_settings_without_address_cannot_send() -> None:
         settings.get_address()
 
 
+def _local_ipv4() -> str | None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect(("192.0.2.1", 1))
+            return probe.getsockname()[0]
+        except OSError:
+            return None
+
+
+def _free_udp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def test_udp_socket_sets_the_send_interface_for_multicast() -> None:
+    """Part 14 7.3.2.2: the configured NetworkInterface selects the outgoing interface."""
+    interface = _local_ipv4()
+    if interface is None:
+        pytest.skip("no usable IPv4 interface")
+    port = _free_udp_port()
+    settings = UdpSettings(Addr=("224.0.0.100", port), Adapter=(interface, port))
+    sock, _, _ = settings.create_socket()
+    try:
+        value = sock.getsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF)
+        if isinstance(value, int):
+            value = struct.pack("<I", value & 0xFFFFFFFF)
+        assert value == socket.inet_aton(interface)
+    finally:
+        sock.close()
+
+
+def test_udp_multicast_end_to_end_on_the_configured_interface() -> None:
+    """A socket joined and sending on the configured interface receives its own multicast."""
+    interface = _local_ipv4()
+    if interface is None:
+        pytest.skip("no usable IPv4 interface")
+    port = _free_udp_port()
+    settings = UdpSettings(Addr=("224.0.0.101", port), Adapter=(interface, port))
+    try:
+        sock, _, _ = settings.create_socket()
+    except (UaError, OSError) as exc:
+        pytest.skip(f"cannot join a multicast group on {interface} here: {exc}")
+    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(interface))
+        tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+        tx.sendto(b"ping", ("224.0.0.101", port))
+        deadline = time.monotonic() + 2.0
+        with selectors.DefaultSelector() as selector:
+            selector.register(sock, selectors.EVENT_READ)
+            while time.monotonic() < deadline:
+                if selector.select(deadline - time.monotonic()):
+                    assert sock.recvfrom(1024)[0] == b"ping"
+                    return
+        pytest.fail("no multicast datagram was received on the configured interface")
+    finally:
+        tx.close()
+        sock.close()
+
+
+def test_udp_socket_enables_broadcast_for_broadcast_addresses() -> None:
+    """Part 14 7.3.2.2 covers broadcast; sending there requires SO_BROADCAST."""
+    settings = UdpSettings(Addr=("255.255.255.255", _free_udp_port()))
+    sock, _, _ = settings.create_socket()
+    try:
+        assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST) == 1
+    finally:
+        sock.close()
+
+
+@pytest.mark.parametrize("destination", ["224.0.0.100", "127.0.0.1"])
+def test_udp_socket_reports_an_unusable_interface_clearly(destination: str) -> None:
+    port = _free_udp_port()
+    settings = UdpSettings(Addr=(destination, port), Adapter=("192.0.2.1", port))
+    with pytest.raises(UaError, match=r"192\.0\.2\.1"):
+        settings.create_socket()
+
+
+def test_udp_socket_rejects_a_non_ip_interface() -> None:
+    settings = UdpSettings(Addr=("224.0.0.100", _free_udp_port()), Adapter=("Ethernet", 4841))
+    with pytest.raises(UaError, match="Ethernet"):
+        settings.create_socket()
+
+
+def test_udp_socket_reports_an_unresolvable_host_clearly() -> None:
+    settings = UdpSettings(Addr=("no-such-host.invalid", 4841))
+    with pytest.raises(UaError, match=r"no-such-host\.invalid"):
+        settings.create_socket()
+
+
+def test_udp_settings_network_interface_roundtrip() -> None:
+    settings = UdpSettings(Addr=("224.0.0.1", 4840), Adapter=("192.168.1.10", 4840))
+    address = settings.get_address()
+    assert address.NetworkInterface == "192.168.1.10"
+    assert str(address.Url) == "opc.udp://224.0.0.1:4840"
+    from_cfg = UdpSettings.from_cfg(
+        ua.PubSubConnectionDataType(
+            Address=ua.NetworkAddressUrlDataType(NetworkInterface="192.168.1.10", Url="opc.udp://224.0.0.1:4840")
+        )
+    )
+    assert from_cfg.Adapter == ("192.168.1.10", 4840)
+    empty = UdpSettings(Url="opc.udp://224.0.0.1:4840", Adapter=("", 4840))
+    assert empty.Adapter == (None, 4840)
+
+
 async def test_raw_dataset_status_is_status_code():
     """Raw (fixed-layout) datasets must expose a StatusCode object, not a raw int.
 
@@ -1374,3 +1484,186 @@ def test_dataset_meta_remove_field():
     meta.remove_field("Removed")
     assert meta.get_field("Removed") is None
     assert [f.Name for f in meta.get_config().Fields] == ["Kept"]
+
+
+def test_uadp_keepalive_message_roundtrip() -> None:
+    msg = UadpNetworkMessage(
+        UadpHeader(UInt16(16)),
+        GroupHeader=UadpGroupHeader(UInt16(2), NetworkMessageNo=UInt16(3), SequenceNo=UInt16(5)),
+        DataSetPayloadHeader=[UInt16(5)],
+        Payload=[UadpDataSetKeepAlive(UadpDataSetMessageHeader(SequenceNo=UInt16(7)))],
+    )
+    decoded = UadpNetworkMessage.from_binary(Buffer(msg.to_binary()))
+    assert isinstance(decoded.Payload, list)
+    assert len(decoded.Payload) == 1
+    keepalive = decoded.Payload[0]
+    assert isinstance(keepalive, UadpDataSetKeepAlive)
+    assert keepalive.Header.SequenceNo == UInt16(7)
+
+
+async def test_uadp_reader_accepts_keepalive_without_updating_data() -> None:
+    received: list[list[pubsub.DataSetValue]] = []
+
+    class RecordingSubscribed:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            received.append(fields)
+
+        async def on_state_change(self, meta: DataSetMeta, state: ua.PubSubState) -> None:
+            pass
+
+    reader = DataSetReader.new(
+        Variant.from_python(UInt16(1)),
+        UInt16(0),
+        UInt16(1),
+        enabled=True,
+        subscribed=RecordingSubscribed(),
+    )
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        assert reader.timeout_ev is not None
+        await reader.handle_dataset(UadpDataSetKeepAlive(UadpDataSetMessageHeader(SequenceNo=UInt16(1))))
+        assert not received
+        assert reader.timeout_ev.is_set()
+    finally:
+        await reader.stop()
+
+
+async def test_uadp_reader_recovers_from_message_timeout_on_keepalive() -> None:
+    timed_out = asyncio.Event()
+    recovered = asyncio.Event()
+
+    class StateObserver:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            pass
+
+        async def on_state_change(self, meta: DataSetMeta, state: ua.PubSubState) -> None:
+            if state == ua.PubSubState.Error:
+                timed_out.set()
+            elif state == ua.PubSubState.Operational:
+                recovered.set()
+
+    reader = DataSetReader.new(
+        Variant.from_python(UInt16(1)),
+        UInt16(0),
+        UInt16(1),
+        enabled=True,
+        subscribed=StateObserver(),
+    )
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        await asyncio.wait_for(timed_out.wait(), 1)
+        assert await reader.get_state() == ua.PubSubState.Error
+        recovered.clear()
+        await reader.handle_dataset(UadpDataSetKeepAlive(UadpDataSetMessageHeader(SequenceNo=UInt16(1))))
+        await asyncio.wait_for(recovered.wait(), 1)
+        assert await reader.get_state() == ua.PubSubState.Operational
+    finally:
+        await reader.stop()
+
+
+async def test_failing_reader_does_not_block_other_readers() -> None:
+    meta = DataSetMeta.Create("Isolated", dataset_fields=[pubsub.DataSetField.CreateScalar("Value", VariantType.Int32)])
+
+    class FailingSubscribed:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            raise RuntimeError("handler failed")
+
+    received: list[list[pubsub.DataSetValue]] = []
+
+    class RecordingSubscribed:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            received.append(fields)
+
+    group = ReaderGroup.new(
+        name="Isolated readers",
+        reader=[
+            DataSetReader.new(
+                Variant.from_python(UInt16(1)),
+                UInt16(0),
+                UInt16(5),
+                meta=meta,
+                enabled=True,
+                subscribed=FailingSubscribed(),
+            ),
+            DataSetReader.new(
+                Variant.from_python(UInt16(1)),
+                UInt16(0),
+                UInt16(5),
+                meta=meta,
+                enabled=True,
+                subscribed=RecordingSubscribed(),
+            ),
+        ],
+        enable=True,
+    )
+    msg = UadpNetworkMessage(
+        UadpHeader(UInt16(1)),
+        DataSetPayloadHeader=[UInt16(5)],
+        Payload=[UadpDataSetVariant(UadpDataSetMessageHeader(), [Variant.from_python(42)])],
+    )
+    await group.handle_msg(msg)
+    assert len(received) == 1
+
+
+async def test_failing_reader_group_does_not_block_other_reader_groups() -> None:
+    con = _udp_connection("Isolated reader groups")
+
+    class FailingReaderGroup:
+        async def handle_msg(self, msg: UadpNetworkMessage) -> None:
+            raise RuntimeError("group failed")
+
+        def get_name(self) -> String | None:
+            return "Failing"
+
+    received: list[UadpNetworkMessage] = []
+
+    class RecordingReaderGroup:
+        async def handle_msg(self, msg: UadpNetworkMessage) -> None:
+            received.append(msg)
+
+        def get_name(self) -> String | None:
+            return "Recording"
+
+    con._reader_groups = [FailingReaderGroup(), RecordingReaderGroup()]
+    msg = _get_test_msg()
+    await con.got_uadp(msg)
+    assert received == [msg]
+
+
+def test_uadp_writer_group_warns_on_keepalive_time(caplog: pytest.LogCaptureFixture) -> None:
+    group = pubsub.WriterGroup.new_uadp(
+        name=String("G"),
+        writer_group_id=UInt16(1),
+        publishing_interval=ua.Duration(1000),
+        keep_alive_time=ua.Duration(5000),
+    )
+    assert group._cfg.KeepAliveTime == 5000
+    assert "KeepAliveTime" not in caplog.text
+    group = pubsub.WriterGroup.new_uadp(
+        name=String("G"),
+        writer_group_id=UInt16(1),
+        publishing_interval=ua.Duration(10000),
+    )
+    assert group._cfg.PublishingInterval == 10000
+    assert "exceeds KeepAliveTime" in caplog.text
+
+
+async def test_uadp_connection_start_warns_on_keepalive(caplog: pytest.LogCaptureFixture) -> None:
+    cfg = ua.WriterGroupDataType(
+        Name="G",
+        PublishingInterval=ua.Duration(1000),
+        KeepAliveTime=ua.Duration(500),
+        MessageSettings=ua.UadpWriterGroupMessageDataType(),
+    )
+    group = pubsub.WriterGroup(cfg)
+    con = PubSubConnection.udp_uadp(
+        "Long publishing interval", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+    )
+    pubsub.PubSub.new(connections=[con])
+    await con.start()
+    try:
+        assert "exceeds KeepAliveTime" in caplog.text
+    finally:
+        await con.stop()

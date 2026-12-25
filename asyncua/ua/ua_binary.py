@@ -824,6 +824,14 @@ def _encoding_for_class_via_mro(cls: type) -> Any:
     raise KeyError(f"No registered encoding for class {cls}")
 
 
+@functools.cache
+def _encoding_id(cls: type) -> ua.NodeId:
+    type_id = ua.typeid_by_extension_objects.get(cls)
+    if type_id is None:
+        type_id = _encoding_for_class_via_mro(cls)
+    return type_id
+
+
 def extensionobject_to_binary(obj: Any) -> bytes:
     """
     Convert Python object to binary-coded ExtensionObject.
@@ -837,9 +845,7 @@ def extensionobject_to_binary(obj: Any) -> bytes:
         encoding = 0
         body = None
     else:
-        type_id = ua.typeid_by_extension_objects.get(obj.__class__)
-        if type_id is None:
-            type_id = _encoding_for_class_via_mro(obj.__class__)
+        type_id = _encoding_id(obj.__class__)
         encoding = 0x01
         body = struct_to_binary(obj)
     packet = [
@@ -1053,3 +1059,19 @@ def uatcp_to_binary(
     binmsg = struct_to_binary(message)
     header.body_size = len(binmsg)
     return header_to_binary(header) + binmsg
+
+
+def clear_type_caches() -> None:
+    """Drop the cached serializers so that replaced classes can be freed."""
+    for cached in (
+        resolve_uatype,
+        create_dataclass_serializer,
+        create_enum_serializer,
+        create_type_serializer,
+        create_list_serializer,
+        _create_list_deserializer,
+        _create_type_deserializer,
+        _create_dataclass_deserializer,
+        _encoding_id,
+    ):
+        cached.cache_clear()

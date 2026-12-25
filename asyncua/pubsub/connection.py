@@ -96,7 +96,7 @@ class PubSubConnection(PubSubInformationModel):
         ]:
             raise UaError(f"No valid publisher_id: {self._cfg.PublisherId}")
         if self._cfg.TransportProfileUri not in (UDP_UADP_PROFILE, MQTT_JSON_PROFILE):
-            raise UaError(f"Not supported PubSub Profile: f{self._cfg.TransportProfileUri}")
+            raise UaError(f"Not supported PubSub Profile: {self._cfg.TransportProfileUri}")
         self._mqtt_client: MqttClient | None = None
         self._mqtt_filters: list[str] = []
         self._network_factory: Any = OpcUdp
@@ -295,6 +295,8 @@ class PubSubConnection(PubSubInformationModel):
             if isinstance(msg_cfg, JsonWriterGroupMessageDataType):
                 WriterGroup._validate_keepalive(group._cfg.PublishingInterval, group._cfg.KeepAliveTime)
                 WriterGroup._validate_qos_override(group._writer)
+            else:
+                WriterGroup._warn_keepalive(group._cfg.PublishingInterval, group._cfg.KeepAliveTime)
         for reader_group in self._reader_groups:
             for reader in reader_group._reader:
                 message_settings = reader._cfg.MessageSettings
@@ -587,7 +589,10 @@ class PubSubConnection(PubSubInformationModel):
     async def got_uadp(self, msg: UadpNetworkMessage) -> None:
         """Handels a Uadp Message"""
         for r in self._reader_groups:
-            await r.handle_msg(msg)
+            try:
+                await r.handle_msg(msg)
+            except Exception:
+                logger.exception("ReaderGroup %s failed to handle a UADP message", r.get_name())
 
     @uamethod
     async def _add_reader_group(self, parent: NodeId, rg: ReaderGroupDataType) -> NodeId:
