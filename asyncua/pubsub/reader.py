@@ -70,6 +70,7 @@ from .uadp import (
     UadpDataSetMessage,
     UadpDataSetMessageHeader,
     UadpDataSetRaw,
+    UadpDataSetSkipped,
     UadpDataSetVariant,
     UadpNetworkMessage,
 )
@@ -554,19 +555,24 @@ class ReaderGroup(PubSubInformationModel):
                         if reader._cfg.DataSetWriterId != 0:
                             for i, ds_w_id in enumerate(ds_writer_ids):
                                 if ds_w_id == reader._cfg.DataSetWriterId:
+                                    payload_msg = msg.Payload[i]
+                                    if isinstance(payload_msg, UadpDataSetSkipped):
+                                        continue
                                     found_reader = True
                                     try:
-                                        await reader.handle_dataset(msg.Payload[i])
+                                        await reader.handle_dataset(payload_msg)
                                     except Exception:
                                         logger.exception(
                                             "DataSetReader %s failed to handle a DataSetMessage",
                                             reader._cfg.Name,
                                         )
                         else:
-                            for i, _ in enumerate(ds_writer_ids):
+                            for payload_msg in msg.Payload:
+                                if isinstance(payload_msg, UadpDataSetSkipped):
+                                    continue
                                 found_reader = True
                                 try:
-                                    await reader.handle_dataset(msg.Payload[i])
+                                    await reader.handle_dataset(payload_msg)
                                 except Exception:
                                     logger.exception(
                                         "DataSetReader %s failed to handle a DataSetMessage",
