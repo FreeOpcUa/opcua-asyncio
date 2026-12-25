@@ -31,11 +31,16 @@ def _snapshot_datavalue(dv: ua.DataValue) -> ua.DataValue:
     Return a copy of a DataValue that later changes to the original cannot reach.
     """
     variant = dv.Value
-    if type(variant) is not ua.Variant or type(variant.Value) not in _IMMUTABLE_TYPES or variant.Dimensions is not None:
+    if type(variant) is not ua.Variant or variant.Dimensions is not None:
+        return copy.deepcopy(dv)
+    value = variant.Value
+    if type(value) is list and _IMMUTABLE_TYPES.issuperset(map(type, value)):
+        value = value.copy()
+    elif type(value) not in _IMMUTABLE_TYPES:
         return copy.deepcopy(dv)
     status = dv.StatusCode
     snapshot = ua.DataValue(
-        ua.Variant(variant.Value, variant.VariantType, None, variant.is_array),
+        ua.Variant(value, variant.VariantType, None, variant.is_array),
         None if status is None else ua.StatusCode(status.value),
         dv.SourceTimestamp,
         dv.ServerTimestamp,
