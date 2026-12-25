@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Literal, Self
 
 from ..common import instantiate_util
 from ..common.node import Node
@@ -82,6 +82,31 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_SEQ_MODULUS_UADP = 0x10000
+_SEQ_MODULUS_JSON = 0x100000000
+
+
+def classify_sequence(sequence: int, last: int | None, modulus: int) -> Literal["new", "duplicate", "old", "invalid"]:
+    """Classify a received sequence number against the last processed one (Part 14 §7.2.3).
+
+    The spec formula ``(received - 1 - last) modulo 2^N`` (Table 152) bounds the
+    result: below ``modulus // 4`` the message is newer and shall be processed,
+    above ``modulus - modulus // 4`` it is older than or the same as the last
+    processed message and shall be ignored, and anything in between is invalid
+    and shall be ignored as well. ``last is None`` accepts the first message of
+    a stream unconditionally.
+    """
+    if last is None:
+        return "new"
+    distance = (sequence - 1 - last) % modulus
+    if distance == modulus - 1:
+        return "duplicate"
+    if distance < modulus // 4:
+        return "new"
+    if distance > modulus - modulus // 4:
+        return "old"
+    return "invalid"
+
 
 def status_to_status_code(status: UInt16 | None) -> StatusCode:
     """Upgrade the header status to a full StatusCode."""
@@ -126,6 +151,7 @@ class DataSetReader(PubSubInformationModel):
                 self._cfg.SubscribedDataSet = get_subscribed_dataset()
         self._task: asyncio.Task[None] | None = None
         self.timeout_ev: asyncio.Event | None = None
+        self._seq_state: dict[tuple[str, int], int] = {}
 
     @classmethod
     def new_json(
@@ -251,6 +277,30 @@ class DataSetReader(PubSubInformationModel):
     def _writer_matches(self, writer_id: int | None) -> bool:
         return writer_id is None or self._cfg.DataSetWriterId in (0, writer_id)
 
+    def _accept_sequence(
+        self, publisher_id: str | None, writer_id: int | None, sequence: int | None, modulus: int
+    ) -> bool:
+        if publisher_id is None or writer_id is None or sequence is None:
+            return True
+        key = (publisher_id, int(writer_id))
+        verdict = classify_sequence(sequence, self._seq_state.get(key), modulus)
+        if verdict == "invalid":
+            # the stream cannot be resynchronized by sequence arithmetic, discard the
+            # record so the next message is accepted again (cf. Part 14 §7.2.3)
+            self._seq_state.pop(key, None)
+        if verdict != "new":
+            logger.debug(
+                "%s: dropping %s message from publisher %s, DataSetWriter %s (sequence %s)",
+                self._cfg.Name,
+                verdict,
+                publisher_id,
+                writer_id,
+                sequence,
+            )
+            return False
+        self._seq_state[key] = sequence
+        return True
+
     async def handle_json_message(self, msg: JsonNetworkMsg) -> bool:
         """Handles a JSON NetworkMessage, returns True if a DataSetMessage was delivered to this reader"""
         if not self._cfg.Enabled or not self._publisher_matches(msg.PublisherId):
@@ -259,10 +309,16 @@ class DataSetReader(PubSubInformationModel):
         for ds in msg.Messages:
             if not self._publisher_matches(ds.PublisherId) or not self._writer_matches(ds.DataSetWriterId):
                 continue
+            if ds.RawPayload is None:
+                # keep-alives carry no data but reset the receive timeout (Part 14 §6.2.9.6)
+                if self.timeout_ev is not None:
+                    self.timeout_ev.set()
+                continue
+            publisher = ds.PublisherId if ds.PublisherId is not None else msg.PublisherId
+            if not self._accept_sequence(publisher, ds.DataSetWriterId, ds.SequenceNumber, _SEQ_MODULUS_JSON):
+                continue
             if self.timeout_ev is not None:
                 self.timeout_ev.set()
-            if ds.RawPayload is None:
-                continue
             await self.handle_json_dataset(ds, msg.promoted_fields)
             delivered = True
         return delivered
@@ -343,14 +399,20 @@ class DataSetReader(PubSubInformationModel):
         if self._subscribed:
             await self._subscribed.on_state_change(self._meta, PubSubState.Operational)
         timed_out = False
+        missed_timeouts = 0
         while 1:
             if self._cfg.MessageReceiveTimeout == 0 or self.timeout_ev is None:
                 await asyncio.sleep(0.1)
             else:
                 try:
-                    await asyncio.wait_for(self.timeout_ev.wait(), self._cfg.MessageReceiveTimeout / 1000)
+                    async with asyncio.timeout(self._cfg.MessageReceiveTimeout / 1000):
+                        await self.timeout_ev.wait()
                     self.timeout_ev.clear()
                 except TimeoutError:
+                    missed_timeouts += 1
+                    if missed_timeouts == 2:
+                        # Part 14 §7.2.3: discard the records so restarted publishers resume
+                        self._seq_state.clear()
                     if not timed_out:
                         timed_out = True
                         logger.warning("%s: Timed out", self._cfg.Name)
@@ -358,6 +420,7 @@ class DataSetReader(PubSubInformationModel):
                         if self._subscribed:
                             await self._subscribed.on_state_change(self._meta, PubSubState.Error)
                 else:
+                    missed_timeouts = 0
                     if timed_out:
                         timed_out = False
                         logger.info("%s: recovered from message timeout", self._cfg.Name)
@@ -366,6 +429,7 @@ class DataSetReader(PubSubInformationModel):
                             await self._subscribed.on_state_change(self._meta, PubSubState.Operational)
 
     async def start(self) -> None:
+        self._seq_state.clear()
         self.timeout_ev = asyncio.Event()
         self._task = asyncio.create_task(self._timeout_task())
 
@@ -496,6 +560,27 @@ class ReaderGroup(PubSubInformationModel):
         if self._node is not None and self._server is not None:
             await reader._init_information_model(self._node, self._server)
 
+    async def _handle_payload(self, reader: DataSetReader, msg: UadpNetworkMessage, index: int) -> bool:
+        assert isinstance(msg.Payload, Iterable)
+        payload = msg.Payload[index]
+        if isinstance(payload, UadpDataSetKeepAlive):
+            # keep-alives carry no data but reset the receive timeout (Part 14 §6.2.9.6)
+            if reader.timeout_ev is not None:
+                reader.timeout_ev.set()
+            return True
+        writer_id = msg.DataSetPayloadHeader[index] if msg.DataSetPayloadHeader else None
+        publisher_id = str(msg.Header.PublisherId) if msg.Header.PublisherId is not None else None
+        if not reader._accept_sequence(publisher_id, writer_id, payload.Header.SequenceNo, _SEQ_MODULUS_UADP):
+            return False
+        try:
+            await reader.handle_dataset(payload)
+        except Exception:
+            logger.exception(
+                "DataSetReader %s failed to handle a DataSetMessage",
+                reader._cfg.Name,
+            )
+        return True
+
     async def handle_msg(self, msg: UadpNetworkMessage) -> None:
         pubid = Variant.from_python(msg.Header.PublisherId)
         if msg.GroupHeader is not None:
@@ -522,24 +607,12 @@ class ReaderGroup(PubSubInformationModel):
                         if reader._cfg.DataSetWriterId != 0:
                             for i, ds_w_id in enumerate(ds_writer_ids):
                                 if ds_w_id == reader._cfg.DataSetWriterId:
-                                    found_reader = True
-                                    try:
-                                        await reader.handle_dataset(msg.Payload[i])
-                                    except Exception:
-                                        logger.exception(
-                                            "DataSetReader %s failed to handle a DataSetMessage",
-                                            reader._cfg.Name,
-                                        )
+                                    if await self._handle_payload(reader, msg, i):
+                                        found_reader = True
                         else:
                             for i, _ in enumerate(ds_writer_ids):
-                                found_reader = True
-                                try:
-                                    await reader.handle_dataset(msg.Payload[i])
-                                except Exception:
-                                    logger.exception(
-                                        "DataSetReader %s failed to handle a DataSetMessage",
-                                        reader._cfg.Name,
-                                    )
+                                if await self._handle_payload(reader, msg, i):
+                                    found_reader = True
         if not found_reader:
             logger.info("Got Message with no matching reader: %s %s!", msg.Header.PublisherId, msg)
 

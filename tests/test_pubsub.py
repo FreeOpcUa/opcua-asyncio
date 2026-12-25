@@ -23,6 +23,7 @@ from asyncua.pubsub.uadp import (
     UadpChunk,
     UadpDataSetDataValue,
     UadpDataSetKeepAlive,
+    UadpDataSetMessage,
     UadpDataSetMessageHeader,
     UadpDataSetRaw,
     UadpDataSetVariant,
@@ -1458,3 +1459,153 @@ async def test_uadp_connection_start_warns_on_keepalive(caplog: pytest.LogCaptur
         assert "exceeds KeepAliveTime" in caplog.text
     finally:
         await con.stop()
+
+
+class _UadpDeliverySink:
+    def __init__(self) -> None:
+        self.deliveries = 0
+
+    async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+        self.deliveries += 1
+
+    async def on_state_change(self, meta: DataSetMeta, state: ua.PubSubState) -> None:
+        pass
+
+
+def _uadp_seq_reader(
+    dataset_writer_id: UInt16 = UInt16(1),
+) -> tuple[DataSetReader, _UadpDeliverySink]:
+    sink = _UadpDeliverySink()
+    dataset = DataSetMeta.Create(String("SeqDedup"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Int32"), VariantType.Int32))
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(16)),
+        writer_group_id=UInt16(0),
+        dataset_writer_id=dataset_writer_id,
+        meta=dataset,
+        subscribed=sink,
+        enabled=True,
+    )
+    return reader, sink
+
+
+def _uadp_payload(sequence: int | None) -> UadpDataSetVariant:
+    return UadpDataSetVariant(
+        Header=UadpDataSetMessageHeader(SequenceNo=UInt16(sequence) if sequence is not None else None),
+        Data=[Variant.from_python(Int32(1))],
+    )
+
+
+def _uadp_seq_msg(
+    writer_ids: list[UInt16] | None,
+    payloads: list[UadpDataSetMessage],
+) -> UadpNetworkMessage:
+    return UadpNetworkMessage(
+        UadpHeader(PublisherId=UInt16(16)),
+        GroupHeader=UadpGroupHeader(WriterGroupId=UInt16(1)),
+        DataSetPayloadHeader=writer_ids if writer_ids is not None else [],
+        Payload=payloads,
+    )
+
+
+async def _uadp_seq_group(reader: DataSetReader) -> ReaderGroup:
+    return ReaderGroup.new(name="SeqDedup", reader=[reader], enable=True)
+
+
+async def test_uadp_reader_drops_duplicate_network_messages() -> None:
+    reader, sink = _uadp_seq_reader()
+    group = await _uadp_seq_group(reader)
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(0)]))
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(0)]))
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(1)]))
+    assert sink.deliveries == 2
+
+
+async def test_uadp_reader_drops_stale_messages_after_a_gap() -> None:
+    reader, sink = _uadp_seq_reader()
+    group = await _uadp_seq_group(reader)
+    for sequence in (0, 2, 1, 3):
+        await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(sequence)]))
+    assert sink.deliveries == 3
+
+
+async def test_uadp_reader_accepts_uint16_sequence_rollover() -> None:
+    reader, sink = _uadp_seq_reader()
+    group = await _uadp_seq_group(reader)
+    for sequence in (0xFFFE, 0xFFFF, 0, 0xFFFF):
+        await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(sequence)]))
+    assert sink.deliveries == 3
+
+
+async def test_uadp_reader_tracks_dataset_writers_in_one_message_separately() -> None:
+    reader, sink = _uadp_seq_reader(dataset_writer_id=UInt16(0))
+    group = await _uadp_seq_group(reader)
+    msg = _uadp_seq_msg([UInt16(1), UInt16(2)], [_uadp_payload(0), _uadp_payload(0)])
+    await group.handle_msg(msg)
+    await group.handle_msg(msg)
+    await group.handle_msg(_uadp_seq_msg([UInt16(1), UInt16(2)], [_uadp_payload(1), _uadp_payload(1)]))
+    assert sink.deliveries == 4
+
+
+async def test_uadp_reader_passes_through_fixed_layout_without_payload_header() -> None:
+    reader, sink = _uadp_seq_reader(dataset_writer_id=UInt16(0))
+    group = await _uadp_seq_group(reader)
+    msg = _uadp_seq_msg(None, [_uadp_payload(0), _uadp_payload(0)])
+    await group.handle_msg(msg)
+    await group.handle_msg(msg)
+    assert sink.deliveries == 4
+
+
+async def test_uadp_reader_skips_keepalives_without_tracking_them() -> None:
+    reader, sink = _uadp_seq_reader()
+    group = await _uadp_seq_group(reader)
+    keepalive = UadpDataSetKeepAlive(Header=UadpDataSetMessageHeader(SequenceNo=UInt16(1)))
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(0)]))
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [keepalive]))
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [keepalive]))
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(1)]))
+    assert sink.deliveries == 2
+
+
+async def test_uadp_keepalives_keep_the_reader_alive(caplog: pytest.LogCaptureFixture) -> None:
+    reader, sink = _uadp_seq_reader()
+    group = await _uadp_seq_group(reader)
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        keepalive = UadpDataSetKeepAlive(Header=UadpDataSetMessageHeader(SequenceNo=UInt16(1)))
+        with caplog.at_level(logging.INFO, logger="asyncua.pubsub.reader"):
+            await group.handle_msg(_uadp_seq_msg([UInt16(1)], [keepalive]))
+        assert reader.timeout_ev is not None
+        assert reader.timeout_ev.is_set()
+        assert sink.deliveries == 0
+        assert "no matching reader" not in caplog.text
+        # keep-alives do not enter the sequence state, the next message is new
+        await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(1)]))
+        assert sink.deliveries == 1
+    finally:
+        await reader.stop()
+
+
+async def test_uadp_reader_resyncs_the_sequence_record_on_an_invalid_message() -> None:
+    reader, sink = _uadp_seq_reader()
+    group = await _uadp_seq_group(reader)
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(5)]))
+    # beyond the newness window but inside the modulus: invalid (Table 152)
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(5 + 2**14 + 1)]))
+    assert sink.deliveries == 1
+    # the record was discarded, so the repeated sequence number is accepted again
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(5)]))
+    assert sink.deliveries == 2
+
+
+async def test_uadp_reader_start_resets_sequence_state() -> None:
+    reader, sink = _uadp_seq_reader()
+    group = await _uadp_seq_group(reader)
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(0)]))
+    await reader.start()
+    try:
+        await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(0)]))
+        assert sink.deliveries == 2
+    finally:
+        await reader.stop()

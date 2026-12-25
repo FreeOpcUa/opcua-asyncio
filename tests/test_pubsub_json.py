@@ -45,6 +45,7 @@ from asyncua.pubsub.mqtt import (
     topic_matches,
     validate_topic_filter,
 )
+from asyncua.pubsub.reader import classify_sequence
 from asyncua.ua.ua_json import JsonContext, JsonDecoder, JsonEncoder, JsonEncoding
 from asyncua.ua.uaerrors import UaError
 
@@ -1813,3 +1814,210 @@ async def test_start_without_client_fails() -> None:
     con = pubsub.PubSubConnection(cfg)
     with pytest.raises(UaError):
         await con.start()
+
+
+class _CountingSink:
+    def __init__(self) -> None:
+        self.deliveries = 0
+
+    async def on_dataset_received(self, meta: pubsub.DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+        self.deliveries += 1
+
+    async def on_state_change(self, meta: pubsub.DataSetMeta, state: ua.PubSubState) -> None:
+        pass
+
+
+def _seq_reader(sink: _CountingSink, dataset_writer_id: int = 1, publisher: str | None = "Pub") -> pubsub.DataSetReader:
+    publisher_id = (
+        ua.Variant(publisher, ua.VariantType.String)
+        if publisher is not None
+        else ua.Variant(None, ua.VariantType.String)
+    )
+    return pubsub.DataSetReader.new_json(
+        publisher_id,
+        ua.UInt16(dataset_writer_id),
+        meta=pubsub.DataSetMeta(ua.DataSetMetaDataType(Name="D")),
+        subscribed=sink,
+    )
+
+
+def _seq_message(
+    writer_id: int | None, sequence: int | None, publisher: str = "Pub", keepalive: bool = False
+) -> JsonNetworkMsg:
+    return JsonNetworkMsg(
+        PublisherId=publisher,
+        Messages=[
+            JsonDataSetMsg(
+                DataSetWriterId=writer_id,
+                SequenceNumber=sequence,
+                RawPayload=None if keepalive else {},
+            )
+        ],
+    )
+
+
+def test_classify_sequence_follows_the_newness_rule() -> None:
+    assert classify_sequence(0, None, 0x10000) == "new"
+    assert classify_sequence(7, 7, 0x10000) == "duplicate"
+    assert classify_sequence(8, 7, 0x10000) == "new"
+    assert classify_sequence(9, 7, 0x10000) == "new"
+    # Table 152: newer up to 2^(N-2) ahead, beyond that invalid, behind is old
+    assert classify_sequence(7 + 0x4000, 7, 0x10000) == "new"
+    assert classify_sequence(7 + 0x4001, 7, 0x10000) == "invalid"
+    assert classify_sequence(6, 7, 0x10000) == "old"
+    assert classify_sequence(7 - 0x3FFE, 7, 0x10000) == "old"
+    assert classify_sequence(7 - 0x3FFF, 7, 0x10000) == "invalid"
+    # rollover: 0 follows 0xFFFF, stale messages stay stale across it
+    assert classify_sequence(1, 0xFFFF, 0x10000) == "new"
+    assert classify_sequence(0, 0xFFFF, 0x10000) == "new"
+    assert classify_sequence(0xFFFD, 0, 0x10000) == "old"
+    assert classify_sequence(2**32 - 1, 2**32 - 2, 0x100000000) == "new"
+    assert classify_sequence(0, 1, 0x100000000) == "old"
+
+
+async def test_json_reader_drops_duplicate_and_stale_messages() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink)
+    for sequence in (0, 1, 1, 2, 1, 3):
+        await reader.handle_json_message(_seq_message(1, sequence))
+    assert sink.deliveries == 4
+
+
+async def test_json_reader_accepts_uint32_sequence_rollover() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink)
+    for sequence in (2**32 - 2, 2**32 - 1, 0, 2**32 - 2):
+        await reader.handle_json_message(_seq_message(1, sequence))
+    assert sink.deliveries == 3
+
+
+async def test_json_reader_ignores_messages_beyond_the_newness_window() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink)
+    await reader.handle_json_message(_seq_message(1, 0))
+    await reader.handle_json_message(_seq_message(1, 2**30 + 1))
+    await reader.handle_json_message(_seq_message(1, 1))
+    assert sink.deliveries == 2
+
+
+async def test_json_reader_discards_sequence_records_after_two_timeouts() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink)
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        await reader.handle_json_message(_seq_message(1, 5))
+        assert sink.deliveries == 1
+        # between one and two missed timeouts the records are still kept
+        await asyncio.sleep(0.15)
+        await reader.handle_json_message(_seq_message(1, 5))
+        assert sink.deliveries == 1
+        # after two missed timeouts the records are discarded, the message is new again
+        await asyncio.sleep(0.25)
+        await reader.handle_json_message(_seq_message(1, 5))
+        assert sink.deliveries == 2
+    finally:
+        await reader.stop()
+
+
+async def test_json_reader_tracks_dataset_writers_separately() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink, dataset_writer_id=0)
+    await reader.handle_json_message(_seq_message(1, 0))
+    await reader.handle_json_message(_seq_message(2, 0))
+    await reader.handle_json_message(_seq_message(1, 1))
+    await reader.handle_json_message(_seq_message(1, 1))
+    await reader.handle_json_message(_seq_message(2, 1))
+    assert sink.deliveries == 4
+
+
+async def test_json_reader_tracks_publishers_separately() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink, publisher=None)
+    await reader.handle_json_message(_seq_message(1, 0, publisher="PubA"))
+    await reader.handle_json_message(_seq_message(1, 0, publisher="PubB"))
+    await reader.handle_json_message(_seq_message(1, 0, publisher="PubA"))
+    await reader.handle_json_message(_seq_message(1, 1, publisher="PubA"))
+    assert sink.deliveries == 3
+
+
+async def test_json_reader_passes_through_messages_without_sequence_number() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink)
+    for _ in range(3):
+        await reader.handle_json_message(_seq_message(1, None))
+    assert sink.deliveries == 3
+
+
+async def test_json_reader_passes_through_messages_without_writer_id() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink)
+    for _ in range(3):
+        await reader.handle_json_message(_seq_message(None, 5))
+    assert sink.deliveries == 3
+
+
+async def test_json_reader_keepalives_do_not_affect_sequence_state() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink)
+    await reader.handle_json_message(_seq_message(1, 0))
+    await reader.handle_json_message(_seq_message(1, 1, keepalive=True))
+    await reader.handle_json_message(_seq_message(1, 1))
+    assert sink.deliveries == 2
+
+
+async def test_json_reader_timeout_event_is_only_set_for_accepted_messages() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink)
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        await reader.handle_json_message(_seq_message(1, 5))
+        assert reader.timeout_ev is not None
+        assert reader.timeout_ev.is_set()
+        # let the timeout task consume the event
+        await asyncio.sleep(0)
+        assert not reader.timeout_ev.is_set()
+        # a dropped duplicate must not reset the receive timeout
+        await reader.handle_json_message(_seq_message(1, 5))
+        assert not reader.timeout_ev.is_set()
+    finally:
+        await reader.stop()
+
+
+async def test_json_reader_resyncs_the_sequence_record_on_an_invalid_message() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink)
+    await reader.handle_json_message(_seq_message(1, 5))
+    # beyond the newness window but inside the modulus: invalid (Table 152)
+    await reader.handle_json_message(_seq_message(1, 5 + 2**30 + 1))
+    assert sink.deliveries == 1
+    # the record was discarded, so the repeated sequence number is accepted again
+    await reader.handle_json_message(_seq_message(1, 5))
+    assert sink.deliveries == 2
+
+
+async def test_json_reader_keepalives_reset_the_receive_timeout() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink)
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        await reader.handle_json_message(_seq_message(1, 1, keepalive=True))
+        assert reader.timeout_ev is not None
+        assert reader.timeout_ev.is_set()
+        assert sink.deliveries == 0
+    finally:
+        await reader.stop()
+
+
+async def test_json_reader_start_resets_sequence_state() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink)
+    await reader.handle_json_message(_seq_message(1, 0))
+    await reader.start()
+    try:
+        await reader.handle_json_message(_seq_message(1, 0))
+        assert sink.deliveries == 2
+    finally:
+        await reader.stop()
