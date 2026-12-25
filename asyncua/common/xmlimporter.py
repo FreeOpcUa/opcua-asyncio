@@ -135,10 +135,10 @@ class XmlImporter:
             return
         server_model_list = await self._get_existing_model_in_namespace()
         for model in server_model_list:
-            for req_model in req_models:
+            for req_model in req_models[:]:
                 if (
                     model["ModelUri"] == req_model["ModelUri"]
-                    and model["PublicationDate"] >= req_model["PublicationDate"]
+                    and model["PublicationDate"] >= req_model.get("PublicationDate", "")
                 ):
                     if "Version" in model and "Version" in req_model:
                         if _parse_version(model["Version"]) >= _parse_version(req_model["Version"]):
@@ -150,8 +150,8 @@ class XmlImporter:
                 _logger.warning(
                     "Model is missing: %s - Version: %s - PublicationDate: %s or newer",
                     missing_model["ModelUri"],
-                    missing_model["Version"],
-                    missing_model["PublicationDate"],
+                    missing_model.get("Version"),
+                    missing_model.get("PublicationDate"),
                 )
             raise ValueError("Server doesn't satisfy required XML-Models. Import them first!")
         return

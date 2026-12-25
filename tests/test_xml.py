@@ -28,6 +28,7 @@ CUSTOM_NS_META_ADD_XML_PATH = BASE_DIR / "custom_ns_meta_add.xml"
 CUSTOM_REQ_XML_PASS_PATH = BASE_DIR / "test_requirement_pass.xml"
 CUSTOM_REQ_XML_FAIL_PATH = BASE_DIR / "test_requirement_fail.xml"
 NODESET_DIR = BASE_DIR.parents[0] / "nodeset"
+REQUIRED_UA_MODEL = '<RequiredModel ModelUri="http://opcfoundation.org/UA/" PublicationDate="2020-04-13T04:54:44Z"/>'
 NODESET_DI = NODESET_DIR / "DI" / "Opc.Ua.Di.NodeSet2.xml"
 NODESET_SCALES = NODESET_DIR / "Scales" / "Opc.Ua.Scales.NodeSet2.xml"
 NODESET_PACK = NODESET_DIR / "PackML" / "Opc.Ua.PackML.NodeSet2.xml"
@@ -1253,6 +1254,29 @@ async def test_basetype_alias(opc):
 async def test_xml_required_models_fail(opc):
     with pytest.raises(ValueError):
         await opc.opc.import_xml(CUSTOM_REQ_XML_FAIL_PATH)
+
+
+def write_xml_requiring(tmpdir: Any, name: str, required_models: str) -> str:
+    xml = CUSTOM_REQ_XML_PASS_PATH.read_text(encoding="utf-8")
+    assert REQUIRED_UA_MODEL in xml
+    path = tmpdir.join(f"{name}.xml")
+    path.write_text(xml.replace(REQUIRED_UA_MODEL, required_models).replace("testenum104", name), encoding="utf-8")
+    return str(path)
+
+
+async def test_xml_same_required_model_twice(opc: Any, tmpdir: Any) -> None:
+    await opc.opc.import_xml(write_xml_requiring(tmpdir, "testtwice", REQUIRED_UA_MODEL * 2))
+
+
+async def test_xml_required_model_with_uri_only(opc: Any, tmpdir: Any) -> None:
+    present = '<RequiredModel ModelUri="http://opcfoundation.org/UA/"/>'
+    await opc.opc.import_xml(write_xml_requiring(tmpdir, "testurionly", present))
+
+
+async def test_xml_missing_required_model_with_uri_only(opc: Any, tmpdir: Any) -> None:
+    missing = '<RequiredModel ModelUri="http://example.org/missing/"/>'
+    with pytest.raises(ValueError, match="required XML-Models"):
+        await opc.opc.import_xml(write_xml_requiring(tmpdir, "testmissing", missing))
 
 
 async def test_xml_required_models_pass(opc):
