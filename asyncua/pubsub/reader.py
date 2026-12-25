@@ -71,6 +71,7 @@ from .uadp import (
     UadpDataSetMessage,
     UadpDataSetMessageHeader,
     UadpDataSetRaw,
+    UadpDataSetSkipped,
     UadpDataSetVariant,
     UadpNetworkMessage,
 )
@@ -540,11 +541,16 @@ class ReaderGroup(PubSubInformationModel):
                         if reader._cfg.DataSetWriterId != 0:
                             for i, ds_w_id in enumerate(ds_writer_ids):
                                 if ds_w_id == reader._cfg.DataSetWriterId:
-                                    await reader.handle_dataset(msg.Payload[i])
+                                    payload_msg = msg.Payload[i]
+                                    if isinstance(payload_msg, UadpDataSetSkipped):
+                                        continue
+                                    await reader.handle_dataset(payload_msg)
                                     found_reader = True
                         else:
-                            for i, _ in enumerate(ds_writer_ids):
-                                await reader.handle_dataset(msg.Payload[i])
+                            for payload_msg in msg.Payload:
+                                if isinstance(payload_msg, UadpDataSetSkipped):
+                                    continue
+                                await reader.handle_dataset(payload_msg)
                                 found_reader = True
         if not found_reader:
             logger.info("Got Message with no matching reader: %s %s!", msg.Header.PublisherId, msg)

@@ -508,6 +508,25 @@ class UadpDataSetMessage(Protocol):
         raise NotImplementedError("UadpDataSetMessage is a abstract class")
 
 
+@dataclass
+class UadpDataSetSkipped:
+    """
+    Placeholder for a DataSetMessage skipped while decoding, e.g. an unsupported
+    Event message. It keeps the DataSetWriterId and size positions aligned with
+    the other DataSetMessages of the NetworkMessage (Part 14 Table 154); the
+    skipped content is discarded, so it cannot be re-encoded.
+    """
+
+    Header: UadpDataSetMessageHeader = field(default_factory=UadpDataSetMessageHeader)
+
+    def message_to_binary(self) -> bytes:
+        raise UaError("A skipped DataSetMessage cannot be re-encoded")
+
+    @staticmethod
+    def message_from_binary(header: UadpDataSetMessageHeader, data: Buffer, size: int) -> UadpDataSetMessage:
+        raise UaError("A skipped DataSetMessage cannot be decoded")
+
+
 def _pack_payload(msgs: list[UadpDataSetMessage], has_payload_header: bool) -> bytes:
     b = []
     for msg in msgs:
@@ -523,6 +542,10 @@ def _pack_payload(msgs: list[UadpDataSetMessage], has_payload_header: bool) -> b
 def _unpack_payload(data: Buffer, payload_header_count: int | None) -> list[UadpDataSetMessage]:
     """
     Unpack (at least one) DataSet payload.
+
+    Unsupported DataSetMessages are skipped; their positions are kept as
+    UadpDataSetSkipped placeholders so the DataSetWriterId alignment is
+    preserved.
     """
     sizes: list[int] = []
     payload: list[UadpDataSetMessage] = []
@@ -540,6 +563,8 @@ def _unpack_payload(data: Buffer, payload_header_count: int | None) -> list[Uadp
         # HACK because RawData-encoded Data Key frames are not self-describing
         # This is only required for UadpDataSetRaw (I think), but we do it for all for the Protocol
         data_size = size - header_len
+        if data_size < 0:
+            raise UaError(f"UADP DataSetMessage declares size {size}, smaller than its {header_len}-byte header")
         if (int(flags) & int(MessageDataSetFlags.FIELD_ENCODING_RESERVED)) == int(
             MessageDataSetFlags.FIELD_ENCODING_RESERVED
         ):
@@ -551,6 +576,8 @@ def _unpack_payload(data: Buffer, payload_header_count: int | None) -> list[Uadp
             payload.append(UadpDataSetKeepAlive.message_from_binary(header, data, data_size))
         elif message_type == int(MessageDataSetFlags.DATA_SET_MESSAGE_TYPE_EVENT):
             logger.warning("UADP Event messages are not supported, skipping DataSetMessage")
+            data.skip(data_size)
+            payload.append(UadpDataSetSkipped(Header=header))
             continue
         elif message_type in (
             int(MessageDataSetFlags.DATA_SET_MESSAGE_TYPE_KEY_FRAME),

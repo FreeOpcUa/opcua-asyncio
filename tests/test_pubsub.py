@@ -22,6 +22,7 @@ from asyncua.pubsub.uadp import (
     UadpDataSetDeltaVariant,
     UadpDataSetMessageHeader,
     UadpDataSetRaw,
+    UadpDataSetSkipped,
     UadpDataSetVariant,
     UadpDiscoveryAnnouncement,
     UadpDiscoveryProbe,
@@ -649,9 +650,45 @@ def test_reserved_dataset_flags_2_bits_are_rejected() -> None:
 def test_event_dataset_message_is_skipped() -> None:
     # Part 14 Table 163: DataSetFlags2 bits 0-3 = 0010 selects an Event
     # DataSetMessage, which asyncua does not support; it must be skipped
-    # (yielding no DataSetMessage) instead of being parsed as a key frame.
+    # (keeping a placeholder slot) instead of being parsed as a key frame.
     msg = UadpNetworkMessage.from_binary(Buffer(bytes([0x01, 0x80, 0x02, 0x00, 0x00])))
-    assert msg.Payload == []
+    payload = msg.Payload
+    assert isinstance(payload, list)
+    assert len(payload) == 1
+    assert isinstance(payload[0], UadpDataSetSkipped)
+
+
+def test_skipped_event_keeps_dataset_writer_id_positions() -> None:
+    # Review regression (Part 14 Table 154/161): the payload header carries one
+    # DataSetWriterId and one size per DataSetMessage, positionally. Skipping an
+    # Event must consume its bytes and keep its slot, otherwise the following
+    # DataSetMessage is read from the wrong offset.
+    event = bytes([0x81, 0x02, 0x00, 0x01, 0xFF])
+    key_frame = UadpDataSetVariant(
+        Header=UadpDataSetMessageHeader(), Data=[Variant.from_python(42)]
+    ).message_to_binary()
+    payload_header = bytes([0x41, 0x02, 0x00, 0x05, 0x00, 0x06])
+    for event_first in (True, False):
+        messages = [event, key_frame] if event_first else [key_frame, event]
+        sizes = b"".join(Primitives.UInt16.pack(len(m)) for m in messages)
+        msg = UadpNetworkMessage.from_binary(Buffer(payload_header + sizes + b"".join(messages)))
+        payload = msg.Payload
+        assert isinstance(payload, list)
+        assert len(payload) == 2
+        skipped = payload[0] if event_first else payload[1]
+        decoded = payload[1] if event_first else payload[0]
+        assert isinstance(skipped, UadpDataSetSkipped)
+        assert isinstance(decoded, UadpDataSetVariant)
+        assert decoded.Data == [Variant.from_python(42)]
+
+
+def test_dataset_message_size_smaller_than_header_is_rejected() -> None:
+    # A wire-supplied size smaller than the parsed header would make the decoder
+    # read or skip a negative byte count; reject the message instead.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(
+            Buffer(bytes([0x41, 0x02, 0x00, 0x05, 0x00, 0x06, 0x00, 0x00, 0x06, 0x00, 0x01]))
+        )
 
 
 def test_action_dataset_message_is_rejected() -> None:
@@ -680,6 +717,61 @@ async def test_reader_group_rejects_inconsistent_payload_header() -> None:
     group = ReaderGroup.new()
     msg = UadpNetworkMessage(DataSetPayloadHeader=[UInt16(1)], Payload=[])
     await group.handle_msg(msg)
+
+
+class _FieldRecorder:
+    def __init__(self) -> None:
+        self.fields: list[pubsub.DataSetValue] = []
+
+    async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+        self.fields.extend(fields)
+
+    async def on_state_change(self, meta: DataSetMeta, state: ua.PubSubState) -> None:
+        pass
+
+
+async def test_reader_group_delivers_data_around_skipped_event() -> None:
+    # Review regression: a skipped Event DataSetMessage must not drop the whole
+    # NetworkMessage; the placeholder keeps the DataSetWriterId positions so the
+    # following DataSetMessage still reaches its reader, and the placeholder
+    # itself must not be handed to wildcard readers.
+    specific = _FieldRecorder()
+    wildcard = _FieldRecorder()
+    dataset = DataSetMeta.Create(String("SkippedEvent"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Val"), VariantType.Int32))
+    group = ReaderGroup.new(
+        reader=[
+            DataSetReader.new(
+                publisherId=Variant.from_python(UInt16(1)),
+                writer_group_id=UInt16(0),
+                dataset_writer_id=UInt16(6),
+                meta=dataset,
+                enabled=True,
+                subscribed=specific,
+            ),
+            DataSetReader.new(
+                publisherId=Variant.from_python(UInt16(1)),
+                writer_group_id=UInt16(0),
+                dataset_writer_id=UInt16(0),
+                meta=dataset,
+                enabled=True,
+                subscribed=wildcard,
+            ),
+        ]
+    )
+    key_frame = UadpDataSetVariant(Header=UadpDataSetMessageHeader(), Data=[Variant.from_python(42)])
+    msg = UadpNetworkMessage(
+        Header=UadpHeader(PublisherId=UInt16(1)),
+        DataSetPayloadHeader=[UInt16(5), UInt16(6)],
+        Payload=[UadpDataSetSkipped(), key_frame],
+    )
+    await group.handle_msg(msg)
+    assert len(specific.fields) == 1
+    assert specific.fields[0].Name == String("Val")
+    variant = specific.fields[0].Value.Value
+    assert isinstance(variant, Variant)
+    assert variant.Value == 42
+    assert len(wildcard.fields) == 1
 
 
 async def test_reader_delta_field_index_out_of_range() -> None:
