@@ -133,6 +133,7 @@ async def test_history_var_read_with_end_inside_history(history_server):
     assert all(utc(dv.SourceTimestamp) <= end for dv in res)
     expected = [dv for dv in everything if utc(dv.SourceTimestamp) <= end]
     assert [dv.Value.Value for dv in res] == [dv.Value.Value for dv in expected]
+    assert res[0].Value.Value == everything[10].Value.Value
     assert res[-1].Value.Value == history_server.values[0]
 
 

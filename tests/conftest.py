@@ -5,6 +5,7 @@ from asyncio import get_event_loop_policy, sleep
 from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from multiprocessing import Condition, Event, Process
 from pathlib import Path
 
@@ -269,8 +270,10 @@ async def create_var(history_server: HistoryServer):
     history_server.values = [i for i in range(20)]
     history_server.var = await o.add_variable(3, "history_var", 0)
     await history_server.srv.historize_node_data_change(history_server.var, period=None, count=0)
+    start = datetime.now(UTC)
     for i in history_server.values:
-        await history_server.var.write_value(i)
+        dv = ua.DataValue.from_python(i, source_timestamp=start + timedelta(milliseconds=i))
+        await history_server.var.write_data_value(dv)
     await asyncio.sleep(1)
 
 
