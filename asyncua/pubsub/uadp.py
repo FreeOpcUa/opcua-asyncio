@@ -323,8 +323,7 @@ class UadpDataSetMessageHeader:
         flags = MessageDataSetFlags(Primitives.Byte.unpack(data))
         if MessageDataSetFlags.FLAGS2 in flags:
             flags |= MessageDataSetFlags(Primitives.Byte.unpack(data) << 8)
-        if MessageDataSetFlags.VALID in flags:
-            header.Valid = True
+        header.Valid = MessageDataSetFlags.VALID in flags
         if MessageDataSetFlags.SEQUENCE_NUMBER in flags:
             header.SequenceNo = Primitives.UInt16.unpack(data)
         if MessageDataSetFlags.TIMESTAMP in flags:

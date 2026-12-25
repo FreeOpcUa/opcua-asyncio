@@ -214,6 +214,9 @@ class DataSetReader(PubSubInformationModel):
             self.timeout_ev.set()
         if isinstance(ds, UadpDataSetKeepAlive):
             return
+        if not ds.Header.Valid:
+            logger.debug("DataSet %s: skipping a DataSetMessage marked as not valid", self._cfg.Name)
+            return
         if isinstance(ds, UadpDataSetDataValue):
             fields = [DataSetValue(m.Name, d, m) for d, m in zip(ds.Data, self._meta._fields)]
         elif isinstance(ds, UadpDataSetDeltaDataValue):

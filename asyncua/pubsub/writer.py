@@ -691,12 +691,15 @@ class WriterGroup(PubSubInformationModel):
         if not isinstance(msg_cfg, UadpWriterGroupMessageDataType):
             raise UaError("Invalid message configuration type for UADP generation")
         # Determine writer grouping based on DataSetOrdering
+        enabled_writers = [w for w in self._writer if w._cfg.Enabled]
+        if not enabled_writers:
+            return
         if msg_cfg.DataSetOrdering == DataSetOrderingType.AscendingWriterId:
-            writer = [sorted(self._writer, key=lambda w: w.get_id())]
+            writer = [sorted(enabled_writers, key=lambda w: w.get_id())]
         elif msg_cfg.DataSetOrdering == DataSetOrderingType.AscendingWriterIdSingle:
-            writer = [[x] for x in sorted(self._writer, key=lambda w: w.get_id())]
+            writer = [[x] for x in sorted(enabled_writers, key=lambda w: w.get_id())]
         elif msg_cfg.DataSetOrdering == DataSetOrderingType.Undefined:
-            writer = [self._writer]
+            writer = [enabled_writers]
         else:
             raise RuntimeError(f"Unknown DataSetOrderingType: {msg_cfg.DataSetOrdering}")
         msg_no = 1  # 0 is invalid, 1 is the only value for unsplit messages
@@ -842,6 +845,13 @@ class WriterGroup(PubSubInformationModel):
             failed = False
             consecutive_failures = 0
             while 1:
+                if not self._cfg.Enabled:
+                    if await self.get_state() != PubSubState.Disabled:
+                        await self._set_state(PubSubState.Disabled)
+                    await asyncio.sleep(self._cfg.PublishingInterval / 1000)
+                    continue
+                if await self.get_state() == PubSubState.Disabled:
+                    await self._set_state(PubSubState.Operational)
                 try:
                     if isinstance(msg_cfg, JsonWriterGroupMessageDataType):
                         await self._generate_json(cast(JsonPubSubSender, sender), ps, versions)
