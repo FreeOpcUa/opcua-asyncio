@@ -1597,3 +1597,28 @@ async def test_xml_roundtrip_reference_type_attributes(opc, tmpdir):
     assert (await ref.read_attribute(ua.AttributeIds.Symmetric)).Value.Value is True
     assert (await ref.read_attribute(ua.AttributeIds.IsAbstract)).Value.Value is True
     await opc.opc.delete_nodes([ref])
+
+
+@pytest.mark.parametrize("false", ["false", "0"])
+async def test_xml_import_struct_with_false_flags(opc: Any, tmpdir: Any, restore_ua_registry: Any, false: str) -> None:
+    path = tmpdir.join("false-flags.xml")
+    path.write(f"""<?xml version="1.0" encoding="utf-8"?>
+    <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <NamespaceUris><Uri>http://examples.freeopcua.github.io/false_flags</Uri></NamespaceUris>
+      <UADataType NodeId="ns=1;s=FalseFlagsStruct" BrowseName="1:FalseFlagsStruct">
+        <DisplayName>FalseFlagsStruct</DisplayName>
+        <References><Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference></References>
+        <Definition Name="1:FalseFlagsStruct" IsUnion="{false}" IsOptional="{false}">
+          <Field Name="X" DataType="i=6" IsOptional="{false}" />
+          <Field Name="Y" DataType="i=6" IsOptional="{false}" />
+        </Definition>
+      </UADataType>
+    </UANodeSet>""")
+    (nodeid,) = await opc.opc.import_xml(path.strpath)
+    node = opc.opc.get_node(nodeid)
+    sdef = await node.read_data_type_definition()
+    await opc.opc.delete_nodes([node])
+    assert sdef.StructureType == ua.StructureType.Structure
+    assert [field.IsOptional for field in sdef.Fields] == [False, False]
+    point = ua.get_type(nodeid)(X=1, Y=2)
+    assert ua.ua_binary.struct_to_binary(point) == b"\x01\x00\x00\x00\x02\x00\x00\x00"
