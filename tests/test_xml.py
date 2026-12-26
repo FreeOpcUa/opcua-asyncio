@@ -340,6 +340,48 @@ async def test_xml_import_values_without_whitespace(opc: Any) -> None:
     await opc.opc.delete_nodes(nodes)
 
 
+async def test_xml_import_maps_namespaces_of_values(opc: Any) -> None:
+    await opc.opc.register_namespace("http://examples.freeopcua.github.io/valuens_other")
+    uri = "http://examples.freeopcua.github.io/valuens"
+    qualified_name = "<uax:NamespaceIndex>1</uax:NamespaceIndex><uax:Name>Lock</uax:Name>"
+    node_id = "<uax:Identifier>ns=1;s=target</uax:Identifier>"
+    values = [
+        f"<uax:QualifiedName>{qualified_name}</uax:QualifiedName>",
+        f"<uax:ListOfQualifiedName><uax:QualifiedName>{qualified_name}</uax:QualifiedName></uax:ListOfQualifiedName>",
+        f"<uax:NodeId>{node_id}</uax:NodeId>",
+        f"<uax:ListOfNodeId><uax:NodeId>{node_id}</uax:NodeId></uax:ListOfNodeId>",
+        f"<uax:ExpandedNodeId>{node_id}</uax:ExpandedNodeId>",
+        (
+            "<uax:ExtensionObject><uax:TypeId><uax:Identifier>i=601</uax:Identifier></uax:TypeId><uax:Body>"
+            f"<uax:SimpleAttributeOperand><uax:BrowsePath><uax:QualifiedName>{qualified_name}</uax:QualifiedName>"
+            "</uax:BrowsePath></uax:SimpleAttributeOperand></uax:Body></uax:ExtensionObject>"
+        ),
+    ]
+    variables = "".join(
+        f'<UAVariable NodeId="ns=1;i={i}" BrowseName="1:Value{i}" DataType="i=24" ParentNodeId="i=85">'
+        f"<DisplayName>Value{i}</DisplayName>"
+        '<References><Reference ReferenceType="i=47" IsForward="false">i=85</Reference></References>'
+        f"<Value>{value}</Value></UAVariable>"
+        for i, value in enumerate(values, 7101)
+    )
+    nodeids = await opc.opc.import_xml_string(
+        '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"'
+        ' xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">'
+        f"<NamespaceUris><Uri>{uri}</Uri></NamespaceUris>{variables}</UANodeSet>"
+    )
+    ns = await opc.opc.get_namespace_index(uri)
+    assert ns != 1
+    nodes = [opc.opc.get_node(nodeid) for nodeid in nodeids]
+    name, names, nodeid, nodeid_list, expanded, operand = [await node.read_value() for node in nodes]
+    assert name == ua.QualifiedName("Lock", ns)
+    assert names == [ua.QualifiedName("Lock", ns)]
+    assert nodeid == ua.NodeId("target", ns)
+    assert nodeid_list == [ua.NodeId("target", ns)]
+    assert expanded == ua.ExpandedNodeId("target", ns)
+    assert operand.BrowsePath == [ua.QualifiedName("Lock", ns)]
+    await opc.opc.delete_nodes(nodes)
+
+
 @pytest.mark.parametrize("name", ["Default Binary", "Default XML", "Default JSON"])
 async def test_xml_import_encoding_object_without_parent(opc: Any, name: str) -> None:
     xml = f"""
@@ -723,6 +765,46 @@ async def test_xml_localizedtext_array_with_locale(opc, tmpdir):
     )
     await _test_xml_var_type(opc, tmpdir, o, "localized_text_array")
     await opc.opc.delete_nodes([o])
+
+
+async def test_xml_value_in_other_namespace(opc: Any, tmpdir: Any) -> None:
+    node_ns = await opc.opc.register_namespace("http://examples.freeopcua.github.io/export_value")
+    values = [
+        ua.QualifiedName("name", 1),
+        ua.NodeId("id", 1),
+        [ua.NodeId("id", 1), ua.NodeId("id", node_ns)],
+        ua.SimpleAttributeOperand(BrowsePath=[ua.QualifiedName("name", 1)]),
+        ua.Argument(Name="arg", DataType=ua.NodeId("id", 1)),
+    ]
+    for value in values:
+        node = await opc.opc.nodes.objects.add_variable(node_ns, "xmlvalue", value)
+        node = await _test_xml_var_type(opc, tmpdir, node, "value_ns")
+        await opc.opc.delete_nodes([node])
+
+
+async def test_xml_variable_type_value_in_other_namespace(opc: Any, tmpdir: Any) -> None:
+    node_ns = await opc.opc.register_namespace("http://examples.freeopcua.github.io/export_type_value")
+    value = [ua.NodeId("id", 1), ua.NodeId("id", node_ns)]
+    item = ua.AddNodesItem(
+        RequestedNewNodeId=ua.NodeId("xmlvaluetype", node_ns),
+        BrowseName=ua.QualifiedName("xmlvaluetype", node_ns),
+        NodeClass=ua.NodeClass.VariableType,
+        ParentNodeId=ua.NodeIds.BaseDataVariableType,
+        ReferenceTypeId=ua.NodeIds.HasSubtype,
+        NodeAttributes=ua.VariableTypeAttributes(
+            DisplayName=ua.LocalizedText("xmlvaluetype"),
+            DataType=ua.NodeIds.NodeId,
+            Value=ua.Variant(value, ua.VariantType.NodeId),
+        ),
+    )
+    results = await opc.opc.nodes.objects.session.add_nodes([item])
+    vtype = opc.opc.get_node(results[0].AddedNodeId)
+    path = tmpdir.join("tmp_test_export-type_value_ns.xml").strpath
+    await opc.opc.export_xml([vtype], path)
+    await opc.opc.delete_nodes([vtype])
+    await opc.opc.import_xml(path)
+    assert await vtype.read_value() == value
+    await opc.opc.delete_nodes([vtype])
 
 
 async def test_xml_nodeid(opc, tmpdir):
