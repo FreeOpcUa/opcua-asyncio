@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -135,6 +136,17 @@ async def test_history_var_read_with_end_inside_history(history_server):
     assert [dv.Value.Value for dv in res] == [dv.Value.Value for dv in expected]
     assert res[0].Value.Value == everything[10].Value.Value
     assert res[-1].Value.Value == history_server.values[0]
+
+
+async def test_history_var_read_without_start_follows_continuation_points(history_server: Any) -> None:
+    storage = history_server.srv.iserver.history_manager.storage
+    saved_size = storage.max_history_data_response_size
+    storage.max_history_data_response_size = 6
+    try:
+        res = await history_server.var.read_raw_history(None, datetime.now(UTC) + timedelta(days=1), 0)
+    finally:
+        storage.max_history_data_response_size = saved_size
+    assert [dv.Value.Value for dv in res] == history_server.values[::-1]
 
 
 async def test_history_read_of_variable_that_is_not_historized(history_server):

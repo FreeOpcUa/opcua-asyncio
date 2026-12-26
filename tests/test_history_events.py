@@ -182,6 +182,17 @@ async def test_history_ev_read_all_follows_continuation_points(history_server):
     assert [ev.Severity for ev in res] == history_server.ev_values
 
 
+async def test_history_ev_read_without_start_follows_continuation_points(history_server: Any) -> None:
+    storage = history_server.srv.iserver.history_manager.storage
+    saved_size = storage.max_history_data_response_size
+    storage.max_history_data_response_size = 6
+    try:
+        res = await history_server.srv_node.read_event_history(None, datetime.now(UTC), 0)
+    finally:
+        storage.max_history_data_response_size = saved_size
+    assert [ev.Severity for ev in res] == history_server.ev_values[::-1]
+
+
 @pytest.mark.parametrize("storage", ["dict", "sqlite"])
 async def test_history_ev_rehistorize_with_new_event_type(storage: str) -> None:
     srv = Server()
