@@ -4,6 +4,7 @@ JSON message mapping of PubSub (OPC 10000-14, 7.2.5)
 
 from __future__ import annotations
 
+import base64
 import json
 import uuid
 from dataclasses import dataclass, field, replace
@@ -13,7 +14,12 @@ from typing import Any
 from ..ua.ua_json import JsonContext, JsonDecoder, JsonEncoder, JsonEncoding, format_datetime, parse_datetime
 from ..ua.uaerrors import UaError
 from ..ua.uaprotocol_auto import (
+    ActionMethodDataType,
+    ActionState,
+    ActionTargetDataType,
     ApplicationDescription,
+    BrokerDataSetWriterTransportDataType,
+    BrokerWriterGroupTransportDataType,
     ConfigurationVersionDataType,
     DataSetFieldContentMask,
     DataSetMetaDataType,
@@ -33,6 +39,10 @@ MESSAGE_TYPE_STATUS = "ua-status"
 MESSAGE_TYPE_CONNECTION = "ua-connection"
 MESSAGE_TYPE_APPLICATION = "ua-application"
 MESSAGE_TYPE_ENDPOINTS = "ua-endpoints"
+MESSAGE_TYPE_ACTION_REQUEST = "ua-action-request"
+MESSAGE_TYPE_ACTION_RESPONSE = "ua-action-response"
+MESSAGE_TYPE_ACTION_METADATA = "ua-action-metadata"
+MESSAGE_TYPE_ACTION_RESPONDER = "ua-action-responder"
 DATASET_KEYFRAME = "ua-keyframe"
 DATASET_DELTAFRAME = "ua-deltaframe"
 DATASET_EVENT = "ua-event"
@@ -129,6 +139,60 @@ class JsonApplicationMsg:
 class JsonEndpointsMsg:
     PublisherId: str
     Endpoints: list[EndpointDescription]
+    MessageId: str = field(default_factory=lambda: str(uuid.uuid4()))
+    Timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
+@dataclass
+class JsonActionRequestMsg:
+    DataSetWriterId: int
+    ActionTargetId: int
+    RequestId: int
+    ActionState: ActionState
+    Payload: dict[str, Any]
+    fields: dict[str, FieldMetaData] = field(default_factory=dict)
+    DataSetWriterName: str | None = None
+    WriterGroupName: str | None = None
+    MetaDataVersion: ConfigurationVersionDataType | None = None
+    MinorVersion: int | None = None
+    Timestamp: datetime | None = None
+    MessageType: str | None = None
+
+
+@dataclass
+class JsonActionResponseMsg(JsonActionRequestMsg):
+    Status: StatusCode = field(default_factory=StatusCode)
+
+
+@dataclass
+class JsonActionNetworkMsg:
+    PublisherId: str
+    RequestorId: str
+    Messages: list[JsonActionRequestMsg | JsonActionResponseMsg]
+    TimeoutHint: float | None = None
+    ResponseAddress: str | None = None
+    CorrelationData: bytes | None = None
+    MessageId: str = field(default_factory=lambda: str(uuid.uuid4()))
+    Timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
+@dataclass
+class JsonActionMetaDataMsg:
+    PublisherId: str
+    DataSetWriterId: int
+    ActionTargets: list[ActionTargetDataType]
+    Request: DataSetMetaDataType
+    Response: DataSetMetaDataType
+    DataSetWriterName: str | None = None
+    ActionMethods: list[ActionMethodDataType] = field(default_factory=list)
+    MessageId: str = field(default_factory=lambda: str(uuid.uuid4()))
+    Timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
+@dataclass
+class JsonActionResponderMsg:
+    PublisherId: str
+    Connection: PubSubConnectionDataType
     MessageId: str = field(default_factory=lambda: str(uuid.uuid4()))
     Timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
 
@@ -365,6 +429,149 @@ def encode_endpoints_message(msg: JsonEndpointsMsg, namespaces: tuple[str, ...] 
     }
 
 
+def encode_action_metadata_message(msg: JsonActionMetaDataMsg, namespaces: tuple[str, ...] = ()) -> dict[str, Any]:
+    # Table 193: Request and Response must share Name and ConfigurationVersion,
+    # ActionMethods (when present) must match ActionTargets in size and order.
+    if msg.Request.Name != msg.Response.Name:
+        raise UaError("Action Request and Response DataSetMetaData names must match")
+    if msg.Request.ConfigurationVersion != msg.Response.ConfigurationVersion:
+        raise UaError("Action Request and Response DataSetMetaData versions must match")
+    if msg.ActionMethods and len(msg.ActionMethods) != len(msg.ActionTargets):
+        raise UaError("ActionMethods must have the same size and order as ActionTargets")
+    encoder = JsonEncoder(JsonContext(JsonEncoding.COMPACT, namespaces=namespaces))
+    result: dict[str, Any] = {
+        "MessageId": msg.MessageId,
+        "MessageType": MESSAGE_TYPE_ACTION_METADATA,
+        "PublisherId": msg.PublisherId,
+        "DataSetWriterId": msg.DataSetWriterId,
+        "Timestamp": format_datetime(msg.Timestamp),
+        "ActionTargets": [encoder.encode_structure(target) for target in msg.ActionTargets],
+        "Request": encoder.encode_structure(msg.Request),
+        "Response": encoder.encode_structure(msg.Response),
+    }
+    if msg.DataSetWriterName is not None:
+        result["DataSetWriterName"] = msg.DataSetWriterName
+    # Table 193: ActionMethods is optional and, when present, matches ActionTargets in size and order
+    if msg.ActionMethods:
+        result["ActionMethods"] = [encoder.encode_structure(method) for method in msg.ActionMethods]
+    return result
+
+
+def encode_action_responder_message(msg: JsonActionResponderMsg, namespaces: tuple[str, ...] = ()) -> dict[str, Any]:
+    # Table 194: only Action DataSetWriters are included, ReaderGroups and configuration
+    # properties are stripped, but TransportSettings (QueueName/MetaDataQueueName) are kept
+    # so requestors can resolve the topic overrides. §7.3.4.7.11 loosely calls the payload a
+    # PubSubConnection message, Table 204 and Table 194 define the ua-action-responder type.
+    encoder = JsonEncoder(JsonContext(JsonEncoding.COMPACT, namespaces=namespaces))
+    connection = PubSubConnectionDataType(
+        Name=msg.Connection.Name,
+        Enabled=msg.Connection.Enabled,
+        PublisherId=msg.Connection.PublisherId,
+        TransportProfileUri=msg.Connection.TransportProfileUri,
+        Address=msg.Connection.Address,
+        TransportSettings=msg.Connection.TransportSettings,
+        WriterGroups=_sanitize_writer_groups(msg.Connection.WriterGroups),
+        ReaderGroups=[],
+        ConnectionProperties=[],
+    )
+    return {
+        "MessageId": msg.MessageId,
+        "MessageType": MESSAGE_TYPE_ACTION_RESPONDER,
+        "PublisherId": msg.PublisherId,
+        "Timestamp": format_datetime(msg.Timestamp),
+        "Connection": encoder.encode_structure(connection),
+    }
+
+
+def _encode_action_payload(
+    payload: dict[str, Any],
+    fields: dict[str, FieldMetaData],
+    mask: JsonDataSetMessageContentMask,
+    field_mask: DataSetFieldContentMask,
+    namespaces: tuple[str, ...],
+) -> dict[str, Any]:
+    # §7.2.5.6: Action payloads use Variant encoding only, RawData is not supported.
+    if DataSetFieldContentMask.RawData in field_mask:
+        raise UaError("RawData is not supported for JSON Action messages")
+    encoder = JsonEncoder(context_for(mask, DataSetFieldContentMask(0), namespaces))
+    result: dict[str, Any] = {}
+    for name, value in payload.items():
+        metadata = fields.get(name)
+        if isinstance(value, Variant):
+            result[name] = encoder.encode_field_variant(value, metadata) if metadata else encoder.encode_variant(value)
+        else:
+            result[name] = value
+    return result
+
+
+def _encode_action_dataset_message(
+    message: JsonActionRequestMsg | JsonActionResponseMsg,
+    mask: JsonDataSetMessageContentMask,
+    field_mask: DataSetFieldContentMask,
+    namespaces: tuple[str, ...],
+    is_response: bool,
+) -> dict[str, Any]:
+    encoder = JsonEncoder(JsonContext(JsonEncoding.COMPACT, namespaces=namespaces))
+    result: dict[str, Any] = {
+        "DataSetWriterId": message.DataSetWriterId,
+        "ActionTargetId": message.ActionTargetId,
+        "RequestId": message.RequestId,
+        "ActionState": int(message.ActionState),
+        "Payload": _encode_action_payload(message.Payload, message.fields, mask, field_mask, namespaces),
+    }
+    if is_response:
+        assert isinstance(message, JsonActionResponseMsg)
+        result["Status"] = encoder.encode_statuscode(message.Status)
+    if JsonDataSetMessageContentMask.DataSetWriterName in mask and message.DataSetWriterName is not None:
+        result["DataSetWriterName"] = message.DataSetWriterName
+    if JsonDataSetMessageContentMask.WriterGroupName in mask and message.WriterGroupName is not None:
+        result["WriterGroupName"] = message.WriterGroupName
+    if JsonDataSetMessageContentMask.MetaDataVersion in mask and message.MetaDataVersion is not None:
+        result["MetaDataVersion"] = encoder.encode_structure(message.MetaDataVersion)
+    elif JsonDataSetMessageContentMask.MinorVersion in mask and message.MinorVersion is not None:
+        result["MinorVersion"] = message.MinorVersion
+    if JsonDataSetMessageContentMask.Timestamp in mask and message.Timestamp is not None:
+        result["Timestamp"] = format_datetime(message.Timestamp)
+    if JsonDataSetMessageContentMask.MessageType in mask:
+        result["MessageType"] = MESSAGE_TYPE_ACTION_RESPONSE if is_response else MESSAGE_TYPE_ACTION_REQUEST
+    return result
+
+
+def encode_action_network_message(
+    message: JsonActionNetworkMsg,
+    mask: JsonDataSetMessageContentMask,
+    field_mask: DataSetFieldContentMask = DataSetFieldContentMask(0),
+    namespaces: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    # §7.2.5.6 Table 195: a request carries ResponseAddress and TimeoutHint, a response
+    # carries Status; requests and responses are never mixed in one NetworkMessage.
+    # Table 195 names the array field "Message" while the analogous Table 184 names it
+    # "Messages"; the plural follows the NetworkMessage convention of this codebase.
+    if not message.Messages:
+        raise UaError("Action NetworkMessage must contain at least one request or response")
+    is_response = isinstance(message.Messages[0], JsonActionResponseMsg)
+    if any(isinstance(item, JsonActionResponseMsg) != is_response for item in message.Messages):
+        raise UaError("Action NetworkMessage cannot mix requests and responses")
+    if not is_response and (message.ResponseAddress is None or message.TimeoutHint is None):
+        raise UaError("Action request NetworkMessage requires ResponseAddress and TimeoutHint")
+    result: dict[str, Any] = {
+        "MessageId": message.MessageId,
+        "MessageType": MESSAGE_TYPE_ACTION_RESPONSE if is_response else MESSAGE_TYPE_ACTION_REQUEST,
+        "PublisherId": message.PublisherId,
+        "Timestamp": format_datetime(message.Timestamp),
+        "RequestorId": message.RequestorId,
+        "Messages": [
+            _encode_action_dataset_message(item, mask, field_mask, namespaces, is_response) for item in message.Messages
+        ],
+    }
+    if not is_response:
+        result["ResponseAddress"] = message.ResponseAddress
+        result["TimeoutHint"] = message.TimeoutHint
+    if message.CorrelationData is not None:
+        result["CorrelationData"] = base64.b64encode(message.CorrelationData).decode("ascii")
+    return result
+
+
 def to_bytes(obj: Any) -> bytes:
     return json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
@@ -429,13 +636,129 @@ def _require_fields(message: dict[str, Any], names: set[str], message_type: str)
         raise UaError(f"{message_type} message is missing required fields: {', '.join(sorted(missing))}")
 
 
+def decode_action_payload(
+    payload: dict[str, Any],
+    fields: dict[str, FieldMetaData],
+    mask: JsonDataSetMessageContentMask,
+    namespaces: tuple[str, ...] = (),
+) -> dict[str, Variant]:
+    decoder = JsonDecoder(context_for(mask, DataSetFieldContentMask(0), namespaces))
+    decoded: dict[str, Variant] = {}
+    for name, value in payload.items():
+        metadata = fields.get(name)
+        default_type = VariantType(metadata.BuiltInType) if metadata and metadata.BuiltInType else None
+        decoded[name] = decoder.decode_variant(value, default_type)
+    return decoded
+
+
+def _decode_action_dataset_message(
+    obj: Any,
+    is_response: bool,
+    namespaces: tuple[str, ...],
+) -> JsonActionRequestMsg | JsonActionResponseMsg:
+    if not isinstance(obj, dict):
+        raise UaError("Action messages must be JSON objects")
+    required = {"DataSetWriterId", "ActionTargetId", "RequestId", "ActionState", "Payload"}
+    if is_response:
+        required.add("Status")
+    _require_fields(obj, required, MESSAGE_TYPE_ACTION_RESPONSE if is_response else MESSAGE_TYPE_ACTION_REQUEST)
+    payload = obj["Payload"]
+    if not isinstance(payload, dict):
+        raise UaError("Action Payload must be a JSON object")
+    decoder = JsonDecoder(JsonContext(JsonEncoding.COMPACT, namespaces=namespaces))
+    arguments: dict[str, Any] = {
+        "DataSetWriterId": obj["DataSetWriterId"],
+        "ActionTargetId": obj["ActionTargetId"],
+        "RequestId": obj["RequestId"],
+        "ActionState": ActionState(obj["ActionState"]),
+        "Payload": payload,
+        "DataSetWriterName": obj.get("DataSetWriterName"),
+        "WriterGroupName": obj.get("WriterGroupName"),
+        "MetaDataVersion": (
+            decoder.decode_structure(ConfigurationVersionDataType, obj["MetaDataVersion"])
+            if "MetaDataVersion" in obj
+            else None
+        ),
+        "MinorVersion": obj.get("MinorVersion"),
+        "Timestamp": parse_datetime(obj["Timestamp"]) if "Timestamp" in obj else None,
+        "MessageType": obj.get("MessageType"),
+    }
+    if is_response:
+        return JsonActionResponseMsg(**arguments, Status=decoder.decode_statuscode(obj["Status"]))
+    return JsonActionRequestMsg(**arguments)
+
+
+def decode_action_network_message(obj: dict[str, Any], namespaces: tuple[str, ...] = ()) -> JsonActionNetworkMsg:
+    message_type = obj.get("MessageType")
+    if message_type not in (MESSAGE_TYPE_ACTION_REQUEST, MESSAGE_TYPE_ACTION_RESPONSE):
+        raise UaError(f"Unsupported JSON Action MessageType: {message_type}")
+    is_response = message_type == MESSAGE_TYPE_ACTION_RESPONSE
+    required = {"MessageId", "MessageType", "PublisherId", "Timestamp", "RequestorId", "Messages"}
+    if not is_response:
+        required.update({"ResponseAddress", "TimeoutHint"})
+    _require_fields(obj, required, message_type)
+    messages = obj["Messages"]
+    if not isinstance(messages, list) or not messages:
+        raise UaError("Action NetworkMessage Messages must be a non-empty array")
+    return JsonActionNetworkMsg(
+        MessageId=obj["MessageId"],
+        PublisherId=obj["PublisherId"],
+        RequestorId=obj["RequestorId"],
+        Timestamp=parse_datetime(obj["Timestamp"]),
+        TimeoutHint=float(obj["TimeoutHint"]) if "TimeoutHint" in obj else None,
+        ResponseAddress=obj.get("ResponseAddress"),
+        CorrelationData=base64.b64decode(obj["CorrelationData"], validate=True) if "CorrelationData" in obj else None,
+        Messages=[_decode_action_dataset_message(item, is_response, namespaces) for item in messages],
+    )
+
+
+def _decode_pubsub_connection(obj: dict[str, Any], decoder: JsonDecoder) -> PubSubConnectionDataType:
+    # §7.3.4.7.9: requestors resolve the action-request topic from the announced WriterGroup
+    # QueueName. AllowSubtypes fields decode to their declared base type and drop Broker keys
+    # such as QueueName and MetaDataQueueName, so the Broker subtypes are rehydrated from raw.
+    connection = decoder.decode_structure(PubSubConnectionDataType, obj)
+    raw_groups = obj.get("WriterGroups")
+    if not isinstance(raw_groups, list):
+        return connection
+    for group, raw_group in zip(connection.WriterGroups, raw_groups):
+        if not isinstance(raw_group, dict):
+            continue
+        raw_transport = raw_group.get("TransportSettings")
+        if isinstance(raw_transport, dict) and "QueueName" in raw_transport:
+            group.TransportSettings = decoder.decode_structure(BrokerWriterGroupTransportDataType, raw_transport)
+        raw_writers = raw_group.get("DataSetWriters")
+        if not isinstance(raw_writers, list):
+            continue
+        for writer, raw_writer in zip(group.DataSetWriters, raw_writers):
+            if not isinstance(raw_writer, dict):
+                continue
+            raw_writer_transport = raw_writer.get("TransportSettings")
+            if isinstance(raw_writer_transport, dict) and (
+                "QueueName" in raw_writer_transport or "MetaDataQueueName" in raw_writer_transport
+            ):
+                writer.TransportSettings = decoder.decode_structure(
+                    BrokerDataSetWriterTransportDataType, raw_writer_transport
+                )
+    return connection
+
+
 def decode_message(
     data: bytes | str | dict[str, Any] | list[Any],
     namespaces: tuple[str, ...] = (),
     network_mask: JsonNetworkMessageContentMask | None = None,
     dataset_mask: JsonDataSetMessageContentMask | None = None,
     field_mask: DataSetFieldContentMask = DataSetFieldContentMask(0),
-) -> JsonNetworkMsg | JsonMetaDataMsg | JsonStatusMsg | JsonConnectionMsg | JsonApplicationMsg | JsonEndpointsMsg:
+) -> (
+    JsonNetworkMsg
+    | JsonMetaDataMsg
+    | JsonStatusMsg
+    | JsonConnectionMsg
+    | JsonApplicationMsg
+    | JsonEndpointsMsg
+    | JsonActionNetworkMsg
+    | JsonActionMetaDataMsg
+    | JsonActionResponderMsg
+):
     obj = json.loads(data) if isinstance(data, bytes | str) else data
     decoder = JsonDecoder(JsonContext(JsonEncoding.COMPACT, namespaces=namespaces))
     has_network_header = (
@@ -515,7 +838,7 @@ def decode_message(
             MessageId=obj["MessageId"],
             PublisherId=obj["PublisherId"],
             Timestamp=parse_datetime(obj["Timestamp"]),
-            Connection=decoder.decode_structure(PubSubConnectionDataType, obj["Connection"]),
+            Connection=_decode_pubsub_connection(obj["Connection"], decoder),
         )
     if message_type == MESSAGE_TYPE_APPLICATION:
         _require_fields(
@@ -548,6 +871,50 @@ def decode_message(
             Timestamp=parse_datetime(obj["Timestamp"]),
             Endpoints=[decoder.decode_structure(EndpointDescription, endpoint) for endpoint in obj["Endpoints"]],
         )
+    if message_type == MESSAGE_TYPE_ACTION_METADATA:
+        _require_fields(
+            obj,
+            {
+                "MessageId",
+                "MessageType",
+                "PublisherId",
+                "DataSetWriterId",
+                "Timestamp",
+                "ActionTargets",
+                "Request",
+                "Response",
+            },
+            MESSAGE_TYPE_ACTION_METADATA,
+        )
+        if not isinstance(obj["ActionTargets"], list) or not isinstance(obj.get("ActionMethods", []), list):
+            raise UaError("ua-action-metadata target and method entries must be arrays")
+        return JsonActionMetaDataMsg(
+            MessageId=obj["MessageId"],
+            PublisherId=obj["PublisherId"],
+            DataSetWriterId=obj["DataSetWriterId"],
+            DataSetWriterName=obj.get("DataSetWriterName"),
+            Timestamp=parse_datetime(obj["Timestamp"]),
+            ActionTargets=[decoder.decode_structure(ActionTargetDataType, item) for item in obj["ActionTargets"]],
+            Request=decoder.decode_structure(DataSetMetaDataType, obj["Request"]),
+            Response=decoder.decode_structure(DataSetMetaDataType, obj["Response"]),
+            ActionMethods=[
+                decoder.decode_structure(ActionMethodDataType, item) for item in obj.get("ActionMethods", [])
+            ],
+        )
+    if message_type == MESSAGE_TYPE_ACTION_RESPONDER:
+        _require_fields(
+            obj,
+            {"MessageId", "MessageType", "PublisherId", "Timestamp", "Connection"},
+            MESSAGE_TYPE_ACTION_RESPONDER,
+        )
+        return JsonActionResponderMsg(
+            MessageId=obj["MessageId"],
+            PublisherId=obj["PublisherId"],
+            Timestamp=parse_datetime(obj["Timestamp"]),
+            Connection=_decode_pubsub_connection(obj["Connection"], decoder),
+        )
+    if message_type in (MESSAGE_TYPE_ACTION_REQUEST, MESSAGE_TYPE_ACTION_RESPONSE):
+        return decode_action_network_message(obj, namespaces)
     if message_type == MESSAGE_TYPE_DATA:
         messages = obj.get("Messages", [])
         single = isinstance(messages, dict)
