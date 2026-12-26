@@ -1501,6 +1501,105 @@ async def test_instantiate_abstract(opc):
         )
 
 
+async def test_instantiate_organizes_references_shared_nodes(opc):
+    dev_t = await opc.opc.nodes.base_object_type.add_object_type(2, "GroupedDeviceType")
+    func_group_t = await dev_t.add_object(2, "FuncGroup")
+    await func_group_t.set_modelling_rule(True)
+    param_set_t = await dev_t.add_object(2, "ParameterSet")
+    await param_set_t.set_modelling_rule(True)
+    manual_t = await param_set_t.add_variable(2, "DeviceManual", "manual.pdf")
+    await manual_t.set_modelling_rule(True)
+    method_set_t = await dev_t.add_object(2, "MethodSet")
+    await method_set_t.set_modelling_rule(True)
+    method_t = await method_set_t.add_method(2, "SomeMethod", None)
+    await method_t.set_modelling_rule(True)
+    await func_group_t.add_reference(manual_t.nodeid, ua.NodeIds.Organizes)
+    await func_group_t.add_reference(method_t.nodeid, ua.NodeIds.Organizes)
+
+    nodes = await instantiate(
+        opc.opc.nodes.objects,
+        dev_t,
+        nodeid=ua.NodeId("GroupedDevice1", 2, ua.NodeIdType.String),
+        bname=ua.QualifiedName("GroupedDevice1", 2),
+        instantiate_optional=False,
+    )
+    device = nodes[0]
+    param_manual = await device.get_child_from_string("2:ParameterSet/2:DeviceManual")
+    group_manual = await device.get_child_from_string("2:FuncGroup/2:DeviceManual")
+    method_node = await device.get_child_from_string("2:MethodSet/2:SomeMethod")
+    group_method = await device.get_child_from_string("2:FuncGroup/2:SomeMethod")
+    func_group = await device.get_child_from_string("2:FuncGroup")
+
+    assert param_manual.nodeid == group_manual.nodeid
+    assert param_manual.nodeid.Identifier == "GroupedDevice1.ParameterSet.DeviceManual"
+    assert method_node.nodeid == group_method.nodeid
+    assert method_node.nodeid.Identifier == "GroupedDevice1.MethodSet.SomeMethod"
+    organized_ids = {ref.NodeId for ref in await func_group.get_references(refs=ua.NodeIds.Organizes)}
+    assert {param_manual.nodeid, method_node.nodeid}.issubset(organized_ids)
+    assert len(nodes) == len({n.nodeid for n in nodes})
+    await opc.opc.delete_nodes([*nodes, dev_t])
+
+
+async def test_instantiate_subtype_overridden_functional_group_and_modelling_rules(opc):
+    base_t = await opc.opc.nodes.base_object_type.add_object_type(2, "TopologyBaseType")
+    base_rev = await base_t.add_property(2, "DeviceRevision", "1.0")
+    await base_rev.set_modelling_rule(False)
+    base_hw = await base_t.add_property(2, "HardwareRevision", "A")
+    await base_hw.set_modelling_rule(False)
+    base_ident = await base_t.add_object(2, "Identification")
+    await base_ident.set_modelling_rule(False)
+    await base_ident.add_reference(base_rev.nodeid, ua.NodeIds.Organizes)
+    await base_ident.add_reference(base_hw.nodeid, ua.NodeIds.Organizes)
+
+    sub_t = await base_t.add_object_type(2, "DeviceSubType")
+    sub_rev = await sub_t.add_property(2, "DeviceRevision", "2.0")
+    await sub_rev.set_modelling_rule(True)
+    sub_ident = await sub_t.add_object(2, "Identification")
+    await sub_ident.set_modelling_rule(True)
+
+    nodes = await instantiate(
+        opc.opc.nodes.objects,
+        sub_t,
+        bname=ua.QualifiedName("DeviceSub1", 2),
+        instantiate_optional=False,
+    )
+    device = nodes[0]
+    rev = await device.get_child_from_string("2:DeviceRevision")
+    ident_rev = await device.get_child_from_string("2:Identification/2:DeviceRevision")
+
+    assert await rev.read_value() == "2.0"
+    assert rev.nodeid == ident_rev.nodeid
+    with pytest.raises(ua.uaerrors.BadNoMatch):
+        await device.get_child_from_string("2:HardwareRevision")
+    with pytest.raises(ua.uaerrors.BadNoMatch):
+        await device.get_child_from_string("2:Identification/2:HardwareRevision")
+    await opc.opc.delete_nodes([*nodes, sub_t, base_t])
+
+
+async def test_instantiate_organizes_standalone_child_and_reuses_across_groups(opc):
+    dev_t = await opc.opc.nodes.base_object_type.add_object_type(2, "FolderOnlyDeviceType")
+    group_a_t = await dev_t.add_object(2, "GroupA")
+    await group_a_t.set_modelling_rule(True)
+    group_b_t = await dev_t.add_object(2, "GroupB")
+    await group_b_t.set_modelling_rule(True)
+    standalone_t = await group_a_t.add_folder(2, "SharedItem")
+    await standalone_t.set_modelling_rule(True)
+    await group_b_t.add_reference(standalone_t.nodeid, ua.NodeIds.Organizes)
+
+    nodes = await instantiate(
+        opc.opc.nodes.objects,
+        dev_t,
+        bname=ua.QualifiedName("FolderOnlyDevice1", 2),
+        instantiate_optional=False,
+    )
+    device = nodes[0]
+    item_a = await device.get_child_from_string("2:GroupA/2:SharedItem")
+    item_b = await device.get_child_from_string("2:GroupB/2:SharedItem")
+    assert item_a.nodeid == item_b.nodeid
+    assert item_a.nodeid != standalone_t.nodeid
+    await opc.opc.delete_nodes([*nodes, dev_t])
+
+
 async def test_variable_with_datatype(opc):
     v1 = await opc.opc.nodes.objects.add_variable(
         3,

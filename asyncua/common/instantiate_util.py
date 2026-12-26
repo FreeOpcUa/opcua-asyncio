@@ -5,6 +5,7 @@ Instantiate a new node and its child nodes from a node type.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 
 import asyncua
 from asyncua import ua
@@ -82,10 +83,16 @@ async def _instantiate_node(
     dname: ua.LocalizedText | None = None,
     recursive: bool = True,
     instantiate_optional: bool = True,
+    overridden: Sequence[asyncua.Node] = (),
+    instances: dict[ua.NodeId, ua.NodeId] | None = None,
+    organized: list[tuple[ua.NodeId, ua.ReferenceDescription]] | None = None,
 ) -> list[ua.NodeId]:
     """
     instantiate a node type under parent
     """
+    is_root = instances is None
+    instances = {} if instances is None else instances
+    organized = [] if organized is None else organized
     addnode = ua.AddNodesItem()
     addnode.RequestedNewNodeId = nodeid
     addnode.BrowseName = bname
@@ -116,13 +123,20 @@ async def _instantiate_node(
     res = (await session.add_nodes([addnode]))[0]
     res.StatusCode.check()
     added_nodes = [res.AddedNodeId]
+    for declaration in (node_type, *overridden):
+        instances[declaration.nodeid] = res.AddedNodeId
 
     if recursive:
         parents = await get_node_supertypes(node_type, includeitself=True)
+        for base in overridden:
+            parents += await get_node_supertypes(base, includeitself=True)
         node = make_node(session, res.AddedNodeId)
-        for parent in parents:
-            descs = await parent.get_children_descriptions()
+        children = [await parent.get_children_descriptions() for parent in parents]
+        for descs in children:
             for c_rdesc in descs:
+                if c_rdesc.ReferenceTypeId == ua.NodeIds.Organizes:
+                    organized.append((res.AddedNodeId, c_rdesc))
+                    continue
                 # skip items that already exists, prefer the 'lowest' one in object hierarchy
                 if not await is_child_present(node, c_rdesc.BrowseName):
                     c_node_type = make_node(session, c_rdesc.NodeId)
@@ -148,6 +162,14 @@ async def _instantiate_node(
                                 addnode.BrowseName,
                             )
                             continue
+                    c_overridden = [
+                        make_node(session, d.NodeId)
+                        for ds in children
+                        for d in ds
+                        if d.BrowseName == c_rdesc.BrowseName
+                        and d.NodeId != c_rdesc.NodeId
+                        and d.ReferenceTypeId != ua.NodeIds.Organizes
+                    ]
                     # if root node being instantiated has a String NodeId, create the children with a String NodeId
                     if isinstance(res.AddedNodeId.Identifier, str):
                         inst_nodeid = res.AddedNodeId.Identifier + "." + c_rdesc.BrowseName.Name
@@ -159,6 +181,9 @@ async def _instantiate_node(
                             nodeid=ua.NodeId(Identifier=inst_nodeid, NamespaceIndex=res.AddedNodeId.NamespaceIndex),
                             bname=c_rdesc.BrowseName,
                             instantiate_optional=instantiate_optional,
+                            overridden=c_overridden,
+                            instances=instances,
+                            organized=organized,
                         )
                     else:
                         nodeids = await _instantiate_node(
@@ -169,6 +194,35 @@ async def _instantiate_node(
                             nodeid=ua.NodeId(NamespaceIndex=res.AddedNodeId.NamespaceIndex),
                             bname=c_rdesc.BrowseName,
                             instantiate_optional=instantiate_optional,
+                            overridden=c_overridden,
+                            instances=instances,
+                            organized=organized,
                         )
                     added_nodes.extend(nodeids)
+    if is_root:
+        for org_parentid, c_rdesc in organized:
+            org_parent = make_node(session, org_parentid)
+            if await is_child_present(org_parent, c_rdesc.BrowseName):
+                continue
+            if c_rdesc.NodeId in instances:
+                await org_parent.add_reference(instances[c_rdesc.NodeId], c_rdesc.ReferenceTypeId)
+                continue
+            c_node_type = make_node(session, c_rdesc.NodeId)
+            refs = await c_node_type.get_referenced_nodes(refs=ua.NodeIds.HasModellingRule)
+            optional = (ua.ObjectIds.ModellingRule_Optional, ua.ObjectIds.ModellingRule_OptionalPlaceholder)
+            if not refs or (not instantiate_optional and refs[0].nodeid.Identifier in optional):
+                continue
+            name = c_rdesc.BrowseName.Name
+            identifier = f"{org_parentid.Identifier}.{name}" if isinstance(org_parentid.Identifier, str) else 0
+            added_nodes += await _instantiate_node(
+                session,
+                c_node_type,
+                org_parentid,
+                c_rdesc,
+                nodeid=ua.NodeId(identifier, org_parentid.NamespaceIndex),
+                bname=c_rdesc.BrowseName,
+                instantiate_optional=instantiate_optional,
+                instances=instances,
+                organized=organized,
+            )
     return added_nodes
