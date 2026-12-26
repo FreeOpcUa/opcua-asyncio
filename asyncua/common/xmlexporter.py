@@ -179,7 +179,9 @@ class XmlExporter:
                 self.logger.exception("Error retrieving browse name of node %s", node)
                 raise
 
-            node_idxs.extend(ref.NodeId.NamespaceIndex for ref in await node.get_references())
+            for ref in await node.get_references():
+                node_idxs.append(ref.NodeId.NamespaceIndex)
+                node_idxs.append(ref.ReferenceTypeId.NamespaceIndex)
             if node.nodeid.NamespaceIndex != 0:
                 try:
                     node_idxs.append((await node.read_data_type()).NamespaceIndex)
