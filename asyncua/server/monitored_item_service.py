@@ -114,8 +114,8 @@ class MonitoredItemService:
     def __str__(self) -> str:
         return f"MonitoredItemService({self.isub.data.SubscriptionId})"
 
-    def delete_all_monitored_items(self) -> None:
-        self.delete_monitored_items(list(self._monitored_items))
+    def monitored_item_ids(self) -> list[int]:
+        return list(self._monitored_items)
 
     async def create_monitored_items(
         self, params: ua.CreateMonitoredItemsParameters, read_denial: ReadDenial | None = None

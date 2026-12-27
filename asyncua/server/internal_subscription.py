@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     PublishResultCallback = Callable[..., Awaitable[None]]
     PublishRequestCallback = Callable[[int], PublishRequestData | None]
     DeleteCallback = Callable[[], Any]
+    ItemsDeletedCallback = Callable[[ua.DeleteMonitoredItemsParameters, list[ua.StatusCode]], Awaitable[None]]
 
 UserIdentity = tuple[str, str | bytes]
 
@@ -47,6 +48,7 @@ class InternalSubscription:
         publishing_enabled: bool = True,
         max_notifications_per_publish: int = 0,
         user_identity: UserIdentity | None = None,
+        items_deleted_callback: ItemsDeletedCallback | None = None,
     ) -> None:
         """
         :param loop: Event loop instance
@@ -62,6 +64,8 @@ class InternalSubscription:
         :param delete_callback: Optional callback to call when the subscription
             is stopped due to the publish count exceeding the
             RevisedLifetimeCount.
+        :param items_deleted_callback: Optional callback to call with the monitored items
+            that are deleted together with the subscription.
         """
         self.logger = logging.getLogger(__name__)
         self.data: ua.CreateSubscriptionResult = data
@@ -69,6 +73,7 @@ class InternalSubscription:
         self.pub_request_callback: PublishRequestCallback | None = request_callback
         self.monitored_item_srv = MonitoredItemService(self, aspace)
         self.delete_callback: DeleteCallback | None = delete_callback
+        self.items_deleted_callback: ItemsDeletedCallback | None = items_deleted_callback
         self.session_id: ua.NodeId = session_id
         self.user_identity: UserIdentity | None = user_identity
         self._triggered_datachanges: dict[int, deque[ua.MonitoredItemNotification]] = {}
@@ -105,7 +110,18 @@ class InternalSubscription:
             except asyncio.CancelledError:
                 pass
             self._task = None
-        self.monitored_item_srv.delete_all_monitored_items()
+        await self._delete_all_monitored_items()
+
+    async def _delete_all_monitored_items(self) -> None:
+        params = ua.DeleteMonitoredItemsParameters(
+            SubscriptionId=self.data.SubscriptionId,
+            MonitoredItemIds=self.monitored_item_srv.monitored_item_ids(),
+        )
+        if not params.MonitoredItemIds:
+            return
+        results = self.monitored_item_srv.delete_monitored_items(params.MonitoredItemIds)
+        if self.items_deleted_callback:
+            await self.items_deleted_callback(params, results)
 
     async def _trigger_publish(self) -> None:
         """
@@ -181,7 +197,7 @@ class InternalSubscription:
                 self._task = None
             if self.delete_callback:
                 self.delete_callback()
-            self.monitored_item_srv.delete_all_monitored_items()
+            await self._delete_all_monitored_items()
             return False
         if not self.has_published_results():
             return False
