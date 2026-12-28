@@ -488,11 +488,12 @@ class NodeManagementService:
 
         parentdata = self._aspace.get(item.ParentNodeId)
         if parentdata is None and not item.ParentNodeId.is_null():
-            self.logger.info(
-                "add_node: while adding node %s, requested parent node %s does not exists",
-                item.RequestedNewNodeId,
-                item.ParentNodeId,
-            )
+            if check:
+                self.logger.info(
+                    "add_node: while adding node %s, requested parent node %s does not exists",
+                    item.RequestedNewNodeId,
+                    item.ParentNodeId,
+                )
             result.StatusCode = ua.StatusCode(ua.StatusCodes.BadParentNodeIdInvalid)
             return result
 
