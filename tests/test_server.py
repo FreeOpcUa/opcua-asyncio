@@ -478,6 +478,17 @@ async def test_eventgenerator_source_collision(server):
     await server.delete_nodes([o])
 
 
+@pytest.mark.parametrize(("tm_isdst", "expected"), [(1, True), (0, False), (-1, False)])
+async def test_event_daylight_saving_in_offset(
+    server: Server, monkeypatch: pytest.MonkeyPatch, tm_isdst: int, expected: bool
+) -> None:
+    evgen = await server.get_event_generator()
+    localtime = Mock(tm_gmtoff=3600, tm_isdst=tm_isdst)
+    monkeypatch.setattr("asyncua.server.event_generator.time", Mock(localtime=lambda _seconds: localtime))
+    await evgen.trigger(message="Message")
+    assert evgen.event.LocalTime == ua.TimeZoneDataType(Offset=60, DaylightSavingInOffset=expected)
+
+
 async def test_eventgenerator_inherited_event(server):
     evgen = await server.get_event_generator(ua.NodeIds.AuditEventType)
     await check_eventgenerator_source_server(evgen, server)
