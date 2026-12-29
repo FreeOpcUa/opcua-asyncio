@@ -346,7 +346,7 @@ class DataSetWriter(PubSubInformationModel):
             dt = DateTime.now(UTC)
         elif self._cfg.DataSetFieldContentMask == DataSetFieldContentMask(0):
             variants, status, dt = await pds.get_source().get_variant()
-            comparable = [
+            comparable: list[Any] = [
                 (
                     v.VariantType,
                     copy.deepcopy(v.Value),
@@ -416,6 +416,7 @@ class DataSetWriter(PubSubInformationModel):
             delta_msg = UadpDataSetDeltaDataValue(header, [DeltaDataValue(UInt16(i), variants[i]) for i in changed])
         key_binary = key_msg.message_to_binary()
         delta_binary = delta_msg.message_to_binary()
+        selected: UadpDataSetMessage
         if len(delta_binary) >= len(key_binary):
             selected = key_msg
             self._last_uadp_values = copy.deepcopy(comparable)
