@@ -348,7 +348,7 @@ class MonitoredItemService:
         old = values.get_old_datavalue()
         if flt.DeadbandType == ua.DeadbandType.None_ or old is None:
             return True
-        if cur is None or cur.Value is None or old.Value is None:
+        if cur is None or cur.Value is None or old.Value is None or cur.StatusCode != old.StatusCode:
             return True
         if flt.DeadbandType == ua.DeadbandType.Absolute and _absolute_deadband_exceeded(
             old.Value.Value, cur.Value.Value, flt.DeadbandValue
