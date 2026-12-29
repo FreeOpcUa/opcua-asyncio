@@ -667,13 +667,17 @@ async def test_uadp_datavalue_delta_respects_field_content_mask() -> None:
         datavalue=True,
         key_frame_count=2,
     )
-    writer._cfg.DataSetFieldContentMask = ua.DataSetFieldContentMask(0)
+    writer._cfg.DataSetFieldContentMask = ua.DataSetFieldContentMask.SourceTimestamp
     pds = _delta_test_dataset("Masked status", [("A", 2), ("B", 3), ("C", 4)])
     source = pds.get_source().datasources["Masked status"]
 
-    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetVariant)
-    source["A"] = DataValue(Variant.from_python(Int32(2)), StatusCode(UInt32(StatusCodes.BadSensorFailure)))
-    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetKeepAlive)
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetDataValue)
+    source["A"] = DataValue(
+        Variant.from_python(Int32(2)),
+        StatusCode(UInt32(StatusCodes.BadSensorFailure)),
+        SourceTimestamp=DateTime.now(UTC),
+    )
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetDeltaDataValue)
 
 
 async def test_uadp_delta_mutable_array_change() -> None:
