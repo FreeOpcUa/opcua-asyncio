@@ -12,7 +12,7 @@ import logging
 import xml.etree.ElementTree as Et
 from collections import OrderedDict
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import is_dataclass
+from dataclasses import fields, is_dataclass
 from datetime import datetime
 from enum import Enum, IntFlag
 from pathlib import Path
@@ -49,6 +49,16 @@ def _structure_datatype(value: Any) -> ua.NodeId:
     if type(value) in ua.datatype_by_extension_object:
         return ua.datatype_by_extension_object[type(value)]
     return ua.NodeId(getattr(ua.ObjectIds, type(value).__name__))
+
+
+def _ns_idxs_of_value(value: Any) -> set[int]:
+    if isinstance(value, ua.NodeId | ua.QualifiedName):
+        return {value.NamespaceIndex}
+    if isinstance(value, list | tuple):
+        return {idx for item in value for idx in _ns_idxs_of_value(item)}
+    if is_dataclass(value):
+        return {idx for field in fields(value) for idx in _ns_idxs_of_value(getattr(value, field.name))}
+    return set()
 
 
 def _unwrap_field_type(field_type: Any) -> Any:
@@ -149,7 +159,7 @@ class XmlExporter:
             self._add_namespace_uri_els(ns_array)
         else:
             ns_array = await self.server.get_namespace_array()
-            idxs = await self._get_ns_idxs_of_nodes(nodes)
+            idxs = await self._get_ns_idxs_of_nodes(nodes, len(ns_array))
 
             # now create a dict of idx_in_address_space to idx_in_exported_file
             self._addr_idx_to_xml_idx = self._make_idx_dict(idxs, ns_array)
@@ -166,9 +176,9 @@ class XmlExporter:
             addr_idx_to_xml_idx[addr_idx] = xml_idx + 1
         return addr_idx_to_xml_idx
 
-    async def _get_ns_idxs_of_nodes(self, nodes: Iterable[Node]) -> list[int]:
+    async def _get_ns_idxs_of_nodes(self, nodes: Iterable[Node], ns_count: int) -> list[int]:
         """
-        get a list of all indexes used or references by nodes
+        get a list of all indexes used or references by nodes, or by their values when these are exported
         """
         idxs: list[int] = []
         for node in nodes:
@@ -185,6 +195,10 @@ class XmlExporter:
                     node_idxs.append((await node.read_data_type()).NamespaceIndex)
                 except ua.UaStatusCodeError:
                     pass
+                else:
+                    if self._export_values or await node.read_node_class() is ua.NodeClass.VariableType:
+                        value = (await node.read_data_value(raise_on_bad_status=False)).Value
+                        node_idxs.extend(i for i in _ns_idxs_of_value(value) if i < ns_count)
             node_idxs = list(set(node_idxs))  # remove duplicates
             for i in node_idxs:
                 if i != 0 and i not in idxs:
@@ -520,7 +534,7 @@ class XmlExporter:
                 name_el.text = val.Name
             if val.NamespaceIndex != 0:
                 ns = Et.SubElement(el, "uax:NamespaceIndex")
-                ns.text = str(val.NamespaceIndex)
+                ns.text = str(self._addr_idx_to_xml_idx.get(val.NamespaceIndex, val.NamespaceIndex))
         elif dtype == ua.NodeId(ua.ObjectIds.StatusCode):
             code_el = Et.SubElement(el, "uax:Code")
             code_el.text = str(val.value)

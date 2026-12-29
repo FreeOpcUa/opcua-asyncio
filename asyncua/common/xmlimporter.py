@@ -8,7 +8,7 @@ from __future__ import annotations
 import base64
 import logging
 import uuid
-from dataclasses import fields, is_dataclass
+from dataclasses import fields, is_dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar, get_type_hints
@@ -384,13 +384,15 @@ class XmlImporter:
             raise UaError(f"Namespace index '{obj.NamespaceIndex}' referenced by '{obj}' is not defined in xml")
         if obj.NamespaceIndex not in self.namespaces:
             return obj
-        if isinstance(obj, ua.NodeId):
-            return ua.NodeId(
-                Identifier=obj.Identifier,
-                NamespaceIndex=self.namespaces[obj.NamespaceIndex],
-                NodeIdType=obj.NodeIdType,
-            )
-        return ua.QualifiedName(Name=obj.Name, NamespaceIndex=self.namespaces[obj.NamespaceIndex])
+        return replace(obj, NamespaceIndex=self.namespaces[obj.NamespaceIndex])
+
+    def _migrate_value_ns(self, value: _NsT) -> _NsT:
+        """
+        Migrate the namespace index of a variable value, keeping an index that is not defined in the xml
+        """
+        if value.NamespaceIndex not in self.namespaces:
+            return value
+        return self._migrate_ns(value)
 
     def _get_add_node_item(self, obj: NodeData, no_namespace_migration: bool = False) -> ua.AddNodesItem:
         node = ua.AddNodesItem()
@@ -619,7 +621,8 @@ class XmlImporter:
                     # sub_atttype = self._get_val_type(atttype, attname2)
                     self._set_attr(sub_atttype, subargs, attname2, v2)
             subargs.pop("Encoding", None)
-            fargs[attname] = atttype(**subargs)  # type: ignore[operator]
+            attval = atttype(**subargs)  # type: ignore[operator]
+            fargs[attname] = self._migrate_value_ns(attval) if isinstance(attval, ua.QualifiedName) else attval
         else:
             raise RuntimeError(f"Could not handle type {atttype} of type {type(atttype)}")
 
@@ -646,8 +649,12 @@ class XmlImporter:
                     [ua.LocalizedText(Text=item["Text"], Locale=item["Locale"]) for item in obj.value]
                 )
             if vtype == "NodeId":
-                return ua.Variant([ua.NodeId.from_string(v) for v in obj.value], ua.VariantType.NodeId)
-            if vtype in ["ExpandedNodeId", "QualifiedName", "XmlElement", "StatusCode"]:
+                return ua.Variant(
+                    [self._migrate_value_ns(ua.NodeId.from_string(v)) for v in obj.value], ua.VariantType.NodeId
+                )
+            if vtype in ["ExpandedNodeId", "QualifiedName"]:
+                return ua.Variant.from_python([self._migrate_value_ns(v) for v in obj.value])
+            if vtype in ["XmlElement", "StatusCode"]:
                 return ua.Variant.from_python(obj.value)
             return ua.Variant.from_python([getattr(ua, vtype)(v) for v in obj.value])
         if valuetype == "ExtensionObject":
@@ -661,7 +668,9 @@ class XmlImporter:
             ltext = ua.LocalizedText(**dict(obj.value))
             return ua.Variant(ltext, ua.VariantType.LocalizedText)
         if valuetype == "NodeId":
-            return ua.Variant.nodeid(ua.NodeId.from_string(obj.value))
+            return ua.Variant.nodeid(self._migrate_value_ns(ua.NodeId.from_string(obj.value)))
+        if valuetype in ["ExpandedNodeId", "QualifiedName"]:
+            return ua.Variant.from_python(self._migrate_value_ns(obj.value))
         return ua.Variant(obj.value, getattr(ua.VariantType, valuetype))
 
     async def add_variable_type(self, obj: NodeData, no_namespace_migration: bool = False) -> ua.NodeId:
