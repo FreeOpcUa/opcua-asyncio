@@ -811,6 +811,16 @@ def test_unknown_extension_object():
     assert obj2.Body == b"example of data in custom format"
 
 
+def test_extension_object_with_xml_body():
+    """An XmlElement body (encoding 0x02) has a length too and must be read past (Part 6, 5.2.2.15)."""
+    xml = b"<Foo>1</Foo>"
+    eo = b"\x01\x00\x2a\x00" + b"\x02" + b"\x0c\x00\x00\x00" + xml
+    data = ua.utils.Buffer(b"\x96\x02\x00\x00\x00" + eo + eo)
+    variant = variant_from_binary(data)
+    assert len(data) == 0
+    assert variant.Value == [ua.ExtensionObject(TypeId=ua.NodeId(42, 0), Body=xml)] * 2
+
+
 def test_extension_object_missing_length():
     obj = ua.DataChangeNotification()
     binary = bytearray(extensionobject_to_binary(obj))

@@ -783,7 +783,7 @@ def extensionobject_from_binary(data: Buffer) -> Any:
     typeid = nodeid_from_binary(data)
     encoding = ord(data.read(1))
     body = None
-    if encoding & (1 << 0):
+    if encoding & 0b11:
         length = Primitives.Int32.unpack(data)
         if length == -1:
             # Interop fix for old OPC/UA implementations that fail to fill in the length
