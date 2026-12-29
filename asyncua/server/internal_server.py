@@ -6,6 +6,7 @@ Can be used on server side or to implement binary/https opc-ua servers
 from __future__ import annotations
 
 import asyncio
+import dbm
 import logging
 from collections.abc import Callable
 from copy import copy
@@ -191,7 +192,7 @@ class InternalServer:
 
     async def load_standard_address_space(self, shelf_file: Path | None = None) -> None:
         if shelf_file:
-            if shelf_file.is_file() or shelf_file.with_suffix(".db").is_file():  # noqa: ASYNC240
+            if await asyncio.to_thread(dbm.whichdb, shelf_file) is not None:
                 # import address space from shelf
                 self.aspace.load_aspace_shelf(shelf_file)
                 return

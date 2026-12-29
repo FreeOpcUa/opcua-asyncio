@@ -4,6 +4,7 @@ Tests that can only be run on server side must be defined here
 """
 
 import asyncio
+import dbm.dumb
 import logging
 import shelve
 import subprocess
@@ -29,7 +30,8 @@ from asyncua.common.event_objects import (
 )
 from asyncua.common.statemachine import FiniteStateMachine, State, StateMachine, Transition
 from asyncua.common.utils import Buffer
-from asyncua.server.internal_server import SockName
+from asyncua.server.address_space import AddressSpace, NodeData
+from asyncua.server.internal_server import InternalServer, SockName
 from asyncua.server.uaprocessor import UaProcessor
 from asyncua.ua.ua_binary import (
     nodeid_to_binary,
@@ -1072,6 +1074,24 @@ async def test_loading_shelf(tmp_path: Path):
     nod2 = sh2[id.to_string()].attributes[ua.AttributeIds.Value]
     assert nod.value == nod2.value
     assert await server.get_node(id).read_value() == 123
+
+
+@pytest.mark.parametrize("name", ["some_shelf", "some.shelf"])
+async def test_existing_shelf_is_loaded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    make_shelf = Mock()
+    monkeypatch.setattr(AddressSpace, "make_aspace_shelf", make_shelf)
+    shelf_file = tmp_path / name
+    nodeid = ua.NodeId(ua.ObjectIds.RootFolder)
+    shelf: shelve.Shelf[NodeData] = shelve.Shelf(dbm.dumb.open(str(shelf_file), "n"))
+    with shelf:
+        shelf[nodeid.to_string()] = NodeData(nodeid)
+
+    iserver = InternalServer()
+    await iserver.load_standard_address_space(shelf_file)
+
+    make_shelf.assert_not_called()
+    assert iserver.aspace[nodeid].nodeid == nodeid
+    assert list(iserver.aspace.keys()) == [nodeid]
 
 
 async def test_null_auth(server):
