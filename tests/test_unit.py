@@ -1688,9 +1688,21 @@ def test_nested_diagnostic_info_roundtrip():
         InnerStatusCode=ua.StatusCode(ua.StatusCodes.BadInternalError),
         InnerDiagnosticInfo=ua.DiagnosticInfo(AdditionalInfo="x", InnerDiagnosticInfo=ua.DiagnosticInfo(Locale=3)),
     )
-    data = bytes.fromhex("61 01000000 00000280 50 0100000078 04 03000000")
+    data = bytes.fromhex("61 01000000 00000280 50 0100000078 08 03000000")
     assert ua_binary.to_binary(ua.DiagnosticInfo, diag) == data
     assert ua_binary.from_binary(ua.DiagnosticInfo, ua.utils.Buffer(data)) == diag
+
+
+def test_diagnostic_info_locale_and_localized_text_mask_bits():
+    """LocalizedText is mask bit 0x04 and Locale is 0x08, while Locale comes first in the body (Part 6, 5.2.2.12)."""
+    diag = ua.DiagnosticInfo(Locale=1, LocalizedText=2)
+    data = bytes.fromhex("0c 01000000 02000000")
+    assert ua_binary.to_binary(ua.DiagnosticInfo, diag) == data
+    assert ua_binary.from_binary(ua.DiagnosticInfo, ua.utils.Buffer(data)) == diag
+    assert ua_binary.to_binary(ua.DiagnosticInfo, ua.DiagnosticInfo(Locale=1)) == bytes.fromhex("08 01000000")
+    assert ua_binary.to_binary(ua.DiagnosticInfo, ua.DiagnosticInfo(LocalizedText=2)) == bytes.fromhex("04 02000000")
+    decoded = ua_binary.from_binary(ua.DiagnosticInfo, ua.utils.Buffer(bytes.fromhex("04 02000000")))
+    assert decoded == ua.DiagnosticInfo(LocalizedText=2)
 
 
 def test_alias_category_update_with_portable_node_id_roundtrip():
