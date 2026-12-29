@@ -294,6 +294,8 @@ def make_structure(
                 uatype_name = "Variant"
             elif identifier == 22:
                 uatype_name = "ExtensionObject"
+            elif identifier == ua.ObjectIds.Enumeration:
+                uatype_name = "Int32"
             else:
                 uatype_name = ua.ObjectIdNames[identifier]
         elif sfield.DataType == data_type:
@@ -580,7 +582,7 @@ def make_basetype(name: str, parent_datatype: str) -> dict[str, Any]:
     """
     alias basetypes
     """
-    return {name: getattr(ua, parent_datatype)}
+    return {name: getattr(ua, "Int32" if parent_datatype == "Enumeration" else parent_datatype)}
 
 
 async def _load_base_datatypes(server: Server | Client) -> dict[str, Any]:
