@@ -137,9 +137,8 @@ class XmlImporter:
         server_model_list = await self._get_existing_model_in_namespace()
         for model in server_model_list:
             for req_model in req_models[:]:
-                if (
-                    model["ModelUri"] == req_model["ModelUri"]
-                    and model["PublicationDate"] >= req_model.get("PublicationDate", "")
+                if model["ModelUri"] == req_model["ModelUri"] and model["PublicationDate"] >= req_model.get(
+                    "PublicationDate", ""
                 ):
                     if "Version" in model and "Version" in req_model:
                         if _parse_version(model["Version"]) >= _parse_version(req_model["Version"]):
