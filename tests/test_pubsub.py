@@ -611,6 +611,142 @@ async def test_uadp_raw_dataset_writer_still_sends_key_frames() -> None:
     assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetRaw)
 
 
+async def test_uadp_variant_delta_detects_variant_type_change() -> None:
+    writer = DataSetWriter.new_uadp(
+        name=String("Variant type writer"),
+        dataset_writer_id=UInt16(1),
+        dataset_name=String("Variant type"),
+        key_frame_count=2,
+    )
+    pds = _delta_test_dataset("Variant type", [("A", 2), ("B", 3), ("C", 4)])
+    source = pds.get_source().datasources["Variant type"]
+
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetVariant)
+    source["A"] = DataValue(Variant(Int64(2), VariantType.Int64))
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetDeltaVariant)
+
+
+async def test_uadp_variant_delta_detects_header_status_change() -> None:
+    writer = DataSetWriter.new_uadp(
+        name=String("Variant status writer"),
+        dataset_writer_id=UInt16(1),
+        dataset_name=String("Variant status"),
+        message_status=True,
+        key_frame_count=2,
+    )
+    pds = _delta_test_dataset("Variant status", [("A", 2), ("B", 3), ("C", 4)])
+    source = pds.get_source().datasources["Variant status"]
+
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetVariant)
+    source["A"] = DataValue(Variant.from_python(Int32(2)), StatusCode(UInt32(StatusCodes.BadSensorFailure)))
+    msg = await writer.generate_uadp_dataset(pds)
+    assert not isinstance(msg, UadpDataSetKeepAlive)
+
+
+async def test_uadp_datavalue_delta_detects_status_change() -> None:
+    writer = DataSetWriter.new_uadp(
+        name=String("DataValue status writer"),
+        dataset_writer_id=UInt16(1),
+        dataset_name=String("DataValue status"),
+        datavalue=True,
+        key_frame_count=2,
+    )
+    pds = _delta_test_dataset("DataValue status", [("A", 2), ("B", 3), ("C", 4)])
+    source = pds.get_source().datasources["DataValue status"]
+
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetDataValue)
+    source["A"] = DataValue(Variant.from_python(Int32(2)), StatusCode(UInt32(StatusCodes.BadSensorFailure)))
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetDeltaDataValue)
+
+
+async def test_uadp_datavalue_delta_respects_field_content_mask() -> None:
+    writer = DataSetWriter.new_uadp(
+        name=String("Masked status writer"),
+        dataset_writer_id=UInt16(1),
+        dataset_name=String("Masked status"),
+        datavalue=True,
+        key_frame_count=2,
+    )
+    writer._cfg.DataSetFieldContentMask = ua.DataSetFieldContentMask(0)
+    pds = _delta_test_dataset("Masked status", [("A", 2), ("B", 3), ("C", 4)])
+    source = pds.get_source().datasources["Masked status"]
+
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetVariant)
+    source["A"] = DataValue(Variant.from_python(Int32(2)), StatusCode(UInt32(StatusCodes.BadSensorFailure)))
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetKeepAlive)
+
+
+async def test_uadp_delta_mutable_array_change() -> None:
+    writer = DataSetWriter.new_uadp(
+        name=String("Array writer"),
+        dataset_writer_id=UInt16(1),
+        dataset_name=String("Array"),
+        key_frame_count=2,
+    )
+    dataset = DataSetMeta.Create(String("Array"))
+    dataset.add_field(pubsub.DataSetField.CreateArray(String("A"), VariantType.Int32))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("B"), VariantType.Int32))
+    pds = pubsub.PublishedDataSet.Create(String("Array"), dataset)
+    values = [Int32(1), Int32(2)]
+    pds.get_source().datasources["Array"] = {
+        String("A"): DataValue(Variant(values, VariantType.Int32, is_array=True)),
+        String("B"): DataValue(Variant.from_python(Int32(3))),
+    }
+
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetVariant)
+    values[0] = Int32(9)
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetDeltaVariant)
+
+
+async def test_uadp_delta_field_change_resets_baseline() -> None:
+    writer = DataSetWriter.new_uadp(
+        name=String("Metadata writer"),
+        dataset_writer_id=UInt16(1),
+        dataset_name=String("Metadata"),
+        key_frame_count=5,
+    )
+    pds = _delta_test_dataset("Metadata", [("A", 1), ("B", 2)])
+
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetVariant)
+    pds.dataset.add_field(pubsub.DataSetField.CreateScalar(String("C"), VariantType.Int32))
+    pds.get_source().datasources["Metadata"]["C"] = DataValue(Variant.from_python(Int32(3)))
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetVariant)
+
+
+async def test_uadp_delta_timestamp_change_respects_message_timestamp() -> None:
+    writer = DataSetWriter.new_uadp(
+        name=String("Timestamp writer"),
+        dataset_writer_id=UInt16(1),
+        dataset_name=String("Timestamp"),
+        datavalue=True,
+        message_timestamp=True,
+        key_frame_count=5,
+    )
+    pds = _delta_test_dataset("Timestamp", [("A", 1), ("B", 2), ("C", 3)])
+
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetDataValue)
+    source = pds.get_source().datasources["Timestamp"]
+    old = source["A"]
+    source["A"] = DataValue(old.Value, old.StatusCode, ServerTimestamp=DateTime.now(UTC))
+    msg = await writer.generate_uadp_dataset(pds)
+    assert not isinstance(msg, UadpDataSetKeepAlive)
+
+
+async def test_uadp_delta_keepalive_preserves_baseline() -> None:
+    writer = DataSetWriter.new_uadp(
+        name=String("Keepalive baseline writer"),
+        dataset_writer_id=UInt16(1),
+        dataset_name=String("Keepalive baseline"),
+        key_frame_count=5,
+    )
+    pds = _delta_test_dataset("Keepalive baseline", [("A", 1), ("B", 2), ("C", 3)])
+
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetVariant)
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetKeepAlive)
+    pds.get_source().datasources["Keepalive baseline"]["A"] = DataValue(Variant.from_python(Int32(10)))
+    assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetDeltaVariant)
+
+
 async def test_uadp_delta_variant_wire_format() -> None:
     """Hand-built wire vector for the delta frame encoding (Part 14 Table 164):
     FieldCount, then FieldIndex/FieldValue pairs with the key frame field encoding."""
