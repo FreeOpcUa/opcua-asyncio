@@ -450,6 +450,32 @@ async def test_xml_import_skips_design_tool_only_nodes(opc: Any) -> None:
     await opc.opc.delete_nodes(nodes)
 
 
+async def test_xml_import_parent_node_id_uses_reference_from_parent(opc: Any) -> None:
+    xml = """
+    <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <NamespaceUris><Uri>http://examples.freeopcua.github.io/parentnodeid</Uri></NamespaceUris>
+      <UAObject NodeId="ns=1;i=7201" BrowseName="1:Folder">
+        <DisplayName>Folder</DisplayName>
+        <References>
+          <Reference ReferenceType="i=40">i=61</Reference>
+          <Reference ReferenceType="i=35" IsForward="false">i=85</Reference>
+          <Reference ReferenceType="i=35">ns=1;i=7202</Reference>
+        </References>
+      </UAObject>
+      <UAObject NodeId="ns=1;i=7202" BrowseName="1:Child" ParentNodeId="ns=1;i=7201">
+        <DisplayName>Child</DisplayName>
+        <References><Reference ReferenceType="i=40">i=61</Reference></References>
+      </UAObject>
+    </UANodeSet>
+    """
+    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml_string(xml)]
+    folder, child = sorted(nodes, key=lambda node: node.nodeid.Identifier)
+    refs = await folder.get_references(ua.NodeIds.HierarchicalReferences, ua.BrowseDirection.Forward)
+    assert [(ref.NodeId.Identifier, ref.ReferenceTypeId.Identifier) for ref in refs] == [(7202, ua.ObjectIds.Organizes)]
+    assert await folder.get_children() == [child]
+    await opc.opc.delete_nodes(nodes)
+
+
 async def test_xml_import_reference_type_symmetric(opc: Any) -> None:
     xml = """
     <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
