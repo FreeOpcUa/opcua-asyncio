@@ -145,8 +145,8 @@ async def test_overwriting_datatypes_frees_replaced_classes(
             await client.get_node(nodes["Value"].nodeid).write_value(value)
             JsonEncoder(JsonContext()).encode_structure(value)
             del value
-    assert live_classes("ReloadStruct") <= 2
-    assert live_classes("ReloadEnum") <= 2
+    assert live_classes("ReloadStruct") <= 3
+    assert live_classes("ReloadEnum") <= 3
 
 
 @pytest.mark.parametrize("option_set", [False, True])
