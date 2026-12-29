@@ -443,6 +443,7 @@ def test_string_to_variant_localized_text_with_none2():
         ua.LocalizedText("my name is ..."),
         ua.LocalizedText("my name is ...", "en-US"),
         ua.LocalizedText(None, "en-US"),
+        ua.LocalizedText("None", "en-US"),
         ua.LocalizedText(),
         ua.LocalizedText("it's mine", "en-US"),
     ],
