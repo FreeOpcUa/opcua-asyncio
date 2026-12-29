@@ -88,7 +88,7 @@ class Field:
         self.datatype: str | ua.NodeId = data.get("DataType", "i=24")  # Default is BaseDataType
         self.name = data.get("Name")
         self.dname = data.get("DisplayName", "")
-        self.optional = bool(data.get("IsOptional", False))
+        self.optional = _to_bool(data.get("IsOptional", "false"))
         self.valuerank = int(data.get("ValueRank", -1))
         self.arraydim = data.get("ArrayDimensions", None)  # FIXME: check type
         self.value = int(data.get("Value", 0))
@@ -263,9 +263,9 @@ class XMLParser:
         elif tag == "InverseName":
             obj.inversename = el.text
         elif tag == "Definition":
-            if el.attrib.get("IsUnion", False):
+            if _to_bool(el.attrib.get("IsUnion", "false")):
                 obj.struct_type = "IsUnion"
-            elif el.attrib.get("IsOptional", False):
+            elif _to_bool(el.attrib.get("IsOptional", "false")):
                 obj.struct_type = "IsOptional"
             for field_el in el:
                 field = self._parse_field(field_el)
