@@ -423,20 +423,33 @@ class HistoryManager:
             return False
         return bool(test_bit(access_level.Value.Value, ua.AccessLevel.HistoryRead))
 
-    async def _read_datavalue_history(
-        self, rv: ua.HistoryReadValueId, details: ua.ReadRawModifiedDetails
-    ) -> tuple[list[ua.DataValue], bytes | None]:
-        starttime = details.StartTime
+    @staticmethod
+    def _get_time_range(
+        rv: ua.HistoryReadValueId, details: ua.ReadRawModifiedDetails | ua.ReadEventDetails
+    ) -> tuple[datetime | None, datetime | None]:
+        """
+        Without a start time history is read backwards from the end time,
+        so the next page then ends at the continuation point instead of starting there
+        """
+        starttime, endtime = details.StartTime, details.EndTime
         if rv.ContinuationPoint:
             # Spec says we should ignore details if cont point is present
             # but they also say we can use cont point as timestamp to enable stateless
             # implementation. This is contradictory, so we assume details is
             # send correctly with continuation point
-            starttime = Primitives.DateTime.unpack(Buffer(rv.ContinuationPoint))
+            cont_time = Primitives.DateTime.unpack(Buffer(rv.ContinuationPoint))
+            if starttime is None or starttime == ua.get_win_epoch():
+                endtime = cont_time
+            else:
+                starttime = cont_time
+        return starttime, endtime
 
-        dv, cont_time = await self.storage.read_node_history(
-            rv.NodeId, starttime, details.EndTime, details.NumValuesPerNode
-        )
+    async def _read_datavalue_history(
+        self, rv: ua.HistoryReadValueId, details: ua.ReadRawModifiedDetails
+    ) -> tuple[list[ua.DataValue], bytes | None]:
+        starttime, endtime = self._get_time_range(rv, details)
+
+        dv, cont_time = await self.storage.read_node_history(rv.NodeId, starttime, endtime, details.NumValuesPerNode)
         cont = Primitives.DateTime.pack(cont_time) if cont_time else None
         # rv.IndexRange
         # rv.DataEncoding # xml or binary, seems spec say we can ignore that one
@@ -445,16 +458,10 @@ class HistoryManager:
     async def _read_event_history(
         self, rv: ua.HistoryReadValueId, details: ua.ReadEventDetails
     ) -> tuple[list[ua.HistoryEventFieldList], bytes | None]:
-        starttime = details.StartTime
-        if rv.ContinuationPoint:
-            # Spec says we should ignore details if cont point is present
-            # but they also say we can use cont point as timestamp to enable stateless
-            # implementation. This is contradictory, so we assume details is
-            # send correctly with continuation point
-            starttime = Primitives.DateTime.unpack(Buffer(rv.ContinuationPoint))
+        starttime, endtime = self._get_time_range(rv, details)
 
         evts, cont_time = await self.storage.read_event_history(
-            rv.NodeId, starttime, details.EndTime, details.NumValuesPerNode, details.Filter
+            rv.NodeId, starttime, endtime, details.NumValuesPerNode, details.Filter
         )
         results = []
         for ev in evts:
