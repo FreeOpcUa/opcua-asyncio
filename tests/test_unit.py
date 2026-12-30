@@ -1213,6 +1213,28 @@ def test_event_fields_of_invalid_select_clauses_are_null():
     ]
 
 
+def test_where_clause_evaluates_each_element_once():
+    reads = []
+
+    class CountingEvent(BaseEvent):
+        @property
+        def Counted(self) -> int:
+            reads.append(1)
+            return 1
+
+    depth = 16
+    elements = [
+        ua.ContentFilterElement(ua.FilterOperator.And, [ua.ElementOperand(i + 1), ua.ElementOperand(i + 1)])
+        for i in range(depth)
+    ]
+    counted = ua.SimpleAttributeOperand(BrowsePath=[ua.QualifiedName("Counted")])
+    literal = ua.LiteralOperand(Value=ua.Variant(1, ua.VariantType.Int32))
+    elements.append(ua.ContentFilterElement(ua.FilterOperator.Equals, [counted, literal]))
+    wce = WhereClauseEvaluator(logging.getLogger(__name__), None, ua.ContentFilter(elements))
+    assert wce.eval(CountingEvent())
+    assert len(reads) == 1
+
+
 class MyEnum(_MaskEnum):
     member1 = 0
     member2 = 1
