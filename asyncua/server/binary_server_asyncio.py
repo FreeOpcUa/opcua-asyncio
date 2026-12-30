@@ -128,6 +128,13 @@ class OPCUAProtocol(asyncio.Protocol):
                     if self.transport is not None:
                         self.transport.close()
                     return
+                if header.packet_size > self.limits.max_recv_buffer:
+                    _logger.error(
+                        "Message size: %s is > chunk max size: %s", header.packet_size, self.limits.max_recv_buffer
+                    )
+                    if self.transport is not None:
+                        self.transport.close()
+                    return
                 if len(buf) < header.body_size:
                     _logger.debug(
                         "We did not receive enough data from client. Need %s got %s", header.body_size, len(buf)

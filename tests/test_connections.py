@@ -1,12 +1,15 @@
 import asyncio
 import struct
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
 from asyncua import Client, Server, ua
 from asyncua.client.ua_client import UaClientState, UASocketProtocol
+from asyncua.common.connection import TransportLimits
 from asyncua.common.methods import uamethod
+from asyncua.server.binary_server_asyncio import OPCUAProtocol
 from asyncua.ua.uaerrors import BadMaxConnectionsReached, BadSessionNotActivated
 
 from .conftest import find_free_port, port_num
@@ -182,3 +185,23 @@ async def test_client_closes_connection_on_chunk_larger_than_receive_buffer():
     protocol.data_received(header + b"\x00" * 16)
     transport.close.assert_called_once()
     assert protocol.receive_buffer is None
+
+
+class _FakeTransport:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+async def test_server_closes_connection_on_oversized_chunk_header() -> None:
+    iserver = SimpleNamespace(max_pending_messages_per_connection=10)
+    limits = TransportLimits()
+    protocol = OPCUAProtocol(iserver, [], [], [], limits)
+    transport = _FakeTransport()
+    protocol.transport = transport
+    header = struct.pack("<3scII", ua.MessageType.SecureMessage, b"F", limits.max_recv_buffer + 1, 1)
+    protocol.data_received(header + b"x" * 100)
+    assert transport.closed
+    assert protocol.messages.empty()
