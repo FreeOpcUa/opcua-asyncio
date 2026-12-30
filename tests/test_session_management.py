@@ -58,10 +58,20 @@ def managed_client() -> tuple[UaClient, list[tuple[ua.NodeId, ua.RequestHeader]]
     return client, requests
 
 
-@pytest.mark.parametrize("status", [None, ua.StatusCodes.BadSessionIdInvalid, ua.StatusCodes.BadUserAccessDenied])
+@pytest.mark.parametrize(
+    ("status", "reject_replacement"),
+    [
+        (None, False),
+        (ua.StatusCodes.BadSessionIdInvalid, False),
+        (ua.StatusCodes.BadUserAccessDenied, False),
+        (ua.StatusCodes.BadSessionIdInvalid, True),
+    ],
+)
 async def test_reconnect_recovers_additional_sessions_independently(
     managed_client: tuple[UaClient, list[tuple[ua.NodeId, ua.RequestHeader]]],
+    caplog: pytest.LogCaptureFixture,
     status: int | None,
+    reject_replacement: bool,
 ) -> None:
     low, requests = managed_client
     client = Client("opc.tcp://localhost:4840", auto_reconnect=True)
@@ -93,6 +103,16 @@ async def test_reconnect_recovers_additional_sessions_independently(
     assert create_result is not None
     assert create_result.ServerNonce != first.server_nonce
     previous_nonce = first.server_nonce
+    publish_started = asyncio.Event()
+
+    async def publish(acks: list[ua.SubscriptionAcknowledgement]) -> ua.PublishResponse:
+        publish_started.set()
+        return await asyncio.Future()
+
+    first.publish = AsyncMock(side_effect=publish)
+    first._subscription_callbacks[123] = Mock()
+    old_publish_task = asyncio.create_task(asyncio.Event().wait())
+    first._publish_task = old_publish_task
     assert low.protocol is not None
     old_protocol = low.protocol
     write_response = old_protocol.transport.write.side_effect
@@ -102,12 +122,19 @@ async def test_reconnect_recovers_additional_sessions_independently(
         body = Buffer(packet)
         type_id = nodeid_from_binary(body)
         header = struct_from_binary(ua.RequestHeader, body)
-        if status is None or type_id != activate_type or header.AuthenticationToken != first_token:
+        response_status = None
+        if type_id == activate_type:
+            if header.AuthenticationToken == first_token:
+                response_status = status
+            elif reject_replacement and first.authentication_token != first_token:
+                if header.AuthenticationToken == first.authentication_token:
+                    response_status = ua.StatusCodes.BadUserAccessDenied
+        if response_status is None:
             write_response(packet)
             return
         requests.append((type_id, header))
         response = ua.ActivateSessionResponse()
-        response.ResponseHeader.ServiceResult = ua.StatusCode(status)
+        response.ResponseHeader.ServiceResult = ua.StatusCode(response_status)
         assert low.protocol is not None
         low.protocol._call_callback(low.protocol._request_id, Buffer(struct_to_binary(response)))
 
@@ -153,11 +180,23 @@ async def test_reconnect_recovers_additional_sessions_independently(
         assert (first_id, previous_nonce) in activations
         assert (second.session_id, second.server_nonce) in activations
         assert all(session_id != manual.session_id for session_id, _ in activations)
+        assert old_publish_task.cancelled()
         await second.read(ua.ReadParameters())
         assert requests[-1][1].AuthenticationToken == second_token
-        if status == ua.StatusCodes.BadUserAccessDenied:
-            with pytest.raises(ConnectionError, match="session recovery failed"):
+        if status == ua.StatusCodes.BadUserAccessDenied or reject_replacement:
+            with pytest.raises(ConnectionError, match="session recovery failed") as failure:
                 await first.read(ua.ReadParameters())
+            assert isinstance(failure.value.__cause__, ua.uaerrors.BadUserAccessDenied)
+            assert any(record.exc_info and record.exc_info[1] is failure.value.__cause__ for record in caplog.records)
+            if reject_replacement:
+                close_type = ua.NodeId(ua.ObjectIds.CloseSessionRequest_Encoding_DefaultBinary)
+                assert any(
+                    kind == close_type and hdr.AuthenticationToken == first.authentication_token
+                    for kind, hdr in requests
+                )
+                assert first.state is SessionState.CLOSED
+                assert first not in low.sessions
+                assert not first._subscription_callbacks
         else:
             assert first.session_id is not None
             assert low.get_session(first.session_id) is first
@@ -169,8 +208,12 @@ async def test_reconnect_recovers_additional_sessions_independently(
                 assert (first.session_id, first.create_session_result.ServerNonce) in activations
                 with pytest.raises(KeyError):
                     low.get_session(first_id)
+                assert not first._subscription_callbacks
+                assert not publish_started.is_set()
             else:
                 assert first.authentication_token == first_token
+                await asyncio.wait_for(publish_started.wait(), timeout=1)
+                assert 123 in first._subscription_callbacks
     finally:
         if low.protocol is not None:
             low.protocol.close_secure_channel = AsyncMock()

@@ -38,6 +38,7 @@ session on an open secure channel, then activate it with its own credentials.
 The server must support multiple sessions per channel.
 
 With ``Client.connect(auto_reconnect=True)``, pass an async
-``activation_callback`` to opt into session recovery. It receives the session and
-returns fresh ``ActivateSessionParameters`` for the same user. Subscriptions on
-additional sessions still require manual recovery.
+``activation_callback`` to opt into session recovery. Use
+``Client.build_activate_session_parameters(session, ...)`` in the callback to
+build a fresh request for the same user. Publishing resumes if the session is
+reactivated. Subscriptions on recreated sessions still require manual recovery.

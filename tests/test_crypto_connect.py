@@ -7,7 +7,7 @@ from struct import pack
 import anyio
 import pytest
 
-from asyncua import CertProperties, Client, Server, ua
+from asyncua import CertProperties, Client, Server, Subscription, ua
 from asyncua.crypto import security_policies, uacrypto
 from asyncua.crypto.permission_rules import User, UserRole
 from asyncua.crypto.security_policies import SECURITY_POLICY_TYPE_MAP, Decryptor, Verifier
@@ -693,6 +693,41 @@ async def test_encrypted_password_login(
         assert await clt.nodes.objects.add_folder(2, f"Folder{policy.__name__}")
         await clt.activate_session("admin", "secret")
         assert await clt.nodes.objects.get_children()
+
+
+async def test_build_activation_parameters_for_additional_session(srv_crypto_password: Path) -> None:
+    clt = await password_client(security_policies.SecurityPolicyBasic256Sha256, srv_crypto_password)
+    await clt.connect_sessionless()
+    try:
+        params = ua.CreateSessionParameters()
+        params.EndpointUrl = clt.server_url.geturl()
+        params.ClientDescription.ApplicationUri = clt.application_uri
+        params.ClientCertificate = clt.security_policy.host_certificate
+        params.ClientNonce = b"a" * 32
+        params.RequestedSessionTimeout = 60_000
+        session = await clt.uaclient.create_session_object(params)
+        activation = clt.build_activate_session_parameters(session, username="admin", password="secret")
+        assert isinstance(activation.UserIdentityToken, ua.UserNameIdentityToken)
+        assert activation.UserIdentityToken.EncryptionAlgorithm
+        await session.activate_session(activation)
+
+        subscription = Subscription(
+            session,
+            ua.CreateSubscriptionParameters(
+                RequestedPublishingInterval=100, RequestedLifetimeCount=100, RequestedMaxKeepAliveCount=10
+            ),
+        )
+        await subscription.init()
+        await session._stop_publish_loop()
+        clt.disconnect_socket()
+        await clt.connect_sessionless()
+        activation = clt.build_activate_session_parameters(session, username="admin", password="secret")
+        await session.activate_session(activation)
+        read = ua.ReadValueId(NodeId=ua.NodeIds.Server_ServerStatus_State, AttributeId=ua.AttributeIds.Value)
+        values = await session.read(ua.ReadParameters(NodesToRead=[read]))
+        assert values[0].to_python() == ua.ServerState.Running
+    finally:
+        await clt.disconnect()
 
 
 @pytest.mark.parametrize("policy", user_token_policies)

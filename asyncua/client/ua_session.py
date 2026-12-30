@@ -89,8 +89,6 @@ class UaSession(AbstractSession):
     def _set_state(self, target: SessionState) -> None:
         """Set state. Callers know the right transition; no validation here."""
         self._state = target
-        if target is SessionState.CLOSED:
-            self._finish_recovery(ConnectionError("session closed during recovery"))
         if target in (SessionState.CREATED, SessionState.ACTIVATED, SessionState.CLOSED):
             self._client._session_state_changed(self)
 
@@ -188,6 +186,8 @@ class UaSession(AbstractSession):
     def _finish_recovery(self, error: Exception | None) -> None:
         if self._recovery is not None and not self._recovery.done():
             self._recovery.set_result(error)
+            if error is None and self._state is SessionState.ACTIVATED:
+                self.ensure_publish_loop()
 
     def _check_recovery_pending(self) -> None:
         if self._recovery is not None and not self._recovery.done():
@@ -216,7 +216,7 @@ class UaSession(AbstractSession):
 
     async def _recover(self) -> None:
         async with self._close_lock:
-            if self._state in (SessionState.CLOSED, SessionState.CLOSING):
+            if self._recovery is None or self._recovery.done():
                 return
             await self._stop_publish_loop()
             if self.has_session:
@@ -227,8 +227,16 @@ class UaSession(AbstractSession):
                 except (BadSessionIdInvalid, BadSessionClosed):
                     self.reset_authentication_token()
             assert self._create_parameters is not None
+            self._subscription_callbacks.clear()
             await self._create_session(replace(self._create_parameters, ClientNonce=create_nonce()))
-            await self._activate_session(await self._recovery_activation())
+            try:
+                await self._activate_session(await self._recovery_activation())
+            except (Exception, asyncio.CancelledError):
+                try:
+                    await self._close_session(delete_subscriptions=True)
+                except Exception:
+                    self.logger.warning("Failed to close replacement session %s", self.session_id, exc_info=True)
+                raise
 
     async def _stop_publish_loop(self) -> None:
         if self._publish_task and self._publish_task is not asyncio.current_task():
@@ -237,7 +245,11 @@ class UaSession(AbstractSession):
 
     async def close_session(self, delete_subscriptions: bool) -> None:
         async with self._close_lock:
-            await self._close_session(delete_subscriptions)
+            try:
+                await self._close_session(delete_subscriptions)
+            finally:
+                if self._state is SessionState.CLOSED:
+                    self._finish_recovery(ConnectionError("session closed during recovery"))
 
     async def _close_session(self, delete_subscriptions: bool) -> None:
         self.logger.info("close_session")
