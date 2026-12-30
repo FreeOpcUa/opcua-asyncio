@@ -1820,6 +1820,48 @@ def test_keep_alive_triggers_at_max_keep_alive_count(max_keep_alive_count):
     assert sub.has_published_results()
 
 
+async def test_expired_subscription_does_not_recurse_on_immediate_publish() -> None:
+    """Expiring a subscription with RevisedPublishingInterval <= 0 must not recurse."""
+    from asyncua.server.address_space import AddressSpace
+    from asyncua.server.internal_subscription import InternalSubscription
+
+    async def _callback(*args, **kwargs) -> None:
+        pass
+
+    deleted = 0
+
+    def _on_delete() -> None:
+        nonlocal deleted
+        deleted += 1
+
+    data = ua.CreateSubscriptionResult()
+    data.SubscriptionId = 1
+    data.RevisedPublishingInterval = 0.0
+    data.RevisedMaxKeepAliveCount = 1
+    data.RevisedLifetimeCount = 1
+    sub = InternalSubscription(
+        data,
+        AddressSpace(),
+        _callback,
+        ua.NodeId(1),
+        request_callback=lambda _sid: None,
+        delete_callback=_on_delete,
+    )
+    await sub.start()
+
+    notif = ua.MonitoredItemNotification()
+    for mid in (1, 2, 3):
+        await sub.enqueue_datachange_event(mid, notif, 0)
+
+    assert deleted == 1
+    assert sub._closing is True
+    assert sub._triggered_statuschanges == [ua.StatusCode(ua.StatusCodes.BadTimeout)]
+    assert not await sub.publish_results()
+    await sub.enqueue_datachange_event(4, notif, 0)
+    assert deleted == 1
+    assert sub._triggered_statuschanges == [ua.StatusCode(ua.StatusCodes.BadTimeout)]
+
+
 def _incoming_chunk(seq: int, body: bytes, chunk_type=ua.ChunkType.Intermediate) -> MessageChunk:
     chunk = MessageChunk(SecurityPolicyNone().symmetric_cryptography, body=body, chunk_type=chunk_type)
     chunk.MessageHeader.ChannelId = 1

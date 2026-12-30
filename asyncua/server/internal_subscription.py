@@ -127,7 +127,7 @@ class InternalSubscription:
         """
         Trigger immediate publication (if requested by the PublishingInterval).
         """
-        if not self._task and self.data.RevisedPublishingInterval <= 0.0:
+        if not self._closing and not self._task and self.data.RevisedPublishingInterval <= 0.0:
             # Publish immediately (as fast as possible)
             await self.publish_results()
 
@@ -183,18 +183,18 @@ class InternalSubscription:
         queued to be called back with publish request when one is available.
         """
         if self._publish_cycles_count > self.data.RevisedLifetimeCount:
+            if self._closing:
+                return False
             self.logger.warning(
                 "Subscription %s has expired, publish cycle count(%s) > lifetime count (%s)",
                 self,
                 self._publish_cycles_count,
                 self.data.RevisedLifetimeCount,
             )
+            self._closing = True
+            self._task = None
             # FIXME this will never be send since we do not have publish request anyway
             await self.monitored_item_srv.trigger_statuschange(ua.StatusCode(ua.StatusCodes.BadTimeout))
-            # Stop the subscription
-            if self._task:
-                self._closing = True
-                self._task = None
             if self.delete_callback:
                 self.delete_callback()
             await self._delete_all_monitored_items()
