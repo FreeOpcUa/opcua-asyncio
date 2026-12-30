@@ -334,3 +334,26 @@ def test_default_extension_object_in_variant() -> None:
         decoded = _decoder(encoding).decode_variant(encoded)
         assert decoded.VariantType is ua.VariantType.ExtensionObject
         assert decoded.Value == ua.ExtensionObject()
+
+
+@pytest.mark.parametrize("encoding", [JsonEncoding.COMPACT, JsonEncoding.VERBOSE])
+@pytest.mark.parametrize("variant_type", [ua.VariantType.QualifiedName, ua.VariantType.XmlElement])
+def test_null_qualified_name_and_xml_element_are_decoded(encoding: JsonEncoding, variant_type: ua.VariantType) -> None:
+    null_value: Any = ua.QualifiedName()
+    if variant_type is ua.VariantType.XmlElement:
+        null_value = ua.XmlElement()
+        null_value.Value = None
+
+    scalar = _encoder(encoding).encode_variant(ua.Variant(null_value, variant_type))
+    assert scalar.get("Value") is None
+    decoded = _decoder(encoding).decode_variant(scalar)
+    assert decoded.VariantType is variant_type
+    assert decoded.Value == type(null_value)()
+
+    array = _encoder(encoding).encode_variant(ua.Variant([null_value], variant_type))
+    assert array == {"UaType": int(variant_type), "Value": [None]}
+    assert _decoder(encoding).decode_variant(array).Value == [type(null_value)()]
+
+
+def test_qualified_name_without_name_is_not_encoded_as_none_text() -> None:
+    assert _encoder().encode_qualified_name(ua.QualifiedName(None, 2)) == "2:"
