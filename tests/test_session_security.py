@@ -5,9 +5,12 @@ from typing import Any
 import pytest
 
 from asyncua import Client, Server, ua
+from asyncua.common.connection import MessageChunk
 from asyncua.common.utils import ServiceError
+from asyncua.crypto import uacrypto
 from asyncua.crypto.permission_rules import User, UserRole
-from asyncua.server.user_managers import UserManager
+from asyncua.crypto.security_policies import SecurityPolicyNone
+from asyncua.server.user_managers import CertificateUserManager, UserManager
 
 from .conftest import find_free_port
 
@@ -234,3 +237,32 @@ async def test_create_session_validates_channel_certificate(secure_server: tuple
     client = await _secure_client(url, PEER_1)
     with pytest.raises(ua.uaerrors.BadCertificateUntrusted):
         await client.connect()
+
+
+async def test_certificate_in_unsigned_open_is_not_user_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    message_to_chunks = MessageChunk.message_to_chunks
+
+    def send_host_certificate(security_policy: Any, body: bytes, *args: Any, **kwargs: Any) -> list[MessageChunk]:
+        chunks = message_to_chunks(security_policy, body, *args, **kwargs)
+        if isinstance(chunks[0].SecurityHeader, ua.AsymmetricAlgorithmHeader) and security_policy.host_certificate:
+            chunks[0].SecurityHeader.SenderCertificate = security_policy.host_certificate
+        return chunks
+
+    monkeypatch.setattr(MessageChunk, "message_to_chunks", staticmethod(send_host_certificate))
+    user_manager = CertificateUserManager()
+    await user_manager.add_admin(PEER_1[0], name="admin")
+    url = f"opc.tcp://127.0.0.1:{find_free_port()}"
+    srv = Server(user_manager=user_manager)
+    await srv.init()
+    srv.set_endpoint(url)
+    srv.set_security_policy([ua.SecurityPolicyType.NoSecurity])
+    await srv.start()
+    try:
+        client = Client(url)
+        client.security_policy = SecurityPolicyNone(host_cert=await uacrypto.load_certificate(PEER_1[0]))
+        client.uaclient.set_security(client.security_policy)
+        with pytest.raises(ua.uaerrors.BadUserAccessDenied):
+            await client.connect()
+        client.disconnect_socket()
+    finally:
+        await srv.stop()

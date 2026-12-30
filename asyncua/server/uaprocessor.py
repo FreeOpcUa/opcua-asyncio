@@ -354,7 +354,7 @@ class UaProcessor:
             self._verify_client_signature(session, activate_session_params)
             activate_session_result = await session.activate_session(
                 activate_session_params,
-                self._connection.security_policy.peer_certificate,
+                self._signed_peer_certificate(),
                 require_same_user=moving,
                 security_mode=self._connection.security_policy.Mode,
             )
@@ -665,7 +665,13 @@ class UaProcessor:
 
     def _channel_security(self) -> ChannelSecurity:
         policy = self._connection.security_policy
-        return ChannelSecurity(policy.peer_certificate, policy.URI, policy.Mode)
+        return ChannelSecurity(self._signed_peer_certificate(), policy.URI, policy.Mode)
+
+    def _signed_peer_certificate(self) -> bytes | None:
+        policy = self._connection.security_policy
+        if policy.Mode == ua.MessageSecurityMode.None_:
+            return None
+        return policy.peer_certificate
 
     def _check_client_certificate(self, client_certificate: bytes | None) -> None:
         policy = self._connection.security_policy
