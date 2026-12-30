@@ -28,6 +28,8 @@ class RelativePathElementFormatter:
 
     def __init__(self, element: RelativePathElement | None = None) -> None:
         if element is not None:
+            if element.ReferenceTypeId.NamespaceIndex != 0:
+                raise ValueError("Non-standard ReferenceTypes are not supported.")
             self._include_subtypes = element.IncludeSubtypes
             self._target_name = element.TargetName
 
@@ -231,6 +233,8 @@ def _encode_name(name: str) -> str:
 
 
 def _find_reference_type(reference_type_name: QualifiedName) -> NodeId:
+    if reference_type_name.NamespaceIndex != 0:
+        raise ValueError("Non-standard ReferenceTypes are not supported.")
     type_id = getattr(ObjectIds, reference_type_name.Name, None)
     if type_id is not None:
         return NodeId(Identifier=type_id, NamespaceIndex=0)

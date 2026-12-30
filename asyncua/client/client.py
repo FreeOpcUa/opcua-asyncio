@@ -37,11 +37,16 @@ from ..crypto.validator import CertificateValidatorMethod
 from ..ua.uaerrors import (
     BadCertificateInvalid,
     BadCertificateUntrusted,
+    BadConnectionClosed,
+    BadSecureChannelClosed,
+    BadSecureChannelIdInvalid,
+    BadSecureChannelTokenUnknown,
     BadSecurityChecksFailed,
     BadSecurityPolicyRejected,
     BadSessionIdInvalid,
 )
 from .ua_client import StateSubscription, UaClient, UaClientState
+from .ua_session import UaSession
 
 _logger = logging.getLogger(__name__)
 
@@ -996,6 +1001,11 @@ class Client:
 
     async def _reconnect_with_backoff(self) -> bool:
         """Retry the connect sequence with exponential backoff. Returns True on success."""
+        sessions = [
+            session
+            for session in self.uaclient.sessions
+            if session is not self.uaclient.session and session._begin_recovery(self._reconnect_request_timeout)
+        ]
         token = _supervisor_owns_requests.set(True)
         try:
             delay = 1.0
@@ -1003,6 +1013,7 @@ class Client:
                 await self._teardown_transport_only()
                 try:
                     reused = await self._try_reactivate_existing_session()
+                    outcomes = await self._recover_additional_sessions(sessions)
                 except (
                     BadCertificateInvalid,
                     BadCertificateUntrusted,
@@ -1014,6 +1025,8 @@ class Client:
                 except Exception as exc:
                     _logger.warning("Reconnect attempt failed: %r; retrying in %.1fs", exc, delay)
                 else:
+                    for session, error in outcomes.items():
+                        session._finish_recovery(error)
                     await self._finalize_reconnect(reused)
                     return True
                 self.uaclient.enter_reconnecting()
@@ -1021,7 +1034,33 @@ class Client:
                 delay = min(delay * 2, self._reconnect_max_delay)
             return False
         finally:
+            for session in sessions:
+                session._finish_recovery(ConnectionError("reconnect stopped"))
             _supervisor_owns_requests.reset(token)
+
+    async def _recover_additional_sessions(self, sessions: list[UaSession]) -> dict[UaSession, Exception | None]:
+        outcomes: dict[UaSession, Exception | None] = {}
+        for session in sessions:
+            try:
+                await session._recover()
+            except (
+                BadConnectionClosed,
+                BadSecureChannelClosed,
+                BadSecureChannelIdInvalid,
+                BadSecureChannelTokenUnknown,
+            ):
+                raise
+            except Exception as exc:
+                protocol = self.uaclient.protocol
+                if protocol is None or protocol.is_closed:
+                    raise ConnectionError("transport lost during session recovery") from exc
+                if isinstance(exc, OSError) and not isinstance(exc, TimeoutError):
+                    raise
+                _logger.warning("Recovery of session %s failed", session.session_id, exc_info=True)
+                outcomes[session] = exc
+            else:
+                outcomes[session] = None
+        return outcomes
 
     async def _finalize_reconnect(self, reused: bool) -> None:
         self._subscriptions = [s for s in self._subscriptions if not s.is_deleted]
@@ -1141,13 +1180,27 @@ class Client:
         If SecurityPolicyUri is empty, use default SecurityPolicyUri
         of the endpoint
         """
-        for policy in self._policy_ids:
+        return self._find_token_policy(token_type, self._policy_ids)
+
+    def _find_token_policy(
+        self, token_type: ua.UserTokenType, policies: Sequence[ua.UserTokenPolicy]
+    ) -> ua.UserTokenPolicy:
+        for policy in policies:
             if policy.TokenType == token_type:
                 if policy.SecurityPolicyUri:
                     return policy
                 # empty URI means "use this endpoint's policy URI"
                 return dataclasses.replace(policy, SecurityPolicyUri=self.security_policy.URI)
         return ua.UserTokenPolicy(TokenType=token_type, SecurityPolicyUri=self.security_policy.URI)
+
+    def _activation_token_policy(self, token_type: ua.UserTokenType, session: UaSession | None) -> ua.UserTokenPolicy:
+        if session is None:
+            return self.server_policy(token_type)
+        result = session.create_session_result
+        if result is None:
+            raise ValueError("Create the session before building activation parameters")
+        endpoint = self.find_endpoint(result.ServerEndpoints, self.security_policy.Mode, self.security_policy.URI)
+        return self._find_token_policy(token_type, endpoint.UserIdentityTokens)
 
     async def activate_session(
         self,
@@ -1158,32 +1211,51 @@ class Client:
         """
         Activate session using either username and password or private_key
         """
-        user_certificate = certificate
+        params = self.build_activate_session_parameters(username=username, password=password, certificate=certificate)
+        res = await self.uaclient.activate_session(params)
+        self._server_nonce = res.ServerNonce
+        return res
+
+    def build_activate_session_parameters(
+        self,
+        session: UaSession | None = None,
+        *,
+        username: str | None = None,
+        password: str | None = None,
+        certificate: x509.Certificate | None = None,
+    ) -> ua.ActivateSessionParameters:
+        """Build a fresh ActivateSession request for the given session or the default session.
+
+        Supply the session's user credentials on each call. For certificate authentication,
+        load the corresponding user private key on this Client first.
+        """
+        if session is not None and session._client is not self.uaclient:
+            raise ValueError("The session must belong to this client")
+        server_nonce = self._server_nonce if session is None else session.server_nonce
+        session_args = {"session": session} if session is not None else {}
         params = ua.ActivateSessionParameters()
         challenge = b""
         if self.security_policy.peer_certificate is not None:
             challenge += self.security_policy.peer_certificate
-        if self._server_nonce is not None:
-            challenge += self._server_nonce
+        if server_nonce is not None:
+            challenge += server_nonce
         if self.security_policy.AsymmetricSignatureURI:
             params.ClientSignature.Algorithm = self.security_policy.AsymmetricSignatureURI
         else:
             params.ClientSignature.Algorithm = security_policies.SecurityPolicyBasic256Sha256.AsymmetricSignatureURI
         params.ClientSignature.Signature = self.security_policy.asymmetric_cryptography.signature(challenge)
         params.LocaleIds = list(self._locale)
-        if not username and not (user_certificate and self.user_private_key):
-            self._add_anonymous_auth(params)
-        elif user_certificate:
-            self._add_certificate_auth(params, user_certificate, challenge, self.user_certificate_chain)
+        if not username and not (certificate and self.user_private_key):
+            self._add_anonymous_auth(params, **session_args)
+        elif certificate:
+            self._add_certificate_auth(params, certificate, challenge, self.user_certificate_chain, **session_args)
         else:
-            self._add_user_auth(params, username, password)
-        res = await self.uaclient.activate_session(params)
-        self._server_nonce = res.ServerNonce
-        return res
+            self._add_user_auth(params, username, password, **session_args)
+        return params
 
-    def _add_anonymous_auth(self, params: ua.ActivateSessionParameters) -> None:
+    def _add_anonymous_auth(self, params: ua.ActivateSessionParameters, *, session: UaSession | None = None) -> None:
         params.UserIdentityToken = ua.AnonymousIdentityToken()
-        params.UserIdentityToken.PolicyId = self.server_policy(ua.UserTokenType.Anonymous).PolicyId
+        params.UserIdentityToken.PolicyId = self._activation_token_policy(ua.UserTokenType.Anonymous, session).PolicyId
 
     def _add_certificate_auth(
         self,
@@ -1191,6 +1263,8 @@ class Client:
         certificate: x509.Certificate,
         challenge: bytes,
         certificate_chain: list[x509.Certificate] | None = None,
+        *,
+        session: UaSession | None = None,
     ) -> None:
         private_key = self.user_private_key
         if not isinstance(private_key, rsa.RSAPrivateKey):
@@ -1202,16 +1276,23 @@ class Client:
             params.UserIdentityToken.CertificateData += uacrypto.der_from_x509(cert)
         # specs part 4, 5.6.3.1: the data to sign is created by appending
         # the last serverNonce to the serverCertificate
-        policy = self.server_policy(ua.UserTokenType.Certificate)
+        policy = self._activation_token_policy(ua.UserTokenType.Certificate, session)
         sig, alg = security_policies.sign_asymmetric(private_key, challenge, policy.SecurityPolicyUri)
         params.UserIdentityToken.PolicyId = policy.PolicyId
         params.UserTokenSignature.Algorithm = alg
         params.UserTokenSignature.Signature = sig
 
-    def _add_user_auth(self, params: ua.ActivateSessionParameters, username: str | None, password: str | None) -> None:
+    def _add_user_auth(
+        self,
+        params: ua.ActivateSessionParameters,
+        username: str | None,
+        password: str | None,
+        *,
+        session: UaSession | None = None,
+    ) -> None:
         params.UserIdentityToken = ua.UserNameIdentityToken()
         params.UserIdentityToken.UserName = username
-        policy = self.server_policy(ua.UserTokenType.UserName)
+        policy = self._activation_token_policy(ua.UserTokenType.UserName, session)
         if not policy.SecurityPolicyUri or policy.SecurityPolicyUri == security_policies.SecurityPolicyNone.URI:
             # see specs part 4, 7.36.3: if the token is NOT encrypted,
             # then the password only contains UTF-8 encoded password
@@ -1222,12 +1303,15 @@ class Client:
                 params.UserIdentityToken.Password = password.encode("utf8")
             params.UserIdentityToken.EncryptionAlgorithm = None
         elif password:
-            data, uri = self._encrypt_password(password, policy.SecurityPolicyUri)
+            session_args = {"session": session} if session is not None else {}
+            data, uri = self._encrypt_password(password, policy.SecurityPolicyUri, **session_args)
             params.UserIdentityToken.Password = data
             params.UserIdentityToken.EncryptionAlgorithm = uri
         params.UserIdentityToken.PolicyId = policy.PolicyId
 
-    def _encrypt_password(self, password: str, policy_uri: str) -> tuple[bytes, str]:
+    def _encrypt_password(
+        self, password: str, policy_uri: str, *, session: UaSession | None = None
+    ) -> tuple[bytes, str]:
         server_cert = uacrypto.x509_from_der(self.security_policy.peer_certificate)
         if server_cert is None:
             raise ua.UaError("Encrypting the password needs the server certificate of a secure channel")
@@ -1235,8 +1319,9 @@ class Client:
         # see specs part 4, 7.36.3: if the token is encrypted, password
         # shall be converted to UTF-8 and serialized with server nonce
         passwd = password.encode("utf8")
-        if self._server_nonce is not None:
-            passwd += self._server_nonce
+        server_nonce = self._server_nonce if session is None else session.server_nonce
+        if server_nonce is not None:
+            passwd += server_nonce
         etoken = Primitives.Bytes.pack(passwd)
         data, uri = security_policies.encrypt_asymmetric(pubkey, etoken, policy_uri)
         return data, uri

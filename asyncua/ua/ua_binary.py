@@ -400,6 +400,15 @@ def _in_binary_order(objtype: type, items: list[T], name: Callable[[T], str]) ->
     return sorted(items, key=lambda item: _DATAVALUE_BINARY_FIELD_ORDER.index(name(item)))
 
 
+_ENCODING_BIT_OVERRIDES: dict[type, dict[str, int]] = {
+    ua.DiagnosticInfo: {"LocalizedText": 0x04, "Locale": 0x08},
+}
+
+
+def _encoding_bit(dataclazz: type, name: str, enc_count: int) -> int:
+    return _ENCODING_BIT_OVERRIDES.get(dataclazz, {}).get(name, 1 << enc_count)
+
+
 def _has_encoding_mask(data_fields: tuple[Field[Any], ...], has_optional_fields: bool) -> bool:
     return any(f.name == "Encoding" and (has_optional_fields or not f.init) for f in data_fields)
 
@@ -430,7 +439,7 @@ def create_dataclass_serializer(dataclazz: type) -> Callable[[Any], bytes]:
 
         return union_serialize
     option_fields_encodings = [  # Name and binary encoding of optional fields
-        (field.name, 1 << enc_count)
+        (field.name, _encoding_bit(dataclazz, field.name, enc_count))
         for enc_count, field in enumerate(filter(lambda f: type_is_optional(resolved_fieldtypes[f.name]), data_fields))
     ]
     encoding_functions = [
@@ -801,7 +810,7 @@ def extensionobject_from_binary(data: Buffer) -> Any:
     typeid = nodeid_from_binary(data)
     encoding = ord(data.read(1))
     body = None
-    if encoding & (1 << 0):
+    if encoding & 0b11:
         length = Primitives.Int32.unpack(data)
         if length == -1:
             # Interop fix for old OPC/UA implementations that fail to fill in the length
@@ -973,7 +982,7 @@ def _create_dataclass_deserializer(objtype: type | str) -> Callable[[Buffer | IO
         field_type = resolved_fieldtypes[field.name]
         # if our member has a switch and it is not set we will need to skip it
         if type_is_optional(field_type):
-            optional_enc_bit = 1 << enc_count
+            optional_enc_bit = _encoding_bit(objtype, field.name, enc_count)
             enc_count += 1
             field_type = type_from_optional(field_type)
         subtypes = type_allow_subclass(field_type)

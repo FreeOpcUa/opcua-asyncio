@@ -811,6 +811,16 @@ def test_unknown_extension_object():
     assert obj2.Body == b"example of data in custom format"
 
 
+def test_extension_object_with_xml_body():
+    """An XmlElement body (encoding 0x02) has a length too and must be read past (Part 6, 5.2.2.15)."""
+    xml = b"<Foo>1</Foo>"
+    eo = b"\x01\x00\x2a\x00" + b"\x02" + b"\x0c\x00\x00\x00" + xml
+    data = ua.utils.Buffer(b"\x96\x02\x00\x00\x00" + eo + eo)
+    variant = variant_from_binary(data)
+    assert len(data) == 0
+    assert variant.Value == [ua.ExtensionObject(TypeId=ua.NodeId(42, 0), Body=xml)] * 2
+
+
 def test_extension_object_missing_length():
     obj = ua.DataChangeNotification()
     binary = bytearray(extensionobject_to_binary(obj))
@@ -1177,6 +1187,13 @@ def test_identity():
         as_set = MyEnum.parse_bitfield(bitfield)
         back_to_bitfield = MyEnum.to_bitfield(as_set)
         assert back_to_bitfield == bitfield
+
+
+def test_to_bitfield_ignores_duplicate_members():
+    assert MyEnum.to_bitfield([MyEnum.member1, MyEnum.member1]) == 0b01
+    assert MyEnum.to_bitfield(iter([MyEnum.member2, MyEnum.member2, MyEnum.member1])) == 0b11
+    access = ua.AccessLevel.to_bitfield([ua.AccessLevel.CurrentRead, ua.AccessLevel.CurrentRead])
+    assert ua.AccessLevel.parse_bitfield(access) == {ua.AccessLevel.CurrentRead}
 
 
 def test_variant_intenum():
@@ -1702,9 +1719,21 @@ def test_nested_diagnostic_info_roundtrip():
         InnerStatusCode=ua.StatusCode(ua.StatusCodes.BadInternalError),
         InnerDiagnosticInfo=ua.DiagnosticInfo(AdditionalInfo="x", InnerDiagnosticInfo=ua.DiagnosticInfo(Locale=3)),
     )
-    data = bytes.fromhex("61 01000000 00000280 50 0100000078 04 03000000")
+    data = bytes.fromhex("61 01000000 00000280 50 0100000078 08 03000000")
     assert ua_binary.to_binary(ua.DiagnosticInfo, diag) == data
     assert ua_binary.from_binary(ua.DiagnosticInfo, ua.utils.Buffer(data)) == diag
+
+
+def test_diagnostic_info_locale_and_localized_text_mask_bits():
+    """LocalizedText is mask bit 0x04 and Locale is 0x08, while Locale comes first in the body (Part 6, 5.2.2.12)."""
+    diag = ua.DiagnosticInfo(Locale=1, LocalizedText=2)
+    data = bytes.fromhex("0c 01000000 02000000")
+    assert ua_binary.to_binary(ua.DiagnosticInfo, diag) == data
+    assert ua_binary.from_binary(ua.DiagnosticInfo, ua.utils.Buffer(data)) == diag
+    assert ua_binary.to_binary(ua.DiagnosticInfo, ua.DiagnosticInfo(Locale=1)) == bytes.fromhex("08 01000000")
+    assert ua_binary.to_binary(ua.DiagnosticInfo, ua.DiagnosticInfo(LocalizedText=2)) == bytes.fromhex("04 02000000")
+    decoded = ua_binary.from_binary(ua.DiagnosticInfo, ua.utils.Buffer(bytes.fromhex("04 02000000")))
+    assert decoded == ua.DiagnosticInfo(LocalizedText=2)
 
 
 def test_alias_category_update_with_portable_node_id_roundtrip():
@@ -1970,6 +1999,30 @@ async def test_absolute_deadband_compares_against_last_reported_value() -> None:
     for value in (0.0, 1.0, 2.0, 3.0, 4.0, 6.0):
         await service.datachange_callback(10, ua.DataValue(ua.Variant.double(value)))
     assert reported == [0.0, 3.0, 6.0]
+
+
+@pytest.mark.parametrize("trigger", [ua.DataChangeTrigger.Status, ua.DataChangeTrigger.StatusValue])
+async def test_absolute_deadband_is_ignored_when_status_changes(trigger: ua.DataChangeTrigger) -> None:
+    """Part 4, 7.22.2: "Deadband is ignored if the status of the data item changes." """
+    reported: list[tuple[float, ua.StatusCode]] = []
+
+    class FakeSubscription:
+        data = ua.CreateSubscriptionResult(SubscriptionId=1)
+
+        async def enqueue_datachange_event(self, mid: int, event: ua.MonitoredItemNotification, size: int) -> None:
+            reported.append((event.Value.Value.Value, event.Value.StatusCode))
+
+    service = MonitoredItemService(cast(Any, FakeSubscription()), cast(Any, None))
+    mdata = MonitoredItemData()
+    mdata.mode = ua.MonitoringMode.Reporting
+    mdata.filter = ua.DataChangeFilter(Trigger=trigger, DeadbandType=ua.DeadbandType.Absolute, DeadbandValue=2)
+    service._monitored_items[1] = mdata
+    service._monitored_datachange[10] = 1
+    uncertain = ua.StatusCode(ua.StatusCodes.UncertainLastUsableValue)
+    good = ua.StatusCode(ua.StatusCodes.Good)
+    for value, status in ((0.0, good), (0.0, uncertain), (1.0, uncertain), (1.0, good)):
+        await service.datachange_callback(10, ua.DataValue(ua.Variant.double(value), StatusCode=status))
+    assert reported == [(0.0, good), (0.0, uncertain), (1.0, good)]
 
 
 @pytest.mark.parametrize(
