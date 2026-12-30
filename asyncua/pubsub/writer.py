@@ -862,7 +862,6 @@ class WriterGroup(PubSubInformationModel):
         has_payload_header = UadpNetworkMessageContentMask.PayloadHeader in msg_cfg.NetworkMessageContentMask
         max_size = int(self._cfg.MaxNetworkMessageSize or 0)
         if promoted_fields:
-            # Promoted fields require exactly one DataSetMessage per NetworkMessage.
             single, _, _ = self._init_msg(sender, msg_cfg, msg_no)
             if has_payload_header:
                 single.DataSetPayloadHeader = [writer_id for writer_id, _ in payloads]
@@ -886,8 +885,6 @@ class WriterGroup(PubSubInformationModel):
                 if has_payload_header:
                     msg.DataSetPayloadHeader.pop()
                 if payload:
-                    # The current NetworkMessage is full, the DataSetMessage is
-                    # retried in the next one.
                     msgs.append(msg)
                     msg = None
                     payload = []
