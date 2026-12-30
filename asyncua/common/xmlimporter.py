@@ -212,6 +212,7 @@ class XmlImporter:
             if _require(nd.browsename, ua.QualifiedName).Name == "Default Binary"
         }
         self._add_missing_parents(dnodes)
+        self._use_reference_types_from_parents(dnodes)
         nodes_parsed = self._sort_nodes(dnodes)
         nodes = []
         for nodedata in nodes_parsed:  # self.parser:
@@ -314,6 +315,20 @@ class XmlImporter:
             if nd.nodeid in childs:
                 target, reftype = childs[nd.nodeid]
                 nd.parent = target
+                nd.parentlink = reftype
+
+    @staticmethod
+    def _use_reference_types_from_parents(dnodes: list[NodeData]) -> None:
+        forward_refs: dict[tuple[str | ua.NodeId | None, str | ua.NodeId | None], str | ua.NodeId | None] = {}
+        for nd in dnodes:
+            for ref in nd.refs:
+                if ref.forward:
+                    forward_refs.setdefault((nd.nodeid, ref.target), ref.reftype)
+        for nd in dnodes:
+            if not nd.parent or any(not ref.forward and ref.target == nd.parent for ref in nd.refs):
+                continue
+            reftype = forward_refs.get((nd.parent, nd.nodeid))
+            if reftype is not None:
                 nd.parentlink = reftype
 
     async def _add_node_data(self, nodedata: NodeData, no_namespace_migration: bool = False) -> ua.NodeId:
