@@ -1980,6 +1980,30 @@ async def test_absolute_deadband_compares_against_last_reported_value() -> None:
     assert reported == [0.0, 3.0, 6.0]
 
 
+@pytest.mark.parametrize("trigger", [ua.DataChangeTrigger.Status, ua.DataChangeTrigger.StatusValue])
+async def test_absolute_deadband_is_ignored_when_status_changes(trigger: ua.DataChangeTrigger) -> None:
+    """Part 4, 7.22.2: "Deadband is ignored if the status of the data item changes." """
+    reported: list[tuple[float, ua.StatusCode]] = []
+
+    class FakeSubscription:
+        data = ua.CreateSubscriptionResult(SubscriptionId=1)
+
+        async def enqueue_datachange_event(self, mid: int, event: ua.MonitoredItemNotification, size: int) -> None:
+            reported.append((event.Value.Value.Value, event.Value.StatusCode))
+
+    service = MonitoredItemService(cast(Any, FakeSubscription()), cast(Any, None))
+    mdata = MonitoredItemData()
+    mdata.mode = ua.MonitoringMode.Reporting
+    mdata.filter = ua.DataChangeFilter(Trigger=trigger, DeadbandType=ua.DeadbandType.Absolute, DeadbandValue=2)
+    service._monitored_items[1] = mdata
+    service._monitored_datachange[10] = 1
+    uncertain = ua.StatusCode(ua.StatusCodes.UncertainLastUsableValue)
+    good = ua.StatusCode(ua.StatusCodes.Good)
+    for value, status in ((0.0, good), (0.0, uncertain), (1.0, uncertain), (1.0, good)):
+        await service.datachange_callback(10, ua.DataValue(ua.Variant.double(value), StatusCode=status))
+    assert reported == [(0.0, good), (0.0, uncertain), (1.0, good)]
+
+
 @pytest.mark.parametrize(
     "dv",
     [
