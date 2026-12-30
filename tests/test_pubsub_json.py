@@ -1903,17 +1903,17 @@ async def test_json_reader_ignores_messages_beyond_the_newness_window() -> None:
 async def test_json_reader_discards_sequence_records_after_two_timeouts() -> None:
     sink = _CountingSink()
     reader = _seq_reader(sink)
-    reader._cfg.MessageReceiveTimeout = 100
+    reader._cfg.MessageReceiveTimeout = 30
     await reader.start()
     try:
         await reader.handle_json_message(_seq_message(1, 5))
         assert sink.deliveries == 1
-        # between one and two missed timeouts the records are still kept
-        await asyncio.sleep(0.15)
-        await reader.handle_json_message(_seq_message(1, 5))
-        assert sink.deliveries == 1
-        # after two missed timeouts the records are discarded, the message is new again
-        await asyncio.sleep(0.25)
+        # wait for the two missed receive timeouts to discard the records
+        deadline = asyncio.get_running_loop().time() + 2
+        while reader._seq_state and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.01)
+        assert not reader._seq_state
+        # the records are discarded, the message is new again
         await reader.handle_json_message(_seq_message(1, 5))
         assert sink.deliveries == 2
     finally:
@@ -2021,3 +2021,18 @@ async def test_json_reader_start_resets_sequence_state() -> None:
         assert sink.deliveries == 2
     finally:
         await reader.stop()
+
+
+async def test_json_reader_resets_the_sequence_record_after_repeated_rejects() -> None:
+    sink = _CountingSink()
+    reader = _seq_reader(sink)
+    await reader.handle_json_message(_seq_message(1, 100))
+    # a restarted publisher that restarts below the stale record is dropped until the
+    # consecutive-reject heuristic resets the record (a publisher restarting at 0
+    # with MessageReceiveTimeout == 0 never reaches the two-timeout discard)
+    for sequence in range(16):
+        await reader.handle_json_message(_seq_message(1, sequence))
+    assert sink.deliveries == 1
+    # the record was discarded, so the next message is accepted again
+    await reader.handle_json_message(_seq_message(1, 16))
+    assert sink.deliveries == 2

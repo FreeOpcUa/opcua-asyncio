@@ -2254,3 +2254,43 @@ async def test_uadp_reader_start_resets_sequence_state() -> None:
         assert sink.deliveries == 2
     finally:
         await reader.stop()
+
+
+async def test_uadp_keepalive_does_not_mask_the_data_frame_it_announces() -> None:
+    reader, sink = _uadp_seq_reader()
+    group = await _uadp_seq_group(reader)
+    # Part 14 7.2.4.5.8: the keep-alive sequence number is the next expected
+    # sequence number, so the keep-alive and the following data frame share it;
+    # the keep-alive must not enter the sequence state and drop the data frame
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(7)]))
+    keepalive = UadpDataSetKeepAlive(Header=UadpDataSetMessageHeader(SequenceNo=UInt16(8)))
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [keepalive]))
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(8)]))
+    assert sink.deliveries == 2
+
+
+async def test_uadp_reader_resets_the_sequence_record_after_repeated_rejects() -> None:
+    reader, sink = _uadp_seq_reader()
+    group = await _uadp_seq_group(reader)
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(100)]))
+    # a restarted publisher that restarts below the stale record is dropped until the
+    # consecutive-reject heuristic resets the record
+    for sequence in range(16):
+        await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(sequence)]))
+    assert sink.deliveries == 1
+    # the record was discarded, so the next message is accepted again
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(16)]))
+    assert sink.deliveries == 2
+
+
+async def test_uadp_reader_skips_non_list_payload(caplog: pytest.LogCaptureFixture) -> None:
+    reader, sink = _uadp_seq_reader()
+    group = await _uadp_seq_group(reader)
+    msg = _uadp_seq_msg([UInt16(1)], [_uadp_payload(0)])
+    msg.Payload = ua.Variant.from_python(42)
+    # discovery probes and announcements reach the reader group as non-list payloads;
+    # they are skipped with a debug log instead of raising a traceback per message
+    with caplog.at_level(logging.DEBUG, logger="asyncua.pubsub.reader"):
+        await group.handle_msg(msg)
+    assert sink.deliveries == 0
+    assert "Skipping UadpNetworkMessage" in caplog.text
