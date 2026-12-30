@@ -133,7 +133,7 @@ class PubSubConnection(PubSubInformationModel):
         self._reader_tasks = None
         self._announcement_task: asyncio.Task[None] | None = None
         self._announcement_seq = 0
-        self._probe_responses: dict[tuple[int, int, tuple[int, ...], int], float] = {}
+        self._probe_responses: dict[tuple[int, int, int], float] = {}
         self._nodes: dict[NodeId, Node] = {}
 
     @staticmethod
@@ -715,8 +715,7 @@ class PubSubConnection(PubSubInformationModel):
         key = (
             int(probe.ProbeType),
             int(probe.InformationType or 0),
-            tuple(probe.DataSetWriterIds),
-            probe.WriterGroupId,
+            int(probe.WriterGroupId),
         )
         now = asyncio.get_event_loop().time()
         last = self._probe_responses.get(key)

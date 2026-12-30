@@ -2897,6 +2897,43 @@ async def test_uadp_connection_answers_connection_config_probe() -> None:
     assert [w.Name for w in announced.WriterGroups] == [String("WG")]
 
 
+async def test_uadp_connection_aggregates_probes_for_different_data_set_writers() -> None:
+    """Discovery probes for different DataSetWriters in one WriterGroup are
+    answered with a single aggregated announcement instead of one per probe
+    (Part 14 §7.2.4.6.12.2 Traffic reduction)."""
+    writer1 = DataSetWriter.new_uadp(String("DW1"), String("DS1"), UInt16(5))
+    writer2 = DataSetWriter.new_uadp(String("DW2"), String("DS2"), UInt16(6))
+    con = PubSubConnection.udp_uadp(
+        "Aggregator",
+        UInt16(7),
+        UdpSettings(Url="opc.udp://127.0.0.1:4841"),
+        writer_groups=[WriterGroup.new_uadp(String("WG"), UInt16(1), writer=[writer1, writer2])],
+    )
+    protocol = Mock()
+    protocol.get_publisher_id.return_value = UInt16(7)
+    con._protocol = protocol
+
+    def probe(writer_id: int) -> UadpNetworkMessage:
+        return UadpNetworkMessage(
+            Payload=UadpDiscoveryProbe(
+                ProbeType=Byte(1),
+                InformationType=Byte(5),
+                WriterGroupId=UInt16(1),
+                DataSetWriterIds=[UInt16(writer_id)],
+            )
+        )
+
+    await con.got_uadp(probe(5), ("127.0.0.1", 5555))
+    await con.got_uadp(probe(6), ("127.0.0.1", 5555))
+
+    protocol.send_uadp_to.assert_called_once()
+    msg = protocol.send_uadp_to.call_args[0][1]
+    assert isinstance(msg.Payload, UadpDiscoveryAnnouncement)
+    announced = msg.Payload.Connections[0]
+    assert [w.Name for w in announced.WriterGroups] == [String("WG")]
+    assert [dw.Name for dw in announced.WriterGroups[0].DataSetWriters] == [String("DW1"), String("DW2")]
+
+
 async def test_uadp_connection_probe_answer_respects_include_flags() -> None:
     """The probe flags IncludeWriterGroups and IncludeDataSetWriters control the
     content of the PubSubConnection configuration announcement (Table 182)."""
