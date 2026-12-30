@@ -62,6 +62,8 @@ class Buffer:
         """
         read and pop number of bytes for buffer
         """
+        if size < 0:
+            raise UaError(f"Invalid negative size {size} requested from buffer")
         if size > self._size:
             raise NotEnoughData(f"Not enough data left in buffer, request for {size}, we have {self._size}")
         self._size -= size
@@ -81,6 +83,8 @@ class Buffer:
         """
         skip size bytes in buffer
         """
+        if size < 0:
+            raise UaError(f"Invalid negative size {size} requested from buffer")
         if size > self._size:
             raise NotEnoughData(f"Not enough data left in buffer, request for {size}, we have {self._size}")
         self._size -= size
