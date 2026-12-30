@@ -198,6 +198,24 @@ async def test_method_raising_status_code_error_returns_that_status(server):
     assert result[0].StatusCode.value == ua.StatusCodes.BadInvalidArgument
 
 
+@pytest.mark.parametrize("attribute", [ua.AttributeIds.Executable, ua.AttributeIds.UserExecutable])
+async def test_method_that_is_not_executable_is_refused(server, attribute):
+    called = []
+
+    @uamethod
+    def callback(parent):
+        called.append(parent)
+
+    o = server.nodes.objects
+    m = await o.add_method(3, f"NotExecutable{attribute.name}", callback)
+    request = ua.CallMethodRequest(o.nodeid, m.nodeid, [])
+    assert (await server.iserver.isession.call([request]))[0].StatusCode.is_good()
+    await m.write_attribute(attribute, ua.DataValue(ua.Variant(False, ua.VariantType.Boolean)))
+    result = await server.iserver.isession.call([request])
+    assert result[0].StatusCode.value == ua.StatusCodes.BadNotExecutable
+    assert len(called) == 1
+
+
 async def test_method_called_with_wrong_argument_type_is_refused(server):
     called = []
 
