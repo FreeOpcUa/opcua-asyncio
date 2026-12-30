@@ -127,6 +127,7 @@ class UASocketProtocol(asyncio.Protocol):
                     self.logger.debug("Not enough data while parsing header from server, waiting for more")
                     self.receive_buffer = bytes(unparsed)
                     return
+                self._connection.check_chunk_size(header)
                 if len(buf) < header.body_size:
                     self.logger.debug(
                         "We did not receive enough data from server. Need %s got %s", header.body_size, len(buf)

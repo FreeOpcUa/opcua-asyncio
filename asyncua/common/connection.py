@@ -505,13 +505,14 @@ class SecureConnection:
         self._incoming_parts = []
         self._incoming_size = 0
 
-    def _receive(self, msg: MessageChunk) -> ua.Message | None:
-        if msg.MessageHeader.packet_size > self._limits.max_recv_buffer:
+    def check_chunk_size(self, header: ua.Header) -> None:
+        if header.packet_size > self._limits.max_recv_buffer:
             self._drop_incoming_parts()
-            _logger.error(
-                "Message size: %s is > chunk max size: %s", msg.MessageHeader.packet_size, self._limits.max_recv_buffer
-            )
+            _logger.error("Message size: %s is > chunk max size: %s", header.packet_size, self._limits.max_recv_buffer)
             raise ua.UaStatusCodeError(ua.StatusCodes.BadRequestTooLarge)
+
+    def _receive(self, msg: MessageChunk) -> ua.Message | None:
+        self.check_chunk_size(msg.MessageHeader)
         self._check_incoming_chunk(msg)
         if not self._limits.is_msg_size_within_limit(self._incoming_size + len(msg.Body)):
             self._drop_incoming_parts()
