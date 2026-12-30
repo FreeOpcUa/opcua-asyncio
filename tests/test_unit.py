@@ -1175,6 +1175,13 @@ def test_identity():
         assert back_to_bitfield == bitfield
 
 
+def test_to_bitfield_ignores_duplicate_members():
+    assert MyEnum.to_bitfield([MyEnum.member1, MyEnum.member1]) == 0b01
+    assert MyEnum.to_bitfield(iter([MyEnum.member2, MyEnum.member2, MyEnum.member1])) == 0b11
+    access = ua.AccessLevel.to_bitfield([ua.AccessLevel.CurrentRead, ua.AccessLevel.CurrentRead])
+    assert ua.AccessLevel.parse_bitfield(access) == {ua.AccessLevel.CurrentRead}
+
+
 def test_variant_intenum():
     ase = ua.AxisScaleEnumeration(ua.AxisScaleEnumeration.Linear)  # Just pick an existing IntEnum class
     vAse = ua.Variant.from_python(ase)
