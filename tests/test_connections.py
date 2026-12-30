@@ -1,10 +1,11 @@
 import asyncio
 import struct
+from unittest.mock import Mock
 
 import pytest
 
 from asyncua import Client, Server, ua
-from asyncua.client.ua_client import UaClientState
+from asyncua.client.ua_client import UaClientState, UASocketProtocol
 from asyncua.common.methods import uamethod
 from asyncua.ua.uaerrors import BadMaxConnectionsReached, BadSessionNotActivated
 
@@ -171,3 +172,13 @@ async def test_create_session_server_certificate_is_none_without_cert():
             assert await client.nodes.server_state.read_value() == ua.ServerState.Running
         finally:
             await client.disconnect()
+
+
+async def test_client_closes_connection_on_chunk_larger_than_receive_buffer():
+    protocol = UASocketProtocol()
+    transport = Mock()
+    protocol.connection_made(transport)
+    header = struct.pack("<3scII", b"MSG", b"F", 10 * 1024 * 1024, 0)
+    protocol.data_received(header + b"\x00" * 16)
+    transport.close.assert_called_once()
+    assert protocol.receive_buffer is None
