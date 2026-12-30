@@ -276,8 +276,8 @@ class StructGenerator:
             if isinstance(struct, EnumType):
                 continue  # No registration required for enums
             code += (
-                f"ua.register_extension_object('{struct.name}',"
-                f" ua.NodeId.from_string('{struct.typeid}'), {struct.name})\n"
+                f"ua.register_extension_object({struct.name!r},"
+                f" ua.NodeId.from_string({struct.typeid!r}), {struct.name})\n"
             )
         return code
 

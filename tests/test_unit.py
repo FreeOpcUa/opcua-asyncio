@@ -3,6 +3,7 @@
 Simple unit test that do not need to setup a server or a client
 """
 
+import ast
 import builtins
 import importlib
 import io
@@ -144,6 +145,25 @@ def test_variant_empty_list():
     assert v == v2
     assert v2.is_array
     assert v2.Dimensions == [0]
+
+
+def test_custom_structs_registration_escapes_typeid(tmpdir):
+    c = StructGenerator()
+    c.make_model_from_file(EXAMPLE_BSD_PATH)
+    typeid = "ns=1;s=x'), ScalarValueDataType); MARKER_CALL() #"
+    c.set_typeid("ScalarValueDataType", typeid)
+    output_path = tmpdir.join("test_custom_structs_registration.py").strpath
+    c.save_to_file(output_path, register=True)
+    with open(output_path) as s:
+        tree = ast.parse(s.read())
+    called = {ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+    assert "MARKER_CALL" not in called
+    from_string_args = [
+        node.args[0].value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "ua.NodeId.from_string"
+    ]
+    assert typeid in from_string_args
 
 
 def test_custom_structs(tmpdir):
