@@ -64,20 +64,17 @@ class MessageHeaderFlags(IntFlag):
     TIMESTAMP = 0b0010000000000000
     PICO_SECONDS = 0b0100000000000000
     EXTENDED_FLAGS_2 = 0b1000000000000000
-    # FlagsExtend2 (Part 14 Table 154): bit 0 Chunk, bit 1 PromotedFields,
-    # bits 2-4 UADP NetworkMessage type, bit 5 ActionHeader, bits 6-7 reserved.
+    # FlagsExtend2
     CHUNK = 0b000010000000000000000
     PROMOTEDFIELDS = 0b000100000000000000000  # Promoted fields can only be sent if the NetworkMessage contains only one DataSetMessage.
-    NETWORK_MESSAGE_TYPE_MASK = 0x1C0000  # bits 2-4 of ExtendedFlags2
-    ACTION_HEADER = 0x200000  # bit 5 of ExtendedFlags2
-    RESERVED_EXT_FLAGS_2 = 0xC00000  # bits 6-7 of ExtendedFlags2
+    NETWORK_MESSAGE_TYPE_MASK = 0x1C0000
+    ACTION_HEADER = 0x200000
+    RESERVED_EXT_FLAGS_2 = 0xC00000
 
 
-# Values of the 3-bit UADP NetworkMessage type field (Part 14 Table 154).
 UADP_NETWORK_MESSAGE_TYPE_DATASET = 0
 UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_PROBE = 1
 UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_ANNOUNCEMENT = 2
-# Shift of the type field within the flag word (bits 2-4 of ExtendedFlags2).
 UADP_NETWORK_MESSAGE_TYPE_SHIFT = 18
 
 
@@ -106,13 +103,8 @@ class MessageDataSetFlags(IntFlag):
     CFG_MAJOR_VERSION = 0b00100000
     CFG_MINOR_VERSION = 0b01000000
     FLAGS2 = 0b10000000
-    # EncodingFlags bits 1-2 (Part 14 Table 162): 00 Variant, 01 RawData,
-    # 10 DataValue, 11 reserved.
     FIELD_ENCODING_RESERVED = 0b00000110
     # Byte 2
-    # DataSetFlags2 bits 0-3 select the DataSetMessage type (Part 14 Table 163):
-    # 0000 KeyFrame, 0001 DeltaFrame, 0010 Event, 0011 KeepAlive, 0101/0110
-    # Action, all other values reserved. Bits 6-7 are reserved.
     DATA_SET_MESSAGE_TYPE_MASK = 0b0000111100000000
     DATA_SET_FLAGS_2_RESERVED = 0b1100000000000000
     DATA_SET_MESSAGE_TYPE_KEY_FRAME = 0b0000000000000000
@@ -703,9 +695,6 @@ class UadpNetworkMessage:
         if MessageHeaderFlags.PICO_SECONDS in flags:
             msg.PicoSeconds = Primitives.UInt16.unpack(data)
         if MessageHeaderFlags.PROMOTEDFIELDS in flags:
-            # Table 154 encodes the PromotedFields size in bytes; the exact
-            # layout depends on the promoted field structure, so skip such
-            # messages instead of misparsing them.
             raise UaError("UADP messages with PromotedFields are not supported")
         if MessageHeaderFlags.CHUNK in flags:
             msg.Payload = UadpChunk.from_binary(data)
