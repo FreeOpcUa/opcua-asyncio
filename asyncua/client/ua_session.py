@@ -10,18 +10,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from copy import deepcopy
+from dataclasses import replace
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 from asyncua import ua
 from asyncua.common.session_interface import AbstractSession
-from asyncua.common.utils import Buffer
+from asyncua.common.utils import Buffer, create_nonce
 from asyncua.observer import Observer
 from asyncua.ua.ua_binary import struct_from_binary
 from asyncua.ua.uaerrors import (
     BadNoSubscription,
     BadSessionClosed,
+    BadSessionIdInvalid,
     BadTimeout,
     BadUserAccessDenied,
     UaStructParsingError,
@@ -44,6 +47,9 @@ class SessionState(Enum):
     CLOSED = "closed"
 
 
+SessionActivationCallback = Callable[["UaSession"], Awaitable[ua.ActivateSessionParameters]]
+
+
 class UaSession(AbstractSession):
     """
     Owns the OPC-UA session: authentication token, publish loop, subscription
@@ -57,6 +63,11 @@ class UaSession(AbstractSession):
         self.authentication_token: ua.NodeId = ua.NodeId()
         self.session_id: ua.NodeId | None = None
         self.create_session_result: ua.CreateSessionResult | None = None
+        self._server_nonce: bytes | None = None
+        self._activation_callback: SessionActivationCallback | None = None
+        self._create_parameters: ua.CreateSessionParameters | None = None
+        self._recovery: asyncio.Future[Exception | None] | None = None
+        self._recovery_timeout = 0.0
         self._close_lock = asyncio.Lock()
         self._state: SessionState = SessionState.NEW
         self._subscription_callbacks: dict[int, Callable[..., Any]] = {}
@@ -69,6 +80,11 @@ class UaSession(AbstractSession):
     @property
     def state(self) -> SessionState:
         return self._state
+
+    @property
+    def server_nonce(self) -> bytes | None:
+        """Latest server nonce for building this session's activation parameters."""
+        return self._server_nonce
 
     def _set_state(self, target: SessionState) -> None:
         """Set state. Callers know the right transition; no validation here."""
@@ -106,6 +122,14 @@ class UaSession(AbstractSession):
         return await self._client._send_request(request, timeout, message_type, session=self)
 
     async def create_session(self, parameters: ua.CreateSessionParameters) -> ua.CreateSessionResult:
+        self._check_recovery_pending()
+        saved = deepcopy(parameters) if self._activation_callback is not None else None
+        result = await self._create_session(parameters)
+        self._create_parameters = saved
+        self._recovery = None
+        return result
+
+    async def _create_session(self, parameters: ua.CreateSessionParameters) -> ua.CreateSessionResult:
         if self._client.protocol is None:
             raise ConnectionError("Connection is not open")
         self.logger.info("create_session")
@@ -123,10 +147,17 @@ class UaSession(AbstractSession):
         self.restore_authentication_token(response.Parameters.AuthenticationToken)
         self.session_id = response.Parameters.SessionId
         self.create_session_result = response.Parameters
+        self._server_nonce = response.Parameters.ServerNonce
         self._set_state(SessionState.CREATED)
         return response.Parameters
 
     async def activate_session(self, parameters: ua.ActivateSessionParameters) -> ua.ActivateSessionResult:
+        self._check_recovery_pending()
+        result = await self._activate_session(parameters)
+        self._recovery = None
+        return result
+
+    async def _activate_session(self, parameters: ua.ActivateSessionParameters) -> ua.ActivateSessionResult:
         self.logger.info("activate_session")
         previous_state = self._state
         self._set_state(SessionState.ACTIVATING)
@@ -141,8 +172,71 @@ class UaSession(AbstractSession):
             # Roll back to whichever state we were in (CREATED or ACTIVATED)
             self._state = previous_state
             raise
+        self._server_nonce = response.Parameters.ServerNonce
         self._set_state(SessionState.ACTIVATED)
         return response.Parameters
+
+    def _begin_recovery(self, timeout: float) -> bool:
+        if self._activation_callback is None or self._state is not SessionState.ACTIVATED:
+            return False
+        self._recovery = asyncio.get_running_loop().create_future()
+        self._recovery_timeout = timeout
+        return True
+
+    def _finish_recovery(self, error: Exception | None) -> None:
+        if self._recovery is not None and not self._recovery.done():
+            self._recovery.set_result(error)
+            if error is None and self._state is SessionState.ACTIVATED:
+                self.ensure_publish_loop()
+
+    def _check_recovery_pending(self) -> None:
+        if self._recovery is not None and not self._recovery.done():
+            raise ConnectionError("session recovery is in progress")
+
+    def _check_recovery(self) -> None:
+        self._check_recovery_pending()
+        if self._recovery is not None and (error := self._recovery.result()) is not None:
+            raise ConnectionError("session recovery failed") from error
+
+    async def _wait_for_recovery(self) -> None:
+        if self._recovery is not None and not self._recovery.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(self._recovery), self._recovery_timeout)
+            except TimeoutError as exc:
+                raise ConnectionError("timed out waiting for session recovery") from exc
+        self._check_recovery()
+
+    async def _recovery_activation(self) -> ua.ActivateSessionParameters:
+        assert self._activation_callback is not None
+        try:
+            async with asyncio.timeout(self._recovery_timeout):
+                return await self._activation_callback(self)
+        except Exception as exc:
+            raise ValueError("session activation callback failed") from exc
+
+    async def _recover(self) -> None:
+        async with self._close_lock:
+            if self._recovery is None or self._recovery.done():
+                return
+            await self._stop_publish_loop()
+            if self.has_session:
+                activation = await self._recovery_activation()
+                try:
+                    await self._activate_session(activation)
+                    return
+                except (BadSessionIdInvalid, BadSessionClosed):
+                    self.reset_authentication_token()
+            assert self._create_parameters is not None
+            self._subscription_callbacks.clear()
+            await self._create_session(replace(self._create_parameters, ClientNonce=create_nonce()))
+            try:
+                await self._activate_session(await self._recovery_activation())
+            except (Exception, asyncio.CancelledError):
+                try:
+                    await self._close_session(delete_subscriptions=True)
+                except Exception:
+                    self.logger.warning("Failed to close replacement session %s", self.session_id, exc_info=True)
+                raise
 
     async def _stop_publish_loop(self) -> None:
         if self._publish_task and self._publish_task is not asyncio.current_task():
@@ -151,7 +245,11 @@ class UaSession(AbstractSession):
 
     async def close_session(self, delete_subscriptions: bool) -> None:
         async with self._close_lock:
-            await self._close_session(delete_subscriptions)
+            try:
+                await self._close_session(delete_subscriptions)
+            finally:
+                if self._state is SessionState.CLOSED:
+                    self._finish_recovery(ConnectionError("session closed during recovery"))
 
     async def _close_session(self, delete_subscriptions: bool) -> None:
         self.logger.info("close_session")
