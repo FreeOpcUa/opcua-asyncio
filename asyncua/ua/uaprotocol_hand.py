@@ -144,22 +144,16 @@ ana = auto.NodeAttributesMask
 
 @dataclass(slots=True)
 class ObjectAttributes(auto.ObjectAttributes):
-    def __post_init__(self) -> None:
-        setattr(
-            self,
-            "SpecifiedAttributes",
-            ana.DisplayName | ana.Description | ana.WriteMask | ana.UserWriteMask | ana.EventNotifier,
-        )
+    SpecifiedAttributes: uatypes.UInt32 = (
+        ana.DisplayName | ana.Description | ana.WriteMask | ana.UserWriteMask | ana.EventNotifier
+    )
 
 
 @dataclass(slots=True)
 class ObjectTypeAttributes(auto.ObjectTypeAttributes):
-    def __post_init__(self) -> None:
-        setattr(
-            self,
-            "SpecifiedAttributes",
-            ana.DisplayName | ana.Description | ana.WriteMask | ana.UserWriteMask | ana.IsAbstract,
-        )
+    SpecifiedAttributes: uatypes.UInt32 = (
+        ana.DisplayName | ana.Description | ana.WriteMask | ana.UserWriteMask | ana.IsAbstract
+    )
 
 
 @dataclass(slots=True)
@@ -186,50 +180,37 @@ class VariableAttributes(auto.VariableAttributes):
 
 @dataclass(slots=True)
 class VariableTypeAttributes(auto.VariableTypeAttributes):
-    def __post_init__(self) -> None:
-        setattr(
-            self,
-            "SpecifiedAttributes",
-            (
-                ana.DisplayName
-                | ana.Description
-                | ana.WriteMask
-                | ana.UserWriteMask
-                | ana.Value
-                | ana.DataType
-                | ana.ValueRank
-                | ana.ArrayDimensions
-                | ana.IsAbstract
-            ),
-        )
+    SpecifiedAttributes: uatypes.UInt32 = (
+        ana.DisplayName
+        | ana.Description
+        | ana.WriteMask
+        | ana.UserWriteMask
+        | ana.Value
+        | ana.DataType
+        | ana.ValueRank
+        | ana.ArrayDimensions
+        | ana.IsAbstract
+    )
 
 
 @dataclass(slots=True)
 class MethodAttributes(auto.MethodAttributes):
-    def __post_init__(self) -> None:
-        setattr(
-            self,
-            "SpecifiedAttributes",
-            ana.DisplayName | ana.Description | ana.WriteMask | ana.UserWriteMask | ana.Executable | ana.UserExecutable,
-        )
+    SpecifiedAttributes: uatypes.UInt32 = (
+        ana.DisplayName | ana.Description | ana.WriteMask | ana.UserWriteMask | ana.Executable | ana.UserExecutable
+    )
 
 
 @dataclass(slots=True)
 class ReferenceTypeAttributes(auto.ReferenceTypeAttributes):
-    def __post_init__(self) -> None:
-        setattr(
-            self,
-            "SpecifiedAttributes",
-            (
-                ana.DisplayName
-                | ana.Description
-                | ana.WriteMask
-                | ana.UserWriteMask
-                | ana.IsAbstract
-                | ana.Symmetric
-                | ana.InverseName
-            ),
-        )
+    SpecifiedAttributes: uatypes.UInt32 = (
+        ana.DisplayName
+        | ana.Description
+        | ana.WriteMask
+        | ana.UserWriteMask
+        | ana.IsAbstract
+        | ana.Symmetric
+        | ana.InverseName
+    )
 
 
 # FIXME: changes in that class donnot seem to be part of spec as of 1.04
@@ -241,19 +222,9 @@ class DataTypeAttributes(auto.DataTypeAttributes):
         default_factory=auto.ExtensionObject
     )
 
-    def __post_init__(self) -> None:
-        setattr(
-            self,
-            "SpecifiedAttributes",
-            (
-                ana.DisplayName
-                | ana.Description
-                | ana.WriteMask
-                | ana.UserWriteMask
-                | ana.IsAbstract
-                | ana.DataTypeDefinition
-            ),
-        )
+    SpecifiedAttributes: uatypes.UInt32 = (
+        ana.DisplayName | ana.Description | ana.WriteMask | ana.UserWriteMask | ana.IsAbstract | ana.DataTypeDefinition
+    )
 
 
 # we now need to register DataTypeAttributes since we added a new attribute
@@ -264,19 +235,9 @@ uatypes.typeid_by_extension_objects[DataTypeAttributes] = nid
 
 @dataclass(slots=True)
 class ViewAttributes(auto.ViewAttributes):
-    def __post_init__(self) -> None:
-        setattr(
-            self,
-            "SpecifiedAttributes",
-            (
-                ana.DisplayName
-                | ana.Description
-                | ana.WriteMask
-                | ana.UserWriteMask
-                | ana.ContainsNoLoops
-                | ana.EventNotifier
-            ),
-        )
+    SpecifiedAttributes: uatypes.UInt32 = (
+        ana.DisplayName | ana.Description | ana.WriteMask | ana.UserWriteMask | ana.ContainsNoLoops | ana.EventNotifier
+    )
 
 
 @dataclass(slots=True)

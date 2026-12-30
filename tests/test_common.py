@@ -1168,6 +1168,29 @@ async def test_method_with_variants(opc):
     assert ([2, 3], ua.VariantType.Int64) == (mybytes.Value, mybytes.VariantType)
 
 
+async def test_add_node_ignores_unspecified_attributes(opc: Any) -> None:
+    attributes = ua.ObjectAttributes(
+        SpecifiedAttributes=ua.NodeAttributesMask.DisplayName,
+        DisplayName=ua.LocalizedText("specified"),
+        Description=ua.LocalizedText("not specified"),
+    )
+    item = ua.AddNodesItem(
+        ParentNodeId=ua.NodeIds.ObjectsFolder,
+        ReferenceTypeId=ua.NodeIds.Organizes,
+        BrowseName=ua.QualifiedName("UnspecifiedAttributes", 3),
+        NodeClass=ua.NodeClass.Object,
+        NodeAttributes=attributes,
+        TypeDefinition=ua.NodeIds.BaseObjectType,
+    )
+    [result] = await opc.opc.nodes.objects.session.add_nodes([item])
+    result.StatusCode.check()
+    node = opc.opc.get_node(result.AddedNodeId)
+    display_name, description = await node.read_attributes([ua.AttributeIds.DisplayName, ua.AttributeIds.Description])
+    await opc.opc.delete_nodes([node])
+    assert display_name.Value.Value == ua.LocalizedText("specified")
+    assert description.StatusCode.value == ua.StatusCodes.BadAttributeIdInvalid
+
+
 async def test_add_nodes(opc):
     objects = opc.opc.nodes.objects
     f = await objects.add_folder(3, "MyFolder")
