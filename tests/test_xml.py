@@ -3,6 +3,7 @@ import logging
 import pathlib
 import uuid
 from typing import Any
+from xml.etree import ElementTree as ET
 
 import pytest
 from pytz import timezone
@@ -1770,3 +1771,54 @@ async def test_xml_import_struct_with_false_flags(opc: Any, tmpdir: Any, restore
     assert [field.IsOptional for field in sdef.Fields] == [False, False]
     point = ua.get_type(nodeid)(X=1, Y=2)
     assert ua.ua_binary.struct_to_binary(point) == b"\x01\x00\x00\x00\x02\x00\x00\x00"
+
+
+@pytest.mark.parametrize(
+    ("listed", "imported", "exported"),
+    [
+        (["Size"], ["ID", "Size"], ["Size"]),
+        (["ID", "Size"], ["ID", "Size"], ["Size"]),
+        (["ID"], ["ID"], ["ID"]),
+    ],
+)
+async def test_xml_struct_subtype_fields(
+    opc: Any, tmpdir: Any, restore_ua_registry: Any, listed: list[str], imported: list[str], exported: list[str]
+) -> None:
+    fields = {
+        "ID": '<Field Name="ID" DataType="i=12" IsOptional="true"/>',
+        "Size": '<Field Name="Size" DataType="i=6"/>',
+    }
+    subtype_fields = "".join(fields[name] for name in listed)
+    nodes = [
+        opc.opc.get_node(nodeid)
+        for nodeid in await opc.opc.import_xml_string(f"""<?xml version="1.0" encoding="utf-8"?>
+    <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <NamespaceUris><Uri>http://examples.freeopcua.github.io/subtype_fields</Uri></NamespaceUris>
+      <UADataType NodeId="ns=1;s=SubtypeStruct" BrowseName="1:SubtypeStruct">
+        <DisplayName>SubtypeStruct</DisplayName>
+        <References><Reference ReferenceType="HasSubtype" IsForward="false">ns=1;s=BaseStruct</Reference></References>
+        <Definition Name="1:SubtypeStruct">{subtype_fields}</Definition>
+      </UADataType>
+      <UADataType NodeId="ns=1;s=BaseStruct" BrowseName="1:BaseStruct">
+        <DisplayName>BaseStruct</DisplayName>
+        <References><Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference></References>
+        <Definition Name="1:BaseStruct">{fields["ID"]}</Definition>
+      </UADataType>
+    </UANodeSet>""")
+    ]
+    subtype = next(node for node in nodes if node.nodeid.Identifier == "SubtypeStruct")
+    sdef = await subtype.read_data_type_definition()
+    path = tmpdir.join("subtype-fields.xml").strpath
+    await opc.opc.export_xml(nodes, path)
+    await opc.opc.delete_nodes(nodes)
+    assert [field.Name for field in sdef.Fields] == imported
+    assert sdef.StructureType == ua.StructureType.StructureWithOptionalFields
+    values = {"ID": "a", "Size": 2}
+    value = ua.get_type(subtype.nodeid)(**{name: values[name] for name in imported})
+    encoded = {"ID": b"\x01\x00\x00\x00a", "Size": b"\x02\x00\x00\x00"}
+    assert ua.ua_binary.struct_to_binary(value) == b"\x01\x00\x00\x00" + b"".join(encoded[name] for name in imported)
+    definitions = {
+        element.get("Name"): [field.get("Name") for field in element]
+        for element in ET.parse(path).iter("{http://opcfoundation.org/UA/2011/03/UANodeSet.xsd}Definition")
+    }
+    assert definitions == {"BaseStruct": ["ID"], "SubtypeStruct": exported}
