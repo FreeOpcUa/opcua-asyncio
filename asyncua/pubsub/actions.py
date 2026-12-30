@@ -46,8 +46,6 @@ ActionRequestHandler = Callable[[JsonActionNetworkMsg, JsonActionRequestMsg], Aw
 def _action_metadata_filter(
     settings: MqttSettings, responder_id: str, writer_group_name: str, group: WriterGroupDataType
 ) -> str:
-    # §7.3.4.7.12: a MetaDataQueueName overrides the metadata topic, otherwise every
-    # action metadata writer of the group is covered by a wildcard at the writer level.
     for writer in group.DataSetWriters:
         writer_transport = writer.TransportSettings
         if isinstance(writer_transport, BrokerDataSetWriterTransportDataType) and writer_transport.MetaDataQueueName:
@@ -71,8 +69,6 @@ class MqttActionResponder:
         group_transport: object | None = None,
         writer_transport: object | None = None,
     ) -> None:
-        # §7.3.4.7.11: the <Responder> topic level is the PublisherId of the responder, so the
-        # announcements (transport PublisherId) and the request subscription must agree.
         if responder_id != str(transport.get_publisher_id()):
             raise UaError("Action responder id must equal the transport PublisherId")
         self._transport = transport
@@ -87,6 +83,7 @@ class MqttActionResponder:
         self._writer_transport = writer_transport
         self._topic_filter = action_request_topic(transport.settings, responder_id, writer_group_name, group_transport)
         self._started = False
+        self._request_tasks: set[asyncio.Task[None]] = set()
 
     async def start(self) -> None:
         """Subscribes the action-request topic and publishes the retained ActionMetaData"""
@@ -100,58 +97,13 @@ class MqttActionResponder:
             if decoded.Messages and isinstance(decoded.Messages[0], JsonActionResponseMsg):
                 logger.warning("Ignoring Action response received on request topic %s", message.topic)
                 return
-            if decoded.PublisherId != self._responder_id or decoded.TimeoutHint is None:
-                raise UaError("Action request NetworkMessage does not identify this responder or timeout")
-            target_ids = {target.ActionTargetId for target in self._metadata.ActionTargets}
-            fields = {str(field.Name): field for field in self._metadata.Request.Fields if field.Name is not None}
+            timeout_hint = decoded.TimeoutHint
+            if decoded.PublisherId != self._responder_id or timeout_hint is None:
+                logger.warning("Ignoring Action request NetworkMessage that does not identify this responder")
+                return
+            timeout = max(timeout_hint / 1000, 0.001)
             for request in decoded.Messages:
-                if isinstance(request, JsonActionResponseMsg):
-                    raise UaError("Action request topic contained a response message")
-                if request.ActionTargetId not in target_ids:
-                    raise UaError(f"Unknown ActionTargetId {request.ActionTargetId}")
-                if (
-                    request.MetaDataVersion is not None
-                    and request.MetaDataVersion != self._metadata.Request.ConfigurationVersion
-                ):
-                    raise UaError("Action request metadata version does not match ActionMetaData")
-                request.fields = fields
-                request.Payload = decode_action_payload(
-                    request.Payload, fields, self._content_mask, tuple(self._metadata.Request.Namespaces)
-                )
-                try:
-                    response = await asyncio.wait_for(
-                        self._handler(decoded, request), timeout=max(decoded.TimeoutHint / 1000, 0.001)
-                    )
-                except TimeoutError:
-                    logger.warning("Action request %s timed out", request.RequestId)
-                    continue
-                if response.RequestId != request.RequestId or response.ActionTargetId != request.ActionTargetId:
-                    raise UaError("Action response RequestId and ActionTargetId must match the request")
-                response.fields = {
-                    str(field.Name): field for field in self._metadata.Response.Fields if field.Name is not None
-                }
-                response.DataSetWriterName = self._metadata.DataSetWriterName
-                response.WriterGroupName = self._writer_group_name
-                if JsonDataSetMessageContentMask.MetaDataVersion in self._content_mask:
-                    response.MetaDataVersion = self._metadata.Response.ConfigurationVersion
-                elif JsonDataSetMessageContentMask.MinorVersion in self._content_mask:
-                    response.MinorVersion = self._metadata.Response.ConfigurationVersion.MinorVersion
-                if JsonDataSetMessageContentMask.Timestamp in self._content_mask:
-                    response.Timestamp = datetime.now(UTC)
-                response_message = JsonActionNetworkMsg(
-                    PublisherId=self._responder_id,
-                    RequestorId=decoded.RequestorId,
-                    CorrelationData=decoded.CorrelationData,
-                    Messages=[response],
-                )
-                await self._transport.send_json_action_response(
-                    response_message,
-                    self._responder_id,
-                    self._writer_group_name,
-                    decoded.ResponseAddress,
-                    self._content_mask,
-                    self._field_mask,
-                )
+                self._spawn_request(decoded, request, timeout)
 
         qos = self._transport.settings.qos
         granted_qos = await self._transport.subscribe(self._topic_filter, qos, receive)
@@ -169,11 +121,88 @@ class MqttActionResponder:
             raise
         self._started = True
 
+    def _spawn_request(
+        self,
+        decoded: JsonActionNetworkMsg,
+        request: JsonActionRequestMsg | JsonActionResponseMsg,
+        timeout: float,
+    ) -> None:
+        task = asyncio.create_task(self._handle_request(decoded, request, timeout))
+        self._request_tasks.add(task)
+        task.add_done_callback(self._request_tasks.discard)
+
+    async def _handle_request(
+        self,
+        decoded: JsonActionNetworkMsg,
+        request: JsonActionRequestMsg | JsonActionResponseMsg,
+        timeout: float,
+    ) -> None:
+        try:
+            if isinstance(request, JsonActionResponseMsg):
+                logger.warning("Ignoring Action response message on the Action request topic")
+                return
+            target_ids = {target.ActionTargetId for target in self._metadata.ActionTargets}
+            if request.ActionTargetId not in target_ids:
+                logger.warning("Ignoring Action request with unknown ActionTargetId %s", request.ActionTargetId)
+                return
+            if (
+                request.MetaDataVersion is not None
+                and request.MetaDataVersion != self._metadata.Request.ConfigurationVersion
+            ):
+                logger.warning("Ignoring Action request whose metadata version does not match the ActionMetaData")
+                return
+            fields = {str(field.Name): field for field in self._metadata.Request.Fields if field.Name is not None}
+            request.fields = fields
+            request.Payload = decode_action_payload(
+                request.Payload, fields, self._content_mask, tuple(self._metadata.Request.Namespaces)
+            )
+            try:
+                response = await asyncio.wait_for(self._handler(decoded, request), timeout=timeout)
+            except TimeoutError:
+                logger.warning("Action request %s timed out", request.RequestId)
+                return
+            if response.RequestId != request.RequestId or response.ActionTargetId != request.ActionTargetId:
+                logger.warning("Dropping Action response that does not match its request")
+                return
+            response.fields = {
+                str(field.Name): field for field in self._metadata.Response.Fields if field.Name is not None
+            }
+            response.DataSetWriterName = self._metadata.DataSetWriterName
+            response.WriterGroupName = self._writer_group_name
+            if JsonDataSetMessageContentMask.MetaDataVersion in self._content_mask:
+                response.MetaDataVersion = self._metadata.Response.ConfigurationVersion
+            elif JsonDataSetMessageContentMask.MinorVersion in self._content_mask:
+                response.MinorVersion = self._metadata.Response.ConfigurationVersion.MinorVersion
+            if JsonDataSetMessageContentMask.Timestamp in self._content_mask:
+                response.Timestamp = datetime.now(UTC)
+            response_message = JsonActionNetworkMsg(
+                PublisherId=self._responder_id,
+                RequestorId=decoded.RequestorId,
+                CorrelationData=decoded.CorrelationData,
+                Messages=[response],
+            )
+            await self._transport.send_json_action_response(
+                response_message,
+                self._responder_id,
+                self._writer_group_name,
+                decoded.ResponseAddress,
+                self._content_mask,
+                self._field_mask,
+            )
+        except Exception:
+            logger.exception("Cannot handle Action request %s", request.RequestId)
+
     async def stop(self) -> None:
-        """Unsubscribes the action-request topic"""
+        """Unsubscribes the action-request topic and cancels the running request handlers"""
         if not self._started:
             return
         await self._transport.unsubscribe(self._topic_filter)
+        tasks = list(self._request_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._request_tasks.clear()
         self._started = False
 
 

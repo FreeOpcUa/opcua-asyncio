@@ -2104,6 +2104,14 @@ async def _double_action(_network: JsonActionNetworkMsg, request: JsonActionRequ
     )
 
 
+async def _wait_action_responder_idle(responder: pubsub.MqttActionResponder, timeout: float = 2.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while responder._request_tasks and loop.time() < deadline:
+        await asyncio.sleep(0.01)
+    assert not responder._request_tasks
+
+
 def test_action_request_and_response_message_mappings_roundtrip() -> None:
     fields = {
         "Setpoint": ua.FieldMetaData(
@@ -2242,7 +2250,7 @@ def test_action_wire_vectors_match_spec_tables() -> None:
     assert encoded["ResponseAddress"] == "plant/json/action-response/Responder/Actions"
     assert encoded["TimeoutHint"] == 250.0
     assert encoded["CorrelationData"] == "AQI="
-    message = encoded["Messages"][0]
+    message = encoded["Message"][0]
     assert message["MessageType"] == "ua-action-request"
     assert message["DataSetWriterId"] == 7
     assert message["ActionTargetId"] == 3
@@ -2269,8 +2277,8 @@ def test_action_wire_vectors_match_spec_tables() -> None:
     assert encoded_response["MessageType"] == "ua-action-response"
     assert "ResponseAddress" not in encoded_response
     assert "TimeoutHint" not in encoded_response
-    assert encoded_response["Messages"][0]["MessageType"] == "ua-action-response"
-    assert encoded_response["Messages"][0]["Status"] == {}
+    assert encoded_response["Message"][0]["MessageType"] == "ua-action-response"
+    assert encoded_response["Message"][0]["Status"] == {}
 
     with pytest.raises(UaError):
         encode_action_network_message(
@@ -2624,9 +2632,11 @@ async def test_action_timeout_hint_expires_without_response() -> None:
     settings = MqttSettings(prefix="plant")
     responder_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Responder")
     requestor_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Requestor")
+    handler_started = asyncio.Event()
 
     async def slow_action(_network: JsonActionNetworkMsg, request: JsonActionRequestMsg) -> JsonActionResponseMsg:
-        await asyncio.sleep(1.0)
+        handler_started.set()
+        await asyncio.Event().wait()
         return JsonActionResponseMsg(
             DataSetWriterId=2,
             ActionTargetId=request.ActionTargetId,
@@ -2652,8 +2662,8 @@ async def test_action_timeout_hint_expires_without_response() -> None:
     await requestor_transport.start()
     await responder.start()
     try:
-        with pytest.raises(TimeoutError):
-            await requestor.request(
+        request_task = asyncio.create_task(
+            requestor.request(
                 "Responder",
                 "Actions",
                 JsonActionRequestMsg(
@@ -2665,7 +2675,11 @@ async def test_action_timeout_hint_expires_without_response() -> None:
                 ),
                 timeout=0.1,
             )
-        await asyncio.sleep(0.15)
+        )
+        await asyncio.wait_for(handler_started.wait(), timeout=2.0)
+        with pytest.raises(TimeoutError):
+            await request_task
+        await _wait_action_responder_idle(responder)
         response_topics = [message.topic for message in broker.published]
         assert "plant/json/action-response/Responder/Actions" not in response_topics
     finally:
@@ -2722,8 +2736,7 @@ async def test_action_responder_rejects_invalid_requests() -> None:
             content_type=CONTENT_TYPE_JSON,
             user_properties={"UAMessageType": "ua-action-request"},
         )
-        with pytest.raises(UaError):
-            await broker.deliver(unknown_target)
+        await broker.deliver(unknown_target)
 
         mismatched_response = MqttMessage(
             "plant/json/action-request/Responder/Actions",
@@ -2750,9 +2763,11 @@ async def test_action_responder_rejects_invalid_requests() -> None:
             content_type=CONTENT_TYPE_JSON,
             user_properties={"UAMessageType": "ua-action-request"},
         )
-        with pytest.raises(UaError):
-            await broker.deliver(mismatched_response)
+        await broker.deliver(mismatched_response)
+        await _wait_action_responder_idle(responder)
         assert executed == [2]
+        response_topics = [message.topic for message in broker.published]
+        assert "plant/json/action-response/Responder/Actions" not in response_topics
     finally:
         await responder.stop()
         await responder_transport.stop()
