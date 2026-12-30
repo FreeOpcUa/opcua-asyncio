@@ -127,6 +127,7 @@ class PubSubConnection(PubSubInformationModel):
         self._receiver: PubSubReceiver = self
         self._transport: asyncio.DatagramTransport | None = None
         self._protocol: OpcUdp | None = None
+        self._discovery_transport: asyncio.DatagramTransport | None = None
         self._mqtt_transport: MqttJsonTransport | None = None
         self._writer_tasks: asyncio.Future[list[None]] | None = None
         self._reader_tasks = None
@@ -345,8 +346,37 @@ class PubSubConnection(PubSubInformationModel):
         rate = getattr(self._network_settings, "DiscoveryRate", 0)
         if rate > 0:
             addr = self._network_settings.discovery_address()
+            await self._start_discovery_listener()
             self._send_discovery_announcement(addr)
             self._announcement_task = asyncio.create_task(self._discover_loop(rate))
+
+    async def _start_discovery_listener(self) -> None:
+        """Listens on the connection's discovery address for UADP discovery probes
+        (Part 14 §7.3.2.1, §9.3.1.1). The data socket is bound to the connection
+        address, so probes sent to the discovery address need a dedicated socket
+        that joins the discovery multicast group."""
+        addr = self._network_settings.discovery_address()
+        if addr == self._network_settings.required_addr():
+            return
+        interface = self._network_settings.Adapter[0] if self._network_settings.Adapter else None
+        settings = UdpSettings(
+            Addr=addr,
+            Reuse=self._network_settings.Reuse,
+            TTL=self._network_settings.TTL,
+            Loopback=self._network_settings.Loopback,
+            Adapter=(interface, addr[1]),
+        )
+        try:
+            sock, _, _ = settings.create_socket()
+        except UaError:
+            logger.warning("Cannot listen for discovery probes on %s:%s", addr[0], addr[1])
+            return
+        loop = asyncio.get_event_loop()
+        transport, _ = await loop.create_datagram_endpoint(
+            lambda: OpcUdp(settings, self, self._cfg.PublisherId),
+            sock=sock,
+        )
+        self._discovery_transport = transport
 
     def _retained_metadata_topics(self, settings: MqttSettings, publisher_id: str) -> set[str]:
         topics: set[str] = set()
@@ -577,6 +607,9 @@ class PubSubConnection(PubSubInformationModel):
                 self._writer_tasks = None
             await self._stop_mqtt()
         finally:
+            if self._discovery_transport is not None:
+                self._discovery_transport.close()
+                self._discovery_transport = None
             if self._transport is not None:
                 self._transport.close()
                 self._transport = None

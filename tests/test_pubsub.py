@@ -2988,3 +2988,37 @@ async def test_uadp_connection_answers_probe_over_udp() -> None:
         assert msg.Payload.Connections[0].Name == String("Probed")
     finally:
         sender_transport.close()
+
+
+async def test_uadp_connection_answers_probe_on_discovery_address() -> None:
+    """A probe sent to the connection's discovery address (not its data address)
+    is answered, because the connection listens on the discovery address too
+    (Part 14 §7.3.2.1, §9.3.1.1)."""
+    queue: asyncio.Queue[UadpNetworkMessage] = asyncio.Queue()
+
+    class ProbeSender(asyncio.DatagramProtocol):
+        def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+            queue.put_nowait(UadpNetworkMessage.from_binary(Buffer(data)))
+
+    loop = asyncio.get_event_loop()
+    sender_transport, _ = await loop.create_datagram_endpoint(lambda: ProbeSender(), local_addr=("127.0.0.1", 0))
+    try:
+        discovery_port = _free_udp_port()
+        con = PubSubConnection.udp_uadp(
+            "DiscProbed",
+            UInt16(7),
+            UdpSettings(Url="opc.udp://127.0.0.1:0", DiscoveryRate=3600, DiscoveryAddr=("127.0.0.1", discovery_port)),
+        )
+        pubsub.PubSub.new(connections=[con])
+        await con.start()
+        try:
+            probe = UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(1), InformationType=Byte(5)))
+            sender_transport.sendto(probe.to_binary(), ("127.0.0.1", discovery_port))
+            msg = await asyncio.wait_for(queue.get(), 5)
+        finally:
+            await con.stop()
+        assert isinstance(msg.Payload, UadpDiscoveryAnnouncement)
+        assert msg.Payload.AnnouncementType == Byte(4)
+        assert msg.Payload.Connections[0].Name == String("DiscProbed")
+    finally:
+        sender_transport.close()
