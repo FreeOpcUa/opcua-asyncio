@@ -1,13 +1,19 @@
 import gc
 from collections.abc import AsyncIterator
+from pathlib import Path
 from struct import pack
-from typing import Any
+from typing import Any, get_type_hints
 
 import pytest
 
 from asyncua import Client, Node, Server, new_enum_with_id, new_struct_field, new_struct_with_id, ua
 from asyncua.common.structures104 import load_enums
-from asyncua.ua.ua_binary import extensionobject_from_binary, extensionobject_to_binary
+from asyncua.ua.ua_binary import (
+    extensionobject_from_binary,
+    extensionobject_to_binary,
+    struct_from_binary,
+    struct_to_binary,
+)
 from asyncua.ua.ua_json import JsonContext, JsonEncoder
 
 from .conftest import find_free_port
@@ -270,3 +276,36 @@ async def test_xml_enumeration_without_definition_as_structure_field(restore_ua_
     </UANodeSet>
     """)
     assert getattr(ua, "BareEnumStruct")().State == 0
+
+
+async def test_xml_alias_browse_name_is_not_evaluated(restore_ua_registry: Any, tmp_path: Path) -> None:
+    marker = tmp_path / "marker"
+    alias_name = f"Int32 if __import__('pathlib').Path('{marker}').touch() is None else Int32"
+    server = Server()
+    await server.init()
+    await server.import_xml_string(f"""
+    <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <NamespaceUris><Uri>urn:asyncua:test:alias</Uri></NamespaceUris>
+      <UADataType NodeId="ns=1;i=1" BrowseName="1:{alias_name}">
+        <References><Reference ReferenceType="i=45" IsForward="false">i=6</Reference></References>
+      </UADataType>
+      <UADataType NodeId="ns=1;i=2" BrowseName="1:PlainAlias">
+        <References><Reference ReferenceType="i=45" IsForward="false">i=6</Reference></References>
+      </UADataType>
+      <UADataType NodeId="ns=1;i=3" BrowseName="1:AliasStruct">
+        <DisplayName>AliasStruct</DisplayName>
+        <References><Reference ReferenceType="i=45" IsForward="false">i=22</Reference></References>
+        <Definition Name="1:AliasStruct">
+          <Field Name="Crafted" DataType="ns=1;i=1" />
+          <Field Name="Plain" DataType="ns=1;i=2" />
+        </Definition>
+      </UADataType>
+    </UANodeSet>
+    """)
+    cls = getattr(ua, "AliasStruct")
+    value = cls(Crafted=3, Plain=4)
+    assert struct_from_binary(cls, ua.utils.Buffer(struct_to_binary(value))) == value
+    assert get_type_hints(cls)["Crafted"] is ua.Int32
+    assert get_type_hints(cls)["Plain"] is ua.Int32
+    assert getattr(ua, "PlainAlias") is ua.Int32
+    assert not marker.exists()
