@@ -1198,6 +1198,21 @@ def test_where_clause_follows_the_whole_browse_path(operand):
     assert wce.eval(ev)
 
 
+def test_event_fields_of_invalid_select_clauses_are_null():
+    ev = BaseEvent()
+    ev.Severity = 500
+    select_clauses = [
+        ua.SimpleAttributeOperand(AttributeId=9999),
+        ua.SimpleAttributeOperand(BrowsePath=[ua.QualifiedName("add_property")], AttributeId=ua.AttributeIds.Value),
+        ua.SimpleAttributeOperand(BrowsePath=[ua.QualifiedName("Severity")], AttributeId=ua.AttributeIds.Value),
+    ]
+    assert ev.to_event_fields(select_clauses) == [
+        ua.Variant(None),
+        ua.Variant(None),
+        ua.Variant(500, ua.VariantType.UInt16),
+    ]
+
+
 class MyEnum(_MaskEnum):
     member1 = 0
     member2 = 1
