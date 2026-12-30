@@ -837,6 +837,20 @@ def test_extension_object_missing_length():
     assert obj.DiagnosticInfos == obj2.DiagnosticInfos
 
 
+def test_datavalue_picoseconds_follow_their_timestamp():
+    """SourcePicoseconds comes right after SourceTimestamp, before ServerTimestamp (Part 6, 5.2.2.17)."""
+    dv = ua.DataValue(
+        ua.Variant(12.5, ua.VariantType.Double),
+        SourceTimestamp=datetime(1970, 1, 1, 0, 0, 1, 250000, tzinfo=UTC),
+        ServerTimestamp=datetime(1970, 1, 1, 0, 0, 2, 750000, tzinfo=UTC),
+        SourcePicoseconds=100,
+        ServerPicoseconds=200,
+    )
+    data = bytes.fromhex("3f 0b 0000000000002940 00000000 203cfdd5deb19d01 6400 e01de2d6deb19d01 c800")
+    assert struct_to_binary(dv) == data
+    assert struct_from_binary(ua.DataValue, ua.utils.Buffer(data)) == dv
+
+
 def test_datetime():
     now = datetime.now(UTC)
     epch = ua.datetime_to_win_epoch(now)

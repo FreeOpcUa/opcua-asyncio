@@ -383,6 +383,23 @@ def field_serializer(uatype: Any, is_optional: bool, dataclazz: type) -> Callabl
     return serializer
 
 
+_DATAVALUE_BINARY_FIELD_ORDER = (
+    "Encoding",
+    "Value",
+    "StatusCode",
+    "SourceTimestamp",
+    "SourcePicoseconds",
+    "ServerTimestamp",
+    "ServerPicoseconds",
+)
+
+
+def _in_binary_order(objtype: type, items: list[T], name: Callable[[T], str]) -> list[T]:
+    if objtype is not ua.DataValue:
+        return items
+    return sorted(items, key=lambda item: _DATAVALUE_BINARY_FIELD_ORDER.index(name(item)))
+
+
 _ENCODING_BIT_OVERRIDES: dict[type, dict[str, int]] = {
     ua.DiagnosticInfo: {"LocalizedText": 0x04, "Locale": 0x08},
 }
@@ -428,6 +445,7 @@ def create_dataclass_serializer(dataclazz: type) -> Callable[[Any], bytes]:
     encoding_functions = [
         (f.name, field_serializer(*resolve_uatype(resolved_fieldtypes[f.name]), dataclazz)) for f in data_fields
     ]
+    encoding_functions = _in_binary_order(dataclazz, encoding_functions, lambda item: item[0])
     has_encoding_mask = _has_encoding_mask(data_fields, bool(option_fields_encodings))
     return _generate_struct_serializer(dataclazz, encoding_functions, option_fields_encodings, has_encoding_mask)
 
@@ -973,6 +991,7 @@ def _create_dataclass_deserializer(objtype: type | str) -> Callable[[Buffer | IO
         else:
             deserialize_field = _create_type_deserializer(field_type, objtype)
         dc_field_deserializers.append((field, optional_enc_bit, deserialize_field))
+    dc_field_deserializers = _in_binary_order(objtype, dc_field_deserializers, lambda item: item[0].name)
     has_encoding_mask = _has_encoding_mask(fields(objtype), enc_count > 0)
     return _generate_struct_deserializer(objtype, dc_field_deserializers, has_encoding_mask)
 
