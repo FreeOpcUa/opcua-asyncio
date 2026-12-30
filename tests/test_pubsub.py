@@ -128,6 +128,26 @@ def test_opcudp_wraps_raw_publisher_id() -> None:
     assert pid == "TestPub"
 
 
+async def test_opcudp_got_uadp_legacy_signature_still_receives() -> None:
+    # A receiver overriding got_uadp(self, msg) without an addr parameter (the
+    # signature from before #2207) must still receive datagrams: datagram_received
+    # falls back to a call without addr instead of dropping the message on a TypeError.
+    received = asyncio.Event()
+    messages: list[UadpNetworkMessage] = []
+
+    class LegacyReceiver:
+        async def got_uadp(self, msg: UadpNetworkMessage):
+            messages.append(msg)
+            received.set()
+
+    msg = _get_test_msg()
+    udp = OpcUdp(UdpSettings(Url="opc.udp://127.0.0.1:4840"), LegacyReceiver(), Variant(7, VariantType.UInt16))
+    udp.datagram_received(msg.to_binary(), ("127.0.0.1", 1234))
+    await asyncio.wait_for(received.wait(), timeout=5)
+    assert len(messages) == 1
+    assert messages[0].GroupHeader.SequenceNo == msg.GroupHeader.SequenceNo
+
+
 def test_uadp_header_encodes_spec_type_field() -> None:
     # Independent wire vectors per Table 154: UADPFlags bit 7 signals that
     # ExtendedFlags1 follows; its bits 0-2 carry the PublisherId type as a
