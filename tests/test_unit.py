@@ -125,6 +125,21 @@ def test_variant_null_array_with_huge_declared_length_is_rejected():
         variant_from_binary(ua.utils.Buffer(data))
 
 
+@pytest.mark.parametrize("method", ["read", "skip"])
+def test_buffer_rejects_negative_size(method: str) -> None:
+    buf = Buffer(b"abcdef")
+    buf.read(2)
+    with pytest.raises(ua.UaError):
+        getattr(buf, method)(-2)
+    assert buf.read(4) == b"cdef"
+
+
+def test_string_with_negative_length_is_rejected() -> None:
+    data = (-3).to_bytes(4, "little", signed=True) + b"abcdef"
+    with pytest.raises(ua.UaError):
+        ua.ua_binary.Primitives.String.unpack(Buffer(data))
+
+
 def test_variant_null_array_roundtrip():
     v = ua.Variant([None, None], ua.VariantType.Null)
     v2 = variant_from_binary(ua.utils.Buffer(variant_to_binary(v)))
