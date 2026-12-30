@@ -751,6 +751,88 @@ async def test_uadp_delta_keepalive_preserves_baseline() -> None:
     assert isinstance(await writer.generate_uadp_dataset(pds), UadpDataSetDeltaVariant)
 
 
+async def test_uadp_keepalive_carries_next_expected_sequence_number() -> None:
+    """Part 14 7.2.4.5.8: the sequence number of a keep-alive provides the next
+    expected sequence number for the DataSetWriter, so a keep-alive must not
+    consume one; the following data frame continues with that same number."""
+    writer = DataSetWriter.new_uadp(
+        name=String("Keepalive seq writer"),
+        dataset_writer_id=UInt16(1),
+        dataset_name=String("Keepalive seq"),
+        datavalue=True,
+        key_frame_count=5,
+    )
+    pds = _delta_test_dataset("Keepalive seq", [("A", 1), ("B", 2)])
+    source = pds.get_source().datasources["Keepalive seq"]
+
+    key_frame = await writer.generate_uadp_dataset(pds)
+    assert isinstance(key_frame, UadpDataSetDataValue)
+    assert key_frame.Header.SequenceNo == UInt16(0)
+
+    assert writer._last_uadp_message_time is not None
+    writer._last_uadp_message_time -= 5.0
+    keep_alive = await writer.generate_uadp_dataset(pds, keep_alive_time=1000)
+    assert isinstance(keep_alive, UadpDataSetKeepAlive)
+    assert keep_alive.Header.SequenceNo == UInt16(1)
+
+    source["A"] = DataValue(Variant.from_python(Int32(2)))
+    delta = await writer.generate_uadp_dataset(pds, keep_alive_time=1000)
+    assert isinstance(delta, UadpDataSetDeltaDataValue)
+    assert delta.Header.SequenceNo == UInt16(1)
+    assert writer._seq_no == 2
+
+
+async def test_uadp_keepalive_sent_after_keep_alive_time() -> None:
+    """Part 14 6.2.6.3: a keep-alive is sent when no DataSetMessage was sent
+    within KeepAliveTime, not on every idle publish cycle."""
+    writer = DataSetWriter.new_uadp(
+        name=String("Keepalive time writer"),
+        dataset_writer_id=UInt16(1),
+        dataset_name=String("Keepalive time"),
+        datavalue=True,
+        key_frame_count=5,
+    )
+    pds = _delta_test_dataset("Keepalive time", [("A", 1)])
+
+    assert isinstance(await writer.generate_uadp_dataset(pds, keep_alive_time=1000), UadpDataSetDataValue)
+    assert await writer.generate_uadp_dataset(pds, keep_alive_time=1000) is None
+    assert await writer.generate_uadp_dataset(pds, keep_alive_time=1000) is None
+
+    assert writer._last_uadp_message_time is not None
+    writer._last_uadp_message_time -= 5.0
+    assert isinstance(await writer.generate_uadp_dataset(pds, keep_alive_time=1000), UadpDataSetKeepAlive)
+
+
+async def test_uadp_group_skips_network_message_when_nothing_to_send() -> None:
+    """A WriterGroup must not send an empty NetworkMessage and must not consume
+    its GroupHeader sequence number for a cycle in which no writer produced a
+    DataSetMessage."""
+    writer = DataSetWriter.new_uadp(
+        name=String("Idle writer"),
+        dataset_writer_id=UInt16(1),
+        dataset_name=String("Idle"),
+        datavalue=True,
+        key_frame_count=5,
+    )
+    pds = _delta_test_dataset("Idle", [("A", 1)])
+    group = WriterGroup.new_uadp(name=String("Idle group"), writer_group_id=UInt16(1), writer=[writer])
+    sender = Mock()
+    ps = Mock()
+    ps.get_published_dataset.return_value = pds
+
+    await group._generate_uadp(sender, ps)
+    assert sender.send_uadp.call_count == 1
+    sent = sender.send_uadp.call_args[0][0]
+    assert len(sent) == 1
+    assert len(sent[0].Payload) == 1
+    assert group._sequence_number == 1
+
+    await group._generate_uadp(sender, ps)
+    assert sender.send_uadp.call_count == 2
+    assert sender.send_uadp.call_args[0][0] == []
+    assert group._sequence_number == 1
+
+
 async def test_uadp_delta_variant_wire_format() -> None:
     """Hand-built wire vector for the delta frame encoding (Part 14 Table 164):
     FieldCount, then FieldIndex/FieldValue pairs with the key frame field encoding."""
