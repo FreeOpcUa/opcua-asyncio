@@ -287,6 +287,7 @@ def make_structure(
         fname = clean_name(sfield.Name)
         seen_names.add(fname)
         dep_cls: type | None = None
+        basetype_cls: Any = None
         is_self_ref = False
         identifier = sfield.DataType.Identifier
         if sfield.DataType.NamespaceIndex == 0 and isinstance(identifier, int) and identifier in ua.ObjectIdNames:
@@ -309,6 +310,7 @@ def make_structure(
             uatype_name = dep_cls.__name__
         elif sfield.DataType in ua.basetype_by_datatype:
             uatype_name = ua.basetype_by_datatype[sfield.DataType]
+            basetype_cls = getattr(ua, uatype_name)
         else:
             if log_error:
                 _logger.error("Unknown datatype for field: %s in structure:%s, please report", sfield, struct_name)
@@ -320,6 +322,9 @@ def make_structure(
         elif dep_cls is not None:
             element_type = _alias(dep_cls)
             union_resolved_element = dep_cls
+        elif basetype_cls is not None:
+            element_type = _alias(basetype_cls)
+            union_resolved_element = basetype_cls
         else:
             element_type = f"ua.{uatype_name}"
             union_resolved_element = getattr(ua, uatype_name, None)
@@ -568,6 +573,7 @@ async def load_basetype_alias_xml_import(
     """
     Insert alias for a datatype used for xml import
     """
+    name = clean_name(name)
     if hasattr(ua, name):
         return getattr(ua, name)
     parent = server.get_node(parent_datatype_nid)
