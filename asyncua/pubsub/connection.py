@@ -83,8 +83,6 @@ logger = logging.getLogger(__name__)
 
 UDP_UADP_PROFILE = String("http://opcfoundation.org/UA-Profile/Transport/pubsub-udp-uadp")
 
-# Part 14 7.2.4.6.12.2: subsequent announcements for the same probe are
-# delayed at least 500 ms; duplicate probes within the window are discarded.
 _PROBE_RESPONSE_MIN_INTERVAL = 0.5
 
 
@@ -629,8 +627,6 @@ class PubSubConnection(PubSubInformationModel):
             return
         writer_groups = [writer._cfg for writer in self._writer_groups] if include_writer_groups else []
         if not include_data_set_writers:
-            # Table 182: the DataSetWriters lists are only contained when the
-            # probe requested them.
             writer_groups = [replace(cfg, DataSetWriters=[]) for cfg in writer_groups]
         announced = PubSubConnectionDataType(
             Name=self._cfg.Name,
@@ -702,9 +698,6 @@ class PubSubConnection(PubSubInformationModel):
         if addr is None or self._protocol is None:
             return
         if int(probe.ProbeType) != 1 or int(probe.InformationType or 0) != 5:
-            # FindApplications probes need the application information
-            # announcement (Table 169) and the other publisher information
-            # probes are answered with announcements not implemented yet.
             logger.debug(
                 "Discovery probe type %s information %s is not answered", probe.ProbeType, probe.InformationType
             )
@@ -720,7 +713,6 @@ class PubSubConnection(PubSubInformationModel):
         now = asyncio.get_event_loop().time()
         last = self._probe_responses.get(key)
         if last is not None and now - last < _PROBE_RESPONSE_MIN_INTERVAL:
-            # Duplicate probes are discarded (§7.2.4.6.12.2).
             return
         self._probe_responses[key] = now
         self._send_discovery_announcement(

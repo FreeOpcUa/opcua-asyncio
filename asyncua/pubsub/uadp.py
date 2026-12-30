@@ -363,7 +363,6 @@ class UadpDiscoveryProbe:
             raise UaError(f"Reserved UADP Discovery probe type {probe_type}")
         b = [Primitives.Byte.pack(self.ProbeType)]
         if probe_type == 2:
-            # FindApplications carries no additional fields (Table 178).
             return b"".join(b)
         info = self.InformationType
         if info is None or int(info) not in range(1, 6):
@@ -388,12 +387,10 @@ class UadpDiscoveryProbe:
         if probe_type == 2:
             return probe
         if probe_type != 1:
-            # Table 178: probe type 0 and values above 2 are reserved.
             raise UaError(f"Reserved UADP Discovery probe type {probe_type}")
         probe.InformationType = Byte(Primitives.Byte.unpack(data))
         info = int(probe.InformationType)
         if info not in range(1, 6):
-            # Table 179: information type 0 is reserved, values above 5 undefined.
             raise UaError(f"Reserved UADP publisher information type {info}")
         if info in (2, 3):
             ids = unpack_uatype_array(VariantType.UInt16, data)
