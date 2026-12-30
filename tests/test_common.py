@@ -1191,6 +1191,34 @@ async def test_add_node_ignores_unspecified_attributes(opc: Any) -> None:
     assert description.StatusCode.value == ua.StatusCodes.BadAttributeIdInvalid
 
 
+@pytest.mark.parametrize("attributes_class", [ua.ObjectAttributes, ua.VariableAttributes])
+async def test_add_node_reference_ignores_unspecified_display_name(
+    opc: Any, attributes_class: type[ua.ObjectAttributes | ua.VariableAttributes]
+) -> None:
+    is_object = attributes_class is ua.ObjectAttributes
+    item = ua.AddNodesItem(
+        ParentNodeId=ua.NodeIds.ObjectsFolder,
+        ReferenceTypeId=ua.NodeIds.Organizes,
+        BrowseName=ua.QualifiedName("UnspecifiedDisplayName", 3),
+        NodeClass=ua.NodeClass.Object if is_object else ua.NodeClass.Variable,
+        NodeAttributes=attributes_class(
+            SpecifiedAttributes=ua.NodeAttributesMask.Description,
+            DisplayName=ua.LocalizedText("not specified"),
+            Description=ua.LocalizedText("specified"),
+        ),
+        TypeDefinition=ua.NodeIds.BaseObjectType if is_object else ua.NodeIds.BaseDataVariableType,
+    )
+    [result] = await opc.opc.nodes.objects.session.add_nodes([item])
+    result.StatusCode.check()
+    node = opc.opc.get_node(result.AddedNodeId)
+    display_name = await node.read_attribute(ua.AttributeIds.DisplayName, raise_on_bad_status=False)
+    references = await opc.opc.nodes.objects.get_references(ua.NodeIds.Organizes)
+    await opc.opc.delete_nodes([node])
+    assert display_name.StatusCode.value == ua.StatusCodes.BadAttributeIdInvalid
+    [reference] = [ref for ref in references if ref.NodeId == node.nodeid]
+    assert reference.DisplayName == ua.LocalizedText()
+
+
 async def test_add_nodes(opc):
     objects = opc.opc.nodes.objects
     f = await objects.add_folder(3, "MyFolder")

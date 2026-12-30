@@ -522,7 +522,7 @@ class NodeManagementService:
         self._aspace[nodedata.nodeid] = nodedata
 
         if parentdata is not None:
-            self._add_ref_from_parent(nodedata, item, attributes.DisplayName, parentdata)
+            self._add_ref_from_parent(nodedata, item, attributes, parentdata)
             self._add_ref_to_parent(nodedata, item, parentdata)
 
         # add type definition
@@ -562,8 +562,11 @@ class NodeManagementService:
         return ua.StatusCode()
 
     def _add_ref_from_parent(
-        self, nodedata: NodeData, item: ua.AddNodesItem, display_name: ua.LocalizedText, parentdata: NodeData
+        self, nodedata: NodeData, item: ua.AddNodesItem, attributes: ua.NodeAttributes, parentdata: NodeData
     ) -> None:
+        display_name = ua.LocalizedText()
+        if ua.AttributeIds.DisplayName in nodedata.attributes:
+            display_name = attributes.DisplayName
         desc = ua.ReferenceDescription(
             ReferenceTypeId=item.ReferenceTypeId,
             IsForward=True,
