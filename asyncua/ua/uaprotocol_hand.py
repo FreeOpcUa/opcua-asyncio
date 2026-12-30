@@ -164,7 +164,7 @@ class ObjectTypeAttributes(auto.ObjectTypeAttributes):
 
 @dataclass(slots=True)
 class VariableAttributes(auto.VariableAttributes):
-    ArrayDimensions: list[uatypes.UInt32] = None
+    ArrayDimensions: uatypes.Nullable[list[uatypes.UInt32]] = None
     Historizing: uatypes.Boolean = False
     AccessLevel: uatypes.Byte = auto.AccessLevel.CurrentRead.mask
     UserAccessLevel: uatypes.Byte = auto.AccessLevel.CurrentRead.mask

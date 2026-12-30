@@ -15,6 +15,7 @@ from ..ua.ua_binary import header_from_binary, header_to_binary, struct_from_bin
 
 if TYPE_CHECKING:
     from ..crypto.security_policies import CryptographyNone, SecurityPolicy, SecurityPolicyFactory
+    from ..server.internal_server import InternalServer
     from .utils import Buffer
 
 _logger = logging.getLogger("asyncua.uaprotocol")
@@ -266,14 +267,17 @@ class SecureConnection:
         self._allow_prev_token = False
         self._limits = limits
 
-    def set_channel(self, params: Any, request_type: ua.SecurityTokenRequestType, client_nonce: bytes) -> None:
+    def set_channel(
+        self, params: ua.OpenSecureChannelResult, request_type: ua.SecurityTokenRequestType, client_nonce: bytes
+    ) -> None:
         """
         Called on client side when getting secure channel data from server.
         """
+        params.SecurityToken.CreatedAt = datetime.now(UTC)
         if request_type == ua.SecurityTokenRequestType.Issue:
             self.security_token = params.SecurityToken
             self.local_nonce = client_nonce
-            self.remote_nonce = params.ServerNonce
+            self.remote_nonce = self._checked_remote_nonce(params.ServerNonce)
             self.security_policy.make_local_symmetric_key(self.remote_nonce, self.local_nonce)
             self.security_policy.make_remote_symmetric_key(
                 self.local_nonce, self.remote_nonce, self.security_token.RevisedLifetime
@@ -282,17 +286,17 @@ class SecureConnection:
         else:
             self.next_security_token = params.SecurityToken
             self.local_nonce = client_nonce
-            self.remote_nonce = params.ServerNonce
+            self.remote_nonce = self._checked_remote_nonce(params.ServerNonce)
 
         self._allow_prev_token = True
 
-    def open(self, params: Any, server: Any) -> ua.OpenSecureChannelResult:
+    def open(self, params: ua.OpenSecureChannelParameters, server: InternalServer) -> ua.OpenSecureChannelResult:
         """
         Called on server side to open secure channel.
         """
 
         self.local_nonce = ua.utils.create_nonce(self.security_policy.secure_channel_nonce_length)
-        self.remote_nonce = params.ClientNonce
+        self.remote_nonce = self._checked_remote_nonce(params.ClientNonce)
         response = ua.OpenSecureChannelResult()
         response.ServerNonce = self.local_nonce
 
@@ -318,6 +322,12 @@ class SecureConnection:
             response.SecurityToken = self.next_security_token
 
         return response
+
+    def _checked_remote_nonce(self, nonce: bytes | None) -> bytes:
+        expected_length = self.security_policy.secure_channel_nonce_length
+        if expected_length and (nonce is None or len(nonce) != expected_length):
+            raise ua.UaStatusCodeError(ua.StatusCodes.BadNonceInvalid)
+        return nonce or b""
 
     def close(self) -> None:
         self._open = False
@@ -471,8 +481,8 @@ class SecureConnection:
             self._check_sym_header(symmetric_header)
 
         if header.MessageType in (ua.MessageType.SecureMessage, ua.MessageType.SecureOpen, ua.MessageType.SecureClose):
+            pos = body.cur_pos
             try:
-                pos = body.cur_pos
                 chunk = MessageChunk.from_header_and_body(self.security_policy, header, body, use_prev_key=False)
             except InvalidSignature:
                 body.rewind(cur_pos=pos)

@@ -4,26 +4,34 @@ A DataSet (ds) describes the data of pubsub
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import UTC
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from ..common import instantiate_util
+from ..common.events import Event
 from ..common.methods import uamethod
 from ..common.node import Node
+from ..common.utils import Buffer
 from ..pubsub.information_model import PubSubInformationModel
 from ..ua import DataSetMetaDataType, FieldMetaData, LocalizedText, NodeIds, String
 from ..ua.attribute_ids import AttributeIds
 from ..ua.status_codes import StatusCodes
-from ..ua.ua_binary import pack_uatype
+from ..ua.ua_binary import Primitives, pack_uatype, unpack_uatype
 from ..ua.uaerrors import UaError, UaStatusCodeError
 from ..ua.uaprotocol_auto import (
     ConfigurationVersionDataType,
+    ContentFilter,
     DataSetFieldFlags,
+    EventFilter,
     PublishedDataItemsDataType,
     PublishedDataSetDataType,
+    PublishedEventsDataType,
     PublishedVariableDataType,
+    SimpleAttributeOperand,
 )
 from ..ua.uatypes import (
     Boolean,
@@ -46,6 +54,8 @@ from .utils import browse_name, version_time_now
 
 if TYPE_CHECKING:
     from ..server.server import Server
+
+logger = logging.getLogger(__name__)
 
 
 def _get_datatype_or_built_in(datatype: NodeId | VariantType | int) -> tuple[NodeId, Byte]:
@@ -82,7 +92,9 @@ class DataSetField:
             self._meta = meta
 
     @classmethod
-    def CreateScalar(cls, name: String, datatype: NodeId | VariantType | int) -> Self:
+    def CreateScalar(
+        cls, name: String, datatype: NodeId | VariantType | int, max_string_length: int | None = None
+    ) -> Self:
         """
         Creates a scalar Field with datatype and name
         """
@@ -95,10 +107,14 @@ class DataSetField:
             DataType=datatype_nid,
             ValueRank=Int32(-1),
         )
+        if max_string_length is not None:
+            meta.MaxStringLength = UInt32(max_string_length)
         return cls(meta)
 
     @classmethod
-    def CreateArray(cls, name: String, datatype: NodeId | VariantType | int) -> Self:
+    def CreateArray(
+        cls, name: String, datatype: NodeId | VariantType | int, array_dimensions: list[int] | None = None
+    ) -> Self:
         """
         Creates a scalar Field with datatype and name
         """
@@ -111,6 +127,8 @@ class DataSetField:
             DataType=datatype_nid,
             ValueRank=Int32(1),
         )
+        if array_dimensions is not None:
+            meta.ArrayDimensions = [UInt32(dimension) for dimension in array_dimensions]
         return cls(meta)
 
     def set_promoted(self, promoted: bool) -> None:
@@ -135,7 +153,7 @@ class DataSetField:
         return self._meta.Name
 
     @property
-    def ArrayDimensions(self) -> list[UInt32]:
+    def ArrayDimensions(self) -> list[UInt32] | None:
         return self._meta.ArrayDimensions
 
     @property
@@ -164,6 +182,199 @@ class DataSetField:
         if self._meta.BuiltInType != 0:
             return VariantType(self._meta.BuiltInType).name
         return extension_objects_by_datatype[self._meta.DataType].__name__
+
+
+_RAW_FORBIDDEN_BUILTIN_TYPES = frozenset(
+    {
+        int(VariantType.XmlElement),
+        int(VariantType.NodeId),
+        int(VariantType.ExpandedNodeId),
+        int(VariantType.QualifiedName),
+        int(VariantType.LocalizedText),
+        int(VariantType.DataValue),
+        int(VariantType.DiagnosticInfo),
+    }
+)
+
+_RAW_VARIABLE_LENGTH_TYPES = (int(VariantType.String), int(VariantType.ByteString))
+
+_RAW_FIXED_ELEMENT_SIZES = {
+    int(VariantType.Boolean): 1,
+    int(VariantType.SByte): 1,
+    int(VariantType.Byte): 1,
+    int(VariantType.Int16): 2,
+    int(VariantType.UInt16): 2,
+    int(VariantType.Int32): 4,
+    int(VariantType.UInt32): 4,
+    int(VariantType.Int64): 8,
+    int(VariantType.UInt64): 8,
+    int(VariantType.Float): 4,
+    int(VariantType.Double): 8,
+    int(VariantType.DateTime): 8,
+    int(VariantType.Guid): 16,
+}
+
+
+def _raw_default_value(builtin_type: int) -> Any:
+    if builtin_type == int(VariantType.Boolean):
+        return False
+    if builtin_type == int(VariantType.String):
+        return ""
+    if builtin_type == int(VariantType.ByteString):
+        return b""
+    if builtin_type == int(VariantType.DateTime):
+        return DateTime(1601, 1, 1, tzinfo=UTC)
+    if builtin_type == int(VariantType.Guid):
+        return Guid(int=0)
+    return 0
+
+
+def _raw_array_element_count(field: DataSetField) -> int:
+    count = 1
+    for dimension in field.ArrayDimensions or []:
+        count *= int(dimension)
+    return count
+
+
+def _raw_field_violations(field: DataSetField) -> list[str]:
+    builtin = field.BuiltInType
+    rank = field.ValueRank
+    if not builtin:
+        return [f"field {field.Name} has no BuiltInType"]
+    violations = []
+    if builtin in _RAW_FORBIDDEN_BUILTIN_TYPES:
+        violations.append(f"field {field.Name} uses forbidden BuiltInType {VariantType(builtin).name}")
+    if builtin in _RAW_VARIABLE_LENGTH_TYPES and not field.MaxStringLength:
+        violations.append(f"field {field.Name} has no MaxStringLength")
+    if rank != -1 and rank < 1:
+        violations.append(f"field {field.Name} has unsupported ValueRank {rank}")
+    if rank > 0 and not field.ArrayDimensions:
+        violations.append(f"field {field.Name} has no ArrayDimensions")
+    elif any(int(dimension) == 0 for dimension in field.ArrayDimensions or []):
+        violations.append(f"field {field.Name} has an ArrayDimension of 0")
+    return violations
+
+
+def _pack_raw_scalar(builtin_type: int, value: Any, max_string_length: int) -> bytes:
+    packed = pack_uatype(VariantType(builtin_type), value)
+    if builtin_type in _RAW_VARIABLE_LENGTH_TYPES:
+        actual_length = len(packed) - 4
+        if actual_length > max_string_length:
+            raise UaError(f"RawData value needs {actual_length} bytes, exceeding MaxStringLength {max_string_length}")
+        return packed + b"\x00" * (max_string_length - actual_length)
+    return packed
+
+
+def _flatten_raw_values(value: Any) -> list[Any]:
+    if isinstance(value, (list, tuple)):
+        return [element for item in value for element in _flatten_raw_values(item)]
+    return [value]
+
+
+def _pack_raw_field(field: DataSetField, value: DataValue) -> bytes:
+    builtin = field.BuiltInType
+    is_array = field.ValueRank > 0
+    encodable = builtin in _RAW_FIXED_ELEMENT_SIZES or builtin in _RAW_VARIABLE_LENGTH_TYPES
+    if not encodable or (is_array and builtin in _RAW_VARIABLE_LENGTH_TYPES):
+        type_name = VariantType(builtin).name if builtin else str(builtin)
+        raise UaError(f"RawData encoding does not support field {field.Name} of type {type_name}")
+    status = value.StatusCode
+    if status is not None and status.is_bad():
+        if is_array:
+            return b"\x00" * (_raw_array_element_count(field) * _RAW_FIXED_ELEMENT_SIZES[builtin])
+        return _pack_raw_scalar(builtin, _raw_default_value(builtin), int(field.MaxStringLength or 0))
+    variant = value.Value
+    if variant is None:
+        raise UaError(f"RawData field {field.Name} has no value and no Bad status to substitute")
+    if variant.VariantType != VariantType(builtin):
+        raise UaError(f"RawData field {field.Name} expects {VariantType(builtin).name}, got {variant.VariantType.name}")
+    if is_array:
+        expected = _raw_array_element_count(field)
+        elements = _flatten_raw_values(variant.Value)
+        if len(elements) > expected:
+            raise UaError(f"RawData field {field.Name} has {len(elements)} values, exceeding {expected} dimensions")
+        packed = b"".join(_pack_raw_scalar(builtin, element, 0) for element in elements)
+        return packed + b"\x00" * ((expected - len(elements)) * _RAW_FIXED_ELEMENT_SIZES[builtin])
+    if isinstance(variant.Value, (list, tuple)):
+        raise UaError(f"RawData field {field.Name} is a scalar but the value is an array")
+    return _pack_raw_scalar(builtin, variant.Value, int(field.MaxStringLength or 0))
+
+
+def _raw_header_status(values: list[DataValue]) -> StatusCode:
+    bad = 0
+    uncertain = 0
+    for value in values:
+        status = value.StatusCode
+        if status is None:
+            continue
+        if status.is_bad():
+            bad += 1
+        elif status.is_uncertain():
+            uncertain += 1
+    if bad and bad == len(values):
+        return StatusCode(UInt32(StatusCodes.Bad))
+    if bad:
+        return StatusCode(UInt32(StatusCodes.UncertainSubNormal))
+    if uncertain:
+        return StatusCode(UInt32(StatusCodes.Uncertain))
+    return StatusCode(UInt32(StatusCodes.Good))
+
+
+def pack_raw_fields(fields: list[DataSetField], values: list[DataValue]) -> tuple[bytes, StatusCode, bool]:
+    """
+    Encodes DataSet fields as RawData per Part 14 7.2.4.5.11.
+
+    Fields with a Bad status carry the default value of their DataType and the
+    returned header status aggregates the field statuses (Table 34 notes d/e).
+    The boolean reports whether the fields fulfil the RawData metadata
+    requirements; when it is false the payload is empty and the message must not
+    be processed by the subscriber. Raises UaError for values or field types
+    that cannot be encoded without misleading the reader.
+    """
+    status = _raw_header_status(values)
+    violations = [violation for field in fields for violation in _raw_field_violations(field)]
+    if violations:
+        for violation in violations:
+            logger.error("RawData encoding: %s", violation)
+        return b"", status, False
+    if len(fields) != len(values):
+        raise UaError(f"RawData encoding got {len(values)} values for {len(fields)} fields")
+    return b"".join(_pack_raw_field(field, value) for field, value in zip(fields, values)), status, True
+
+
+def unpack_raw_field(field: DataSetField, data: Buffer) -> Any:
+    """
+    Decodes one RawData encoded field per Part 14 7.2.4.5.11, consuming padding.
+    """
+    builtin = field.BuiltInType
+    rank = field.ValueRank
+    if not builtin or builtin in _RAW_FORBIDDEN_BUILTIN_TYPES:
+        raise UaError(f"RawData field {field.Name} has no decodable BuiltInType")
+    if rank > 0:
+        if not field.ArrayDimensions:
+            raise UaError(f"RawData field {field.Name} has no ArrayDimensions")
+        if builtin in _RAW_VARIABLE_LENGTH_TYPES:
+            raise UaError(f"RawData field {field.Name} is an unsupported array type")
+        return [unpack_uatype(VariantType(builtin), data) for _ in range(_raw_array_element_count(field))]
+    if rank != -1:
+        raise UaError(f"RawData field {field.Name} has unsupported ValueRank {rank}")
+    if builtin in _RAW_VARIABLE_LENGTH_TYPES:
+        max_length = int(field.MaxStringLength or 0)
+        if not max_length:
+            raise UaError(f"RawData field {field.Name} has no MaxStringLength")
+        length = Primitives.Int32.unpack(data)
+        if length < 0 or length > max_length:
+            raise UaError(
+                f"RawData field {field.Name} declares length {length}, exceeding MaxStringLength {max_length}"
+            )
+        raw_bytes = data.read(length)
+        data.skip(max_length - length)
+        if builtin == int(VariantType.ByteString):
+            return raw_bytes
+        return raw_bytes.decode("utf-8")
+    # FIXME: Properly we should use field.DataType, due to BuiltInType special cases 2, 4, & 5
+    # in https://reference.opcfoundation.org/Core/Part14/v105/docs/6.2.3.2.4
+    return unpack_uatype(VariantType(builtin), data)
 
 
 class DataSetMeta:
@@ -231,6 +442,19 @@ class DataSetMeta:
         return self._meta
 
 
+def _field_variant(value: DataValue) -> Variant:
+    status = value.StatusCode
+    if status is not None and status.is_bad():
+        return Variant(status, VariantType.StatusCode)
+    if value.Value is None:
+        if status is not None and status.is_uncertain():
+            return Variant(DataValue(None, status), VariantType.DataValue)
+        return Variant(None, VariantType.Null)
+    if status is not None and status.is_uncertain():
+        return Variant(DataValue(value.Value, status), VariantType.DataValue)
+    return value.Value
+
+
 class PubSubDataSource:
     """
     Baseclass for all DataSources
@@ -239,15 +463,15 @@ class PubSubDataSource:
     async def get_variant(self) -> tuple[list[Variant], StatusCode, DateTime]:
         """
         return all variants for a dataset as Variant
+
+        Per-field statuses travel inside the message (Table 34): uncertain
+        fields become a DataValue within the Variant, bad fields carry their
+        StatusCode instead of the value. The header status therefore stays Good.
         """
         dt = DateTime.now(UTC)
         vars = await self.on_get_value()
-        ret = [Variant(None, VariantType.Null) if v.Value is None else v.Value for v in vars]
-        st = StatusCode(UInt32(StatusCodes.Good))
-        for v in vars:
-            if v.StatusCode is not None and not v.StatusCode.is_good():
-                st = v.StatusCode
-        return (ret, st, dt)
+        ret = [_field_variant(value) for value in vars]
+        return (ret, StatusCode(UInt32(StatusCodes.Good)), dt)
 
     async def get_value(self, status: bool, server_timestamp: bool, source_timestamp: bool) -> list[DataValue]:
         """
@@ -268,20 +492,6 @@ class PubSubDataSource:
                 v.SourceTimestamp = None
             ret.append(v)
         return ret
-
-    async def get_raw(self) -> tuple[list[bytes], StatusCode, DateTime]:
-        """
-        returns all values for a dataset as rawbytes
-        """
-        dt = DateTime.now(UTC)
-        vars = await self.on_get_value()
-        ret = [pack_uatype(v.Value.VariantType, v.Value.Value) for v in vars if v.Value is not None]
-
-        st = StatusCode(UInt32(StatusCodes.Good))
-        for v in vars:
-            if v.StatusCode is not None and not v.StatusCode.is_good():
-                st = v.StatusCode
-        return ret, st, dt
 
     async def on_get_value(self) -> list[DataValue]:
         """
@@ -354,6 +564,46 @@ class PubSubDataSourceServer(PubSubDataSource):
         self.data_items.PublishedData.append(published_variable)
 
 
+class PubSubDataSourceEvents(PubSubDataSource):
+    def __init__(self, server: Server, config: PublishedEventsDataType) -> None:
+        super().__init__()
+        self._server = server
+        self._config = config
+        self._subscription: Any | None = None
+        self._events: asyncio.Queue[Event] = asyncio.Queue(maxsize=1024)
+
+    async def start(self) -> None:
+        if self._subscription is not None:
+            return
+        self._subscription = await self._server.create_subscription(100, self, queue_maxsize=1024)
+        event_filter = EventFilter(SelectClauses=self._config.SelectedFields, WhereClause=self._config.Filter)
+        try:
+            await self._subscription.subscribe_events_with_filter(
+                self._config.EventNotifier, event_filter, queuesize=1024
+            )
+        except BaseException:
+            await self._subscription.delete()
+            self._subscription = None
+            raise
+
+    async def event_notification(self, event: Event) -> None:
+        await self._events.put(event)
+
+    async def drain_events(self) -> list[Event]:
+        events: list[Event] = []
+        while not self._events.empty():
+            events.append(self._events.get_nowait())
+        return events
+
+    async def stop(self) -> None:
+        subscription = self._subscription
+        self._subscription = None
+        if subscription is not None:
+            await subscription.delete()
+        while not self._events.empty():
+            self._events.get_nowait()
+
+
 class PublishedDataSet(PubSubInformationModel):
     """
     Defines a PublishedDataSet for use with a custom datasource (Name => Value via dict)
@@ -378,7 +628,9 @@ class PublishedDataSet(PubSubInformationModel):
             self._source = PubSubDataSourceDict(self.dataset)
 
     async def _init_information_model(self, parent: Node, server: Server) -> None:
-        pds_type = server.get_node(NodeIds.PublishedDataItemsType)
+        is_events = isinstance(self._data.DataSetSource, PublishedEventsDataType)
+        source_type_id = NodeIds.PublishedEventsType if is_events else NodeIds.PublishedDataItemsType
+        pds_type = server.get_node(source_type_id)
         instance = await instantiate_util.instantiate(
             parent,
             pds_type,
@@ -398,6 +650,13 @@ class PublishedDataSet(PubSubInformationModel):
             )
         else:
             raise RuntimeError("self._node is not initialized")
+        if is_events:
+            event_source = self._data.DataSetSource
+            if not isinstance(event_source, PublishedEventsDataType):
+                raise RuntimeError("Event DataSet has invalid source settings")
+            await self.set_node_value("0:EventNotifier", event_source.EventNotifier)
+            await self.set_node_value("0:SelectedFields", event_source.SelectedFields)
+            await self.set_node_value("0:Filter", event_source.Filter)
         # @TODO ExtensionFields
         # @TODO fill method
         # await self.set_node_value("0:PublishedData", self._pubdata)
@@ -432,6 +691,73 @@ class PublishedDataSet(PubSubInformationModel):
     async def get_meta(self) -> DataSetMeta:
         # @TODO return node value
         return self.dataset
+
+
+class PublishedEvents(PublishedDataSet):
+    def __init__(self, cfg: PublishedDataSetDataType, server: Server) -> None:
+        if not isinstance(cfg.DataSetSource, PublishedEventsDataType):
+            raise UaError("PublishedEvents requires PublishedEventsDataType as DataSetSource")
+        source = PubSubDataSourceEvents(server, cfg.DataSetSource)
+        super().__init__(cfg, source)
+        self._events_server = server
+
+    @classmethod
+    def CreateEvents(
+        cls,
+        name: String,
+        server: Server,
+        event_notifier: NodeId,
+        selected_fields: list[SimpleAttributeOperand],
+        event_filter: ContentFilter | None = None,
+    ) -> Self:
+        if not selected_fields:
+            raise UaError("PublishedEvents requires at least one selected field")
+        field_names = [Event.select_clause_name(item) for item in selected_fields]
+        if len(field_names) != len(set(field_names)):
+            raise UaError("PublishedEvents selected field names must be unique")
+        meta_fields = [
+            FieldMetaData(
+                Name=field_name,
+                FieldFlags=DataSetFieldFlags(0),
+                BuiltInType=Byte(VariantType.Variant),
+                DataType=NodeId(Int32(VariantType.Variant)),
+                ValueRank=Int32(-2),
+            )
+            for field_name in field_names
+        ]
+        metadata = DataSetMetaDataType(
+            Name=name,
+            Fields=meta_fields,
+            DataSetClassId=uuid.uuid4(),
+            ConfigurationVersion=ConfigurationVersionDataType(
+                MajorVersion=version_time_now(), MinorVersion=version_time_now()
+            ),
+        )
+        source = PublishedEventsDataType(
+            EventNotifier=event_notifier,
+            SelectedFields=selected_fields,
+            Filter=event_filter or ContentFilter(),
+        )
+        return cls(PublishedDataSetDataType(Name=name, DataSetMetaData=metadata, DataSetSource=source), server)
+
+    async def start(self) -> None:
+        source = self.get_source()
+        if not isinstance(source, PubSubDataSourceEvents):
+            raise RuntimeError("PublishedEvents source is not initialized")
+        if not self.dataset._meta.Namespaces:
+            self.dataset._meta.Namespaces = await self._events_server.get_namespace_array()
+        await source.start()
+
+    async def stop(self) -> None:
+        source = self.get_source()
+        if isinstance(source, PubSubDataSourceEvents):
+            await source.stop()
+
+    async def drain_events(self) -> list[Event]:
+        source = self.get_source()
+        if not isinstance(source, PubSubDataSourceEvents):
+            raise RuntimeError("PublishedEvents source is not initialized")
+        return await source.drain_events()
 
 
 @dataclass
@@ -485,7 +811,9 @@ class PublishedDataItems(PubSubInformationModel):
         self._server = server
 
     async def _init_information_model(self, parent: Node, server: Server) -> None:
-        pds_type = server.get_node(NodeIds.PublishedDataItemsType)
+        is_events = isinstance(self._data.DataSetSource, PublishedEventsDataType)
+        source_type_id = NodeIds.PublishedEventsType if is_events else NodeIds.PublishedDataItemsType
+        pds_type = server.get_node(source_type_id)
         instance = await instantiate_util.instantiate(
             parent,
             pds_type,
@@ -506,6 +834,13 @@ class PublishedDataItems(PubSubInformationModel):
             )
         else:
             raise RuntimeError("self._node is not initialized")
+        if is_events:
+            event_source = self._data.DataSetSource
+            if not isinstance(event_source, PublishedEventsDataType):
+                raise RuntimeError("Event DataSet has invalid source settings")
+            await self.set_node_value("0:EventNotifier", event_source.EventNotifier)
+            await self.set_node_value("0:SelectedFields", event_source.SelectedFields)
+            await self.set_node_value("0:Filter", event_source.Filter)
         # @TODO ExtensionFields
         # @TODO fill method
         await self.set_node_value(

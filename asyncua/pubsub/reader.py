@@ -4,7 +4,6 @@ unimplemented:
     DSReader:
         - 6.2.8.4 DataSetMetaData
         - implement messageSettings
-        - timeouthandling
         - inital value handling
         - DeltaRaw
         - enabled disabled of dataset and callback
@@ -26,10 +25,16 @@ from ..common.node import Node
 from ..common.utils import Buffer
 from ..ua.node_ids import NodeIds
 from ..ua.object_ids import ObjectIds
-from ..ua.ua_binary import unpack_uatype
-from ..ua.uaerrors import UaError
 from ..ua.uaprotocol_auto import (
+    BrokerDataSetReaderTransportDataType,
+    BrokerTransportQualityOfService,
+    DataSetFieldContentMask,
+    DataSetFieldFlags,
     DataSetReaderDataType,
+    FieldMetaData,
+    JsonDataSetMessageContentMask,
+    JsonDataSetReaderMessageDataType,
+    JsonNetworkMessageContentMask,
     PubSubState,
     ReaderGroupDataType,
     SubscribedDataSetMirrorDataType,
@@ -49,8 +54,9 @@ from ..ua.uatypes import (
     Variant,
     VariantType,
 )
-from .dataset import DataSetMeta, DataSetValue
+from .dataset import DataSetField, DataSetMeta, DataSetValue, unpack_raw_field
 from .information_model import PubSubInformationModel
+from .json_message import JsonDataSetMsg, JsonMetaDataMsg, JsonNetworkMsg, decode_payload, decode_promoted_field
 from .protocols import SubscribedDataSet
 from .subscribed_dataset import (
     SubscribedDataSetMirror,
@@ -60,6 +66,7 @@ from .uadp import (
     UadpDataSetDataValue,
     UadpDataSetDeltaDataValue,
     UadpDataSetDeltaVariant,
+    UadpDataSetKeepAlive,
     UadpDataSetMessage,
     UadpDataSetMessageHeader,
     UadpDataSetRaw,
@@ -81,6 +88,22 @@ def status_to_status_code(status: UInt16 | None) -> StatusCode:
 
 def datavalue_from_variant(v: Variant, header: UadpDataSetMessageHeader) -> DataValue:
     """Upgrade a Variant-encoded field of a Data Key Frame to DataValue for our callback."""
+    if v.VariantType == VariantType.StatusCode and isinstance(v.Value, StatusCode):
+        return DataValue(
+            None,
+            v.Value,
+            SourceTimestamp=None,
+            ServerTimestamp=header.Timestamp,
+            SourcePicoseconds=None,
+            ServerPicoseconds=header.PicoSeconds,
+        )
+    if v.VariantType == VariantType.DataValue and isinstance(v.Value, DataValue):
+        embedded = v.Value
+        if embedded.ServerTimestamp is None:
+            embedded.ServerTimestamp = header.Timestamp
+        if embedded.ServerPicoseconds is None:
+            embedded.ServerPicoseconds = header.PicoSeconds
+        return embedded
     return DataValue(
         v,
         status_to_status_code(header.Status),
@@ -116,6 +139,55 @@ class DataSetReader(PubSubInformationModel):
             if callable(get_subscribed_dataset):
                 self._cfg.SubscribedDataSet = get_subscribed_dataset()
         self._task: asyncio.Task[None] | None = None
+        self.timeout_ev: asyncio.Event | None = None
+
+    @classmethod
+    def new_json(
+        cls,
+        publisher_id: Variant,
+        dataset_writer_id: UInt16,
+        meta: DataSetMeta | None = None,
+        name: str | None = None,
+        enabled: bool | None = True,
+        subscribed: SubscribedDataSet | None = None,
+        *,
+        writer_group_id: UInt16 = UInt16(0),
+        network_mask: JsonNetworkMessageContentMask | None = None,
+        message_mask: JsonDataSetMessageContentMask | None = None,
+        field_mask: DataSetFieldContentMask | None = None,
+        queue_name: String | None = None,
+        metadata_queue_name: String | None = None,
+        qos: BrokerTransportQualityOfService = BrokerTransportQualityOfService.AtLeastOnce,
+    ) -> Self:
+        """
+        Create a DataSetReader for JSON
+        publisher_id: PublisherId of the publisher as Variant, the publisher id of JSON messages is a string
+        dataset_writer_id: DataSetWriterId to read, 0 is a wildcard
+        field_mask: DataSetFieldContentMask of the published fields, e.g. to decode DataValue wrappers
+        queue_name: MQTT topic filter of the data messages, default is all data topics of the publisher
+        metadata_queue_name: MQTT topic filter of the metadata messages
+        """
+        o = cls.new(publisher_id, writer_group_id, dataset_writer_id, meta, name, enabled, subscribed)
+        if field_mask is not None:
+            o._cfg.DataSetFieldContentMask = field_mask
+        if network_mask is None:
+            network_mask = (
+                JsonNetworkMessageContentMask.NetworkMessageHeader
+                | JsonNetworkMessageContentMask.DataSetMessageHeader
+                | JsonNetworkMessageContentMask.PublisherId
+                | JsonNetworkMessageContentMask.WriterGroupName
+            )
+        o._cfg.MessageSettings = JsonDataSetReaderMessageDataType(
+            NetworkMessageContentMask=network_mask,
+            DataSetMessageContentMask=message_mask if message_mask is not None else JsonDataSetMessageContentMask(0),
+        )
+        # §7.3.4.5: NotSpecified inherits the connection default QoS
+        o._cfg.TransportSettings = BrokerDataSetReaderTransportDataType(
+            QueueName=queue_name,
+            MetaDataQueueName=metadata_queue_name,
+            RequestedDeliveryGuarantee=qos,
+        )
+        return o
 
     @classmethod
     def new(
@@ -152,6 +224,13 @@ class DataSetReader(PubSubInformationModel):
         self._cfg.DataSetMetaData = meta._meta
 
     async def handle_dataset(self, ds: UadpDataSetMessage) -> None:
+        if self.timeout_ev is not None:
+            self.timeout_ev.set()
+        if isinstance(ds, UadpDataSetKeepAlive):
+            return
+        if not ds.Header.Valid:
+            logger.debug("DataSet %s: skipping a DataSetMessage marked as not valid", self._cfg.Name)
+            return
         if isinstance(ds, UadpDataSetDataValue):
             fields = [DataSetValue(m.Name, d, m) for d, m in zip(ds.Data, self._meta._fields)]
         elif isinstance(ds, UadpDataSetDeltaDataValue):
@@ -180,28 +259,93 @@ class DataSetReader(PubSubInformationModel):
         else:
             logger.warning("DataSet %s: got Message without a SubscribedDataSet Handler", self._cfg.Name)
 
+    def _publisher_matches(self, publisher_id: str | None) -> bool:
+        wanted = self._cfg.PublisherId
+        if publisher_id is None or wanted is None or wanted.Value is None:
+            return True
+        return str(wanted.Value) == publisher_id
+
+    def _writer_matches(self, writer_id: int | None) -> bool:
+        return writer_id is None or self._cfg.DataSetWriterId in (0, writer_id)
+
+    async def handle_json_message(self, msg: JsonNetworkMsg) -> bool:
+        """Handles a JSON NetworkMessage, returns True if a DataSetMessage was delivered to this reader"""
+        if not self._cfg.Enabled or not self._publisher_matches(msg.PublisherId):
+            return False
+        delivered = False
+        for ds in msg.Messages:
+            if not self._publisher_matches(ds.PublisherId) or not self._writer_matches(ds.DataSetWriterId):
+                continue
+            if self.timeout_ev is not None:
+                self.timeout_ev.set()
+            if ds.RawPayload is None:
+                continue
+            await self.handle_json_dataset(ds, msg.promoted_fields)
+            delivered = True
+        return delivered
+
+    async def handle_json_dataset(self, ds: JsonDataSetMsg, promoted_fields: dict[str, str] | None = None) -> None:
+        if ds.RawPayload is None:
+            return
+        namespaces = tuple(self._meta._meta.Namespaces)
+        values = decode_payload(
+            ds.RawPayload,
+            self._meta._meta.Fields,
+            self._json_mask,
+            namespaces,
+            self._cfg.DataSetFieldContentMask,
+        )
+        metadata_fields = {str(field.Name): field for field in self._meta._meta.Fields if field.Name is not None}
+        for name, encoded in (promoted_fields or {}).items():
+            metadata_field = metadata_fields.get(name)
+            if metadata_field is not None and DataSetFieldFlags.PromotedField in metadata_field.FieldFlags:
+                values[name] = decode_promoted_field(encoded, metadata_field, namespaces)
+        fields = []
+        for name, value in values.items():
+            meta_field = self._meta.get_field(name) or DataSetField(FieldMetaData(Name=name))
+            if value.ServerTimestamp is None and ds.Timestamp is not None:
+                value.ServerTimestamp = ds.Timestamp
+            fields.append(DataSetValue(name, value, meta_field))
+        if self._subscribed:
+            await self._subscribed.on_dataset_received(self._meta, fields)
+        else:
+            logger.warning("DataSet %s: got Message without a SubscribedDataSet Handler", self._cfg.Name)
+
+    async def handle_json_metadata(self, msg: JsonMetaDataMsg) -> None:
+        if not self._publisher_matches(msg.PublisherId) or not self._writer_matches(msg.DataSetWriterId):
+            return
+        await self.set_meta_data(DataSetMeta(msg.MetaData))
+
+    @property
+    def _json_mask(self) -> JsonDataSetMessageContentMask | None:
+        settings = self._cfg.MessageSettings
+        if isinstance(settings, JsonDataSetReaderMessageDataType):
+            return settings.DataSetMessageContentMask
+        return None
+
+    @property
+    def _json_network_mask(self) -> JsonNetworkMessageContentMask | None:
+        settings = self._cfg.MessageSettings
+        if isinstance(settings, JsonDataSetReaderMessageDataType):
+            return settings.NetworkMessageContentMask
+        return None
+
     def _datavalues_from_raw(self, data: UadpDataSetRaw, header: UadpDataSetMessageHeader) -> list[DataValue]:
         """Converts Raw dataset to DataValue"""
         buf = Buffer(data.Data)
         values = []
         for field in self._meta._fields:
-            vt = field.BuiltInType
-            if vt:
-                # FIXME: Properly we should use field.DataType, due to BuiltInType special cases 2, 4, & 5
-                # in https://reference.opcfoundation.org/Core/Part14/v105/docs/6.2.3.2.4
-                v = unpack_uatype(VariantType(vt), buf)
-                values.append(
-                    DataValue(
-                        Variant(v, VariantType(vt)),
-                        status_to_status_code(header.Status),
-                        SourceTimestamp=None,
-                        ServerTimestamp=header.Timestamp,
-                        SourcePicoseconds=None,
-                        ServerPicoseconds=header.PicoSeconds,
-                    )
+            v = unpack_raw_field(field, buf)
+            values.append(
+                DataValue(
+                    Variant(v, VariantType(field.BuiltInType)),
+                    status_to_status_code(header.Status),
+                    SourceTimestamp=None,
+                    ServerTimestamp=header.Timestamp,
+                    SourcePicoseconds=None,
+                    ServerPicoseconds=header.PicoSeconds,
                 )
-            else:
-                raise UaError(f"Unimplemented field found in decoding {field}")
+            )
         return values
 
     async def _timeout_task(self) -> None:
@@ -209,17 +353,28 @@ class DataSetReader(PubSubInformationModel):
         # Check if timeouted
         if self._subscribed:
             await self._subscribed.on_state_change(self._meta, PubSubState.Operational)
+        timed_out = False
         while 1:
-            if self._cfg.MessageReceiveTimeout == 0:
+            if self._cfg.MessageReceiveTimeout == 0 or self.timeout_ev is None:
                 await asyncio.sleep(0.1)
             else:
                 try:
-                    await asyncio.wait_for(self.timeout_ev.wait(), self._cfg.MessageReceiveTimeout * 1000)
+                    await asyncio.wait_for(self.timeout_ev.wait(), self._cfg.MessageReceiveTimeout / 1000)
+                    self.timeout_ev.clear()
                 except TimeoutError:
-                    logger.warning("%s: Timed out", self._cfg.Name)
-                    await self._set_state(PubSubState.Error)
-                    if self._subscribed:
-                        await self._subscribed.on_state_change(self._meta, PubSubState.Error)
+                    if not timed_out:
+                        timed_out = True
+                        logger.warning("%s: Timed out", self._cfg.Name)
+                        await self._set_state(PubSubState.Error)
+                        if self._subscribed:
+                            await self._subscribed.on_state_change(self._meta, PubSubState.Error)
+                else:
+                    if timed_out:
+                        timed_out = False
+                        logger.info("%s: recovered from message timeout", self._cfg.Name)
+                        await self._set_state(PubSubState.Operational)
+                        if self._subscribed:
+                            await self._subscribed.on_state_change(self._meta, PubSubState.Operational)
 
     async def start(self) -> None:
         self.timeout_ev = asyncio.Event()
@@ -378,12 +533,24 @@ class ReaderGroup(PubSubInformationModel):
                         if reader._cfg.DataSetWriterId != 0:
                             for i, ds_w_id in enumerate(ds_writer_ids):
                                 if ds_w_id == reader._cfg.DataSetWriterId:
-                                    await reader.handle_dataset(msg.Payload[i])
                                     found_reader = True
+                                    try:
+                                        await reader.handle_dataset(msg.Payload[i])
+                                    except Exception:
+                                        logger.exception(
+                                            "DataSetReader %s failed to handle a DataSetMessage",
+                                            reader._cfg.Name,
+                                        )
                         else:
                             for i, _ in enumerate(ds_writer_ids):
-                                await reader.handle_dataset(msg.Payload[i])
                                 found_reader = True
+                                try:
+                                    await reader.handle_dataset(msg.Payload[i])
+                                except Exception:
+                                    logger.exception(
+                                        "DataSetReader %s failed to handle a DataSetMessage",
+                                        reader._cfg.Name,
+                                    )
         if not found_reader:
             logger.info("Got Message with no matching reader: %s %s!", msg.Header.PublisherId, msg)
 

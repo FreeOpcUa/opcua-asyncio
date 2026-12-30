@@ -24,11 +24,13 @@ class UaStatusCodeError(UaError):
     # When instanciating UaStatusCodeError with given code, we will return the
     # appropriate subclass if it exists. See __new__.
     _subclasses: ClassVar[dict[object, type["UaStatusCodeError"]]] = {}
+    code: int
 
     @classmethod
     def __init_subclass__(cls) -> None:
-        # Inplace modification of _subclasses
-        cls._subclasses[cls.code] = cls
+        code = getattr(cls, "code", None)
+        if isinstance(code, int):
+            cls._subclasses[code] = cls
 
     def __new__(cls, *args: Any) -> "UaStatusCodeError":
         """
@@ -54,6 +56,8 @@ class UaStatusCodeError(UaError):
         if code is None:
             if type(self) is UaStatusCodeError:
                 raise TypeError("UaStatusCodeError(code) cannot be instantiated without a status code.")
+        elif not hasattr(self, "code"):
+            self.code = code
         UaError.__init__(self, code)
 
     def __str__(self) -> str:
@@ -61,13 +65,6 @@ class UaStatusCodeError(UaError):
         import asyncua.ua.status_codes as status_codes
 
         return "{1}({0})".format(*status_codes.get_name_and_doc(self.code))
-
-    @property
-    def code(self) -> int:
-        """
-        The code of the status error.
-        """
-        return self.args[0]
 
 
 class UaStatusCodeErrors(UaStatusCodeError):
@@ -80,7 +77,12 @@ class UaStatusCodeErrors(UaStatusCodeError):
         """
         :param codes: The codes of the results.
         """
+        # import here to avoid circular import problems
+        from asyncua.ua.uatypes import StatusCode
+
         self.codes = codes
+        if codes:
+            self.code = next((code for code in codes if not StatusCode(code).is_good()), codes[0])
 
     def __str__(self) -> str:
         # import here to avoid circular import problems
@@ -89,16 +91,6 @@ class UaStatusCodeErrors(UaStatusCodeError):
         return "[{0}]".format(
             ", ".join(["{1}({0})".format(*status_codes.get_name_and_doc(code)) for code in self.codes])
         )
-
-    @property
-    def code(self) -> int:
-        """
-        The first code that is not good.
-        """
-        # import here to avoid circular import problems
-        from asyncua.ua.uatypes import StatusCode
-
-        return next((code for code in self.codes if not StatusCode(code).is_good()), self.codes[0])
 
 
 class UaStringParsingError(UaError):

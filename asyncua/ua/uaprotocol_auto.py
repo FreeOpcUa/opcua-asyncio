@@ -1,7 +1,7 @@
 from __future__ import annotations
 """
 Autogenerate code from xml spec
-Date:2026-12-04 11:50:26.811655+00:00
+Date:2026-12-20 15:01:14.399140+00:00
 """
 
 from datetime import datetime, timezone
@@ -2786,7 +2786,7 @@ class FieldMetaData:
     BuiltInType: 'ua.Byte' = 0
     DataType: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     ValueRank: 'ua.Int32' = 0
-    ArrayDimensions: 'list[ua.UInt32]' = field(default_factory=list)
+    ArrayDimensions: 'ua.Nullable[list[ua.UInt32]]' = field(default_factory=list)
     MaxStringLength: 'ua.UInt32' = 0
     DataSetFieldId: 'ua.Guid' = Guid(int=0)
     Properties: 'list[ua.KeyValuePair]' = field(default_factory=list)
@@ -4277,7 +4277,7 @@ class StructureField:
     Description: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
     DataType: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     ValueRank: 'ua.Int32' = 0
-    ArrayDimensions: 'list[ua.UInt32]' = field(default_factory=list)
+    ArrayDimensions: 'ua.Nullable[list[ua.UInt32]]' = field(default_factory=list)
     MaxStringLength: 'ua.UInt32' = 0
     IsOptional: 'ua.Boolean' = True
 
@@ -4347,7 +4347,7 @@ class Argument:
     Name: 'ua.Nullable[ua.String]' = None
     DataType: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     ValueRank: 'ua.Int32' = 0
-    ArrayDimensions: 'list[ua.UInt32]' = field(default_factory=list)
+    ArrayDimensions: 'ua.Nullable[list[ua.UInt32]]' = field(default_factory=list)
     Description: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
 
 
@@ -6410,7 +6410,7 @@ class VariableAttributes(NodeAttributes):
     Value: 'ua.Variant' = field(default_factory=lambda: Variant())
     DataType: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     ValueRank: 'ua.Int32' = 0
-    ArrayDimensions: 'list[ua.UInt32]' = field(default_factory=list)
+    ArrayDimensions: 'ua.Nullable[list[ua.UInt32]]' = field(default_factory=list)
     AccessLevel: 'ua.Byte' = 0
     UserAccessLevel: 'ua.Byte' = 0
     MinimumSamplingInterval: 'ua.Duration' = 0
@@ -6515,7 +6515,7 @@ class VariableTypeAttributes(NodeAttributes):
     Value: 'ua.Variant' = field(default_factory=lambda: Variant())
     DataType: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     ValueRank: 'ua.Int32' = 0
-    ArrayDimensions: 'list[ua.UInt32]' = field(default_factory=list)
+    ArrayDimensions: 'ua.Nullable[list[ua.UInt32]]' = field(default_factory=list)
     IsAbstract: 'ua.Boolean' = True
 
 

@@ -14,6 +14,7 @@ import typing
 import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import Field, fields, is_dataclass
+from datetime import datetime
 from enum import Enum, IntFlag
 from io import BytesIO
 from types import UnionType
@@ -78,7 +79,7 @@ def unset_bit(data: int, offset: int) -> int:
 
 class _DateTime:
     @staticmethod
-    def pack(dt: Any) -> bytes:
+    def pack(dt: datetime) -> bytes:
         epch = ua.datetime_to_win_epoch(dt)
         return Primitives.Int64.pack(epch)
 
@@ -603,7 +604,7 @@ _set_nodeid_namespace_index = ua.NodeId.__dict__["NamespaceIndex"].__set__
 _set_nodeid_type = ua.NodeId.__dict__["NodeIdType"].__set__
 
 
-def _nodeid_without_checks(identifier: Any, nidx: int, nidtype: ua.NodeIdType) -> ua.NodeId:
+def _nodeid_without_checks(identifier: int | str | bytes | uuid.UUID, nidx: int, nidtype: ua.NodeIdType) -> ua.NodeId:
     nodeid = ua.NodeId.__new__(ua.NodeId)
     _set_nodeid_identifier(nodeid, identifier)
     _set_nodeid_namespace_index(nodeid, nidx)
@@ -823,6 +824,14 @@ def _encoding_for_class_via_mro(cls: type) -> Any:
     raise KeyError(f"No registered encoding for class {cls}")
 
 
+@functools.cache
+def _encoding_id(cls: type) -> ua.NodeId:
+    type_id = ua.typeid_by_extension_objects.get(cls)
+    if type_id is None:
+        type_id = _encoding_for_class_via_mro(cls)
+    return type_id
+
+
 def extensionobject_to_binary(obj: Any) -> bytes:
     """
     Convert Python object to binary-coded ExtensionObject.
@@ -836,9 +845,7 @@ def extensionobject_to_binary(obj: Any) -> bytes:
         encoding = 0
         body = None
     else:
-        type_id = ua.typeid_by_extension_objects.get(obj.__class__)
-        if type_id is None:
-            type_id = _encoding_for_class_via_mro(obj.__class__)
+        type_id = _encoding_id(obj.__class__)
         encoding = 0x01
         body = struct_to_binary(obj)
     packet = [
@@ -1041,7 +1048,9 @@ def header_from_binary(data: Buffer | IO[bytes]) -> ua.Header:
     return hdr
 
 
-def uatcp_to_binary(message_type: ua.MessageType, message: Any) -> bytes:
+def uatcp_to_binary(
+    message_type: ua.MessageType, message: ua.Hello | ua.ReverseHello | ua.Acknowledge | ua.ErrorMessage
+) -> bytes:
     """
     Convert OPC UA TCP message (see OPC UA specs Part 6, 7.1) to binary.
     The only supported types are Hello, Acknowledge and ErrorMessage
@@ -1050,3 +1059,19 @@ def uatcp_to_binary(message_type: ua.MessageType, message: Any) -> bytes:
     binmsg = struct_to_binary(message)
     header.body_size = len(binmsg)
     return header_to_binary(header) + binmsg
+
+
+def clear_type_caches() -> None:
+    """Drop the cached serializers so that replaced classes can be freed."""
+    for cached in (
+        resolve_uatype,
+        create_dataclass_serializer,
+        create_enum_serializer,
+        create_type_serializer,
+        create_list_serializer,
+        _create_list_deserializer,
+        _create_type_deserializer,
+        _create_dataclass_deserializer,
+        _encoding_id,
+    ):
+        cached.cache_clear()

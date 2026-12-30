@@ -8,10 +8,10 @@ from __future__ import annotations
 import base64
 import logging
 import uuid
-from dataclasses import fields, is_dataclass
+from dataclasses import fields, is_dataclass, replace
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar, get_type_hints
+from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar, get_type_hints
 
 import asyncua
 from asyncua import ua
@@ -21,7 +21,7 @@ from asyncua.common.structures104 import (
     load_enum_xml_import,
 )
 from asyncua.common.utils import Buffer
-from asyncua.ua.ua_binary import struct_from_binary
+from asyncua.ua.ua_binary import Primitives, struct_from_binary
 from asyncua.ua.uatypes import (
     type_from_list,
     type_from_optional,
@@ -43,6 +43,9 @@ _logger = logging.getLogger(__name__)
 
 _NsT = TypeVar("_NsT", ua.NodeId, ua.QualifiedName)
 _T = TypeVar("_T")
+
+
+RefSpecKey: TypeAlias = tuple[ua.NodeId, ua.NodeId, ua.NodeId]
 
 
 def _require(value: object, expected: type[_T]) -> _T:
@@ -73,6 +76,7 @@ class XmlImporter:
         self.aliases: dict[str, ua.NodeId] = {}
         self._unmigrated_aliases: dict[str, str] = {}  # dict[name, nodeId string]
         self.refs: list[ua.AddReferencesItem] = []
+        self._binary_encodings: set[ua.NodeId] = set()
         self.strict_mode = strict_mode
         self.auto_load_definitions = auto_load_definitions
 
@@ -132,10 +136,10 @@ class XmlImporter:
             return
         server_model_list = await self._get_existing_model_in_namespace()
         for model in server_model_list:
-            for req_model in req_models:
+            for req_model in req_models[:]:
                 if (
                     model["ModelUri"] == req_model["ModelUri"]
-                    and model["PublicationDate"] >= req_model["PublicationDate"]
+                    and model["PublicationDate"] >= req_model.get("PublicationDate", "")
                 ):
                     if "Version" in model and "Version" in req_model:
                         if _parse_version(model["Version"]) >= _parse_version(req_model["Version"]):
@@ -147,8 +151,8 @@ class XmlImporter:
                 _logger.warning(
                     "Model is missing: %s - Version: %s - PublicationDate: %s or newer",
                     missing_model["ModelUri"],
-                    missing_model["Version"],
-                    missing_model["PublicationDate"],
+                    missing_model.get("Version"),
+                    missing_model.get("PublicationDate"),
                 )
             raise ValueError("Server doesn't satisfy required XML-Models. Import them first!")
         return
@@ -203,6 +207,11 @@ class XmlImporter:
         self.refs = []
         dnodes = self.parser.get_node_datas()
         dnodes = self.make_objects(dnodes)
+        self._binary_encodings = {
+            _require(nd.nodeid, ua.NodeId)
+            for nd in dnodes
+            if _require(nd.browsename, ua.QualifiedName).Name == "Default Binary"
+        }
         self._add_missing_parents(dnodes)
         nodes_parsed = self._sort_nodes(dnodes)
         nodes = []
@@ -242,7 +251,6 @@ class XmlImporter:
         }
         dangling_refs_to_missing_nodes = set(new_nodes)
 
-        RefSpecKey = tuple[ua.NodeId, ua.NodeId, ua.NodeId]  # (source_node_id, target_node_id, ref_type_id)
         node_reference_map: dict[RefSpecKey, ua.ReferenceDescription] = {}
 
         for new_node_id in new_nodes:
@@ -374,29 +382,29 @@ class XmlImporter:
         # These nodes will be added to the local server namespace.
         if obj.NamespaceIndex > 1 and obj.NamespaceIndex not in self.namespaces:
             raise UaError(f"Namespace index '{obj.NamespaceIndex}' referenced by '{obj}' is not defined in xml")
-        if isinstance(obj, ua.NodeId):
-            if obj.NamespaceIndex in self.namespaces:
-                obj = ua.NodeId(
-                    Identifier=obj.Identifier,
-                    NamespaceIndex=self.namespaces[obj.NamespaceIndex],
-                    NodeIdType=obj.NodeIdType,
-                )
-        if isinstance(obj, ua.QualifiedName):
-            if obj.NamespaceIndex in self.namespaces:
-                obj = ua.QualifiedName(Name=obj.Name, NamespaceIndex=self.namespaces[obj.NamespaceIndex])
-        return obj
+        if obj.NamespaceIndex not in self.namespaces:
+            return obj
+        return replace(obj, NamespaceIndex=self.namespaces[obj.NamespaceIndex])
+
+    def _migrate_value_ns(self, value: _NsT) -> _NsT:
+        """
+        Migrate the namespace index of a variable value, keeping an index that is not defined in the xml
+        """
+        if value.NamespaceIndex not in self.namespaces:
+            return value
+        return self._migrate_ns(value)
 
     def _get_add_node_item(self, obj: NodeData, no_namespace_migration: bool = False) -> ua.AddNodesItem:
         node = ua.AddNodesItem()
         node.NodeClass = getattr(ua.NodeClass, _require(obj.nodetype, str)[2:])
         if no_namespace_migration:
-            node.RequestedNewNodeId = obj.nodeid
-            node.BrowseName = obj.browsename
+            node.RequestedNewNodeId = _require(obj.nodeid, ua.NodeId)
+            node.BrowseName = _require(obj.browsename, ua.QualifiedName)
             if obj.parent and obj.parentlink:
-                node.ParentNodeId = obj.parent
-                node.ReferenceTypeId = obj.parentlink
+                node.ParentNodeId = _require(obj.parent, ua.NodeId)
+                node.ReferenceTypeId = _require(obj.parentlink, ua.NodeId)
             if obj.typedef:
-                node.TypeDefinition = obj.typedef
+                node.TypeDefinition = _require(obj.typedef, ua.NodeId)
         else:
             node.RequestedNewNodeId = self._migrate_ns(_require(obj.nodeid, ua.NodeId))
             node.BrowseName = self._migrate_ns(_require(obj.browsename, ua.QualifiedName))
@@ -445,7 +453,7 @@ class XmlImporter:
         if (
             obj.displayname != "Default Binary"
             and obj.displayname != "Default XML"
-            and obj.displayname != "Default Json"
+            and obj.displayname != "Default JSON"
         ):
             res[0].StatusCode.check()
         return res[0].AddedNodeId
@@ -470,7 +478,7 @@ class XmlImporter:
             attrs.Description = ua.LocalizedText(obj.desc)
         attrs.DisplayName = ua.LocalizedText(obj.displayname)
         if obj.datatype is not None:
-            attrs.DataType = obj.datatype
+            attrs.DataType = _require(obj.datatype, ua.NodeId)
         if obj.value is not None:
             attrs.Value = await self._add_variable_value(
                 obj,
@@ -613,7 +621,8 @@ class XmlImporter:
                     # sub_atttype = self._get_val_type(atttype, attname2)
                     self._set_attr(sub_atttype, subargs, attname2, v2)
             subargs.pop("Encoding", None)
-            fargs[attname] = atttype(**subargs)  # type: ignore[operator]
+            attval = atttype(**subargs)  # type: ignore[operator]
+            fargs[attname] = self._migrate_value_ns(attval) if isinstance(attval, ua.QualifiedName) else attval
         else:
             raise RuntimeError(f"Could not handle type {atttype} of type {type(atttype)}")
 
@@ -633,15 +642,19 @@ class XmlImporter:
             return ua.Variant([uuid.UUID(guid) for guid in obj.value], getattr(ua.VariantType, valuetype[6:]))
         if valuetype.startswith("ListOf"):
             vtype = valuetype[6:]
-            if hasattr(ua.ua_binary.Primitives, vtype):
+            if hasattr(Primitives, vtype):
                 return ua.Variant(obj.value, getattr(ua.VariantType, vtype))
             if vtype == "LocalizedText":
                 return ua.Variant.from_python(
                     [ua.LocalizedText(Text=item["Text"], Locale=item["Locale"]) for item in obj.value]
                 )
             if vtype == "NodeId":
-                return ua.Variant([ua.NodeId.from_string(v) for v in obj.value], ua.VariantType.NodeId)
-            if vtype in ["ExpandedNodeId", "QualifiedName", "XmlElement", "StatusCode"]:
+                return ua.Variant(
+                    [self._migrate_value_ns(ua.NodeId.from_string(v)) for v in obj.value], ua.VariantType.NodeId
+                )
+            if vtype in ["ExpandedNodeId", "QualifiedName"]:
+                return ua.Variant.from_python([self._migrate_value_ns(v) for v in obj.value])
+            if vtype in ["XmlElement", "StatusCode"]:
                 return ua.Variant.from_python(obj.value)
             return ua.Variant.from_python([getattr(ua, vtype)(v) for v in obj.value])
         if valuetype == "ExtensionObject":
@@ -655,7 +668,9 @@ class XmlImporter:
             ltext = ua.LocalizedText(**dict(obj.value))
             return ua.Variant(ltext, ua.VariantType.LocalizedText)
         if valuetype == "NodeId":
-            return ua.Variant.nodeid(ua.NodeId.from_string(obj.value))
+            return ua.Variant.nodeid(self._migrate_value_ns(ua.NodeId.from_string(obj.value)))
+        if valuetype in ["ExpandedNodeId", "QualifiedName"]:
+            return ua.Variant.from_python(self._migrate_value_ns(obj.value))
         return ua.Variant(obj.value, getattr(ua.VariantType, valuetype))
 
     async def add_variable_type(self, obj: NodeData, no_namespace_migration: bool = False) -> ua.NodeId:
@@ -665,7 +680,7 @@ class XmlImporter:
             attrs.Description = ua.LocalizedText(obj.desc)
         attrs.DisplayName = ua.LocalizedText(obj.displayname)
         if obj.datatype is not None:
-            attrs.DataType = obj.datatype
+            attrs.DataType = _require(obj.datatype, ua.NodeId)
         if obj.value:
             attrs.Value = await self._add_variable_value(
                 obj,
@@ -785,15 +800,13 @@ class XmlImporter:
         for data in obj.refs:
             ref = ua.AddReferencesItem()
             ref.IsForward = data.forward
-            ref.ReferenceTypeId = data.reftype
-            ref.SourceNodeId = obj.nodeid
-            ref.TargetNodeId = data.target
+            ref.ReferenceTypeId = _require(data.reftype, ua.NodeId)
+            ref.SourceNodeId = _require(obj.nodeid, ua.NodeId)
+            ref.TargetNodeId = _require(data.target, ua.NodeId)
             refs.append(ref)
         await self._add_references(refs)
 
-    def _get_edef(self, obj: NodeData) -> ua.EnumDefinition | None:
-        if not obj.definitions:
-            return None
+    def _get_edef(self, obj: NodeData) -> ua.EnumDefinition:
         edef = ua.EnumDefinition()
         for field in obj.definitions:
             f = ua.EnumField()
@@ -807,22 +820,22 @@ class XmlImporter:
             edef.Fields.append(f)
         return edef
 
-    def _get_sdef(self, obj: NodeData) -> ua.StructureDefinition | None:
-        if not obj.definitions:
-            return None
+    def _get_sdef(self, obj: NodeData) -> ua.StructureDefinition:
         sdef = ua.StructureDefinition()
         if obj.parent:
-            sdef.BaseDataType = obj.parent
-        for refdata in obj.refs:
-            if refdata.reftype == self.session.nodes.HasEncoding.nodeid:
-                # supposing that default encoding is the first one...
-                sdef.DefaultEncodingId = refdata.target
-                break
+            sdef.BaseDataType = _require(obj.parent, ua.NodeId)
+        encodings = [
+            _require(refdata.target, ua.NodeId)
+            for refdata in obj.refs
+            if refdata.reftype == self.session.nodes.HasEncoding.nodeid
+        ]
+        if encodings:
+            sdef.DefaultEncodingId = next((enc for enc in encodings if enc in self._binary_encodings), encodings[0])
         optional = False
         for field in obj.definitions:
             f = ua.StructureField()
             f.Name = field.name
-            f.DataType = field.datatype
+            f.DataType = _require(field.datatype, ua.NodeId)
             f.ValueRank = field.valuerank
             f.IsOptional = field.optional
             f.MaxStringLength = field.max_str_len

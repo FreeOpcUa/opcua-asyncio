@@ -1,6 +1,6 @@
 [project]
 name = "asyncua"
-version = "3.0.0"
+version = "3.0.1"
 description = "Pure Python OPC-UA client and server library"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -110,16 +110,6 @@ module = "asyncua.ua"
 disable_error_code = ["assignment"]
 
 [[tool.mypy.overrides]]
-# ArrayDimensions set to None outside its list annotation, and the untyped XML parser values
-module = [
-  "asyncua.ua.uaprotocol_hand",
-  "asyncua.common.manage_nodes",
-  "asyncua.common.structures104",
-  "asyncua.common.xmlimporter",
-]
-disable_error_code = ["assignment"]
-
-[[tool.mypy.overrides]]
 # Codec hot path: NodeId identifiers are a union discriminated by NodeIdType, and lru_cache keys on types
 module = "asyncua.ua.ua_binary"
 disable_error_code = ["arg-type", "assignment"]
@@ -127,6 +117,12 @@ disable_error_code = ["arg-type", "assignment"]
 [[tool.mypy.overrides]]
 module = ["asynctest.*", "wait_for2.*", "aiosqlite.*", "IPython.*"]
 ignore_missing_imports = true
+
+[[tool.ty.overrides]]
+include = ["asyncua/sync.py"]
+
+[tool.ty.overrides.rules]
+invalid-implicit-return-in-function-with-stub-body = "ignore"
 
 [tool.pytest.ini_options]
 log_cli = false

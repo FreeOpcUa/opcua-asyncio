@@ -139,10 +139,16 @@ class CryptographyNone:
     Base class for symmetric/asymmetric cryptography
     """
 
-    use_prev_key: bool = False
-
     def __init__(self) -> None:
-        pass
+        self._use_prev_key = False
+
+    @property
+    def use_prev_key(self) -> bool:
+        return self._use_prev_key
+
+    @use_prev_key.setter
+    def use_prev_key(self, value: bool) -> None:
+        self._use_prev_key = value
 
     def plain_block_size(self) -> int:
         """
@@ -283,12 +289,12 @@ class Cryptography(CryptographyNone):
     def vsignature_size(self) -> int:
         return self._verifier.signature_size()
 
-    def verify(self, data: bytes, sig: bytes) -> None:
+    def verify(self, data: bytes, signature: bytes) -> None:
         if not self.use_prev_key:
-            self._verifier.verify(data, sig)
+            self._verifier.verify(data, signature)
         else:
             _logger.debug("Message verification fallback: trying with previous secure channel key")
-            self._prev_verifier.verify(data, sig)
+            self._prev_verifier.verify(data, signature)
 
     def encrypt(self, data: bytes) -> bytes:
         if self.is_encrypted:

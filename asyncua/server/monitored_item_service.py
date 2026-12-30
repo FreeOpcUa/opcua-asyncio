@@ -13,10 +13,13 @@ from logging import Logger
 from typing import TYPE_CHECKING, Any
 
 from asyncua import ua
+from asyncua.ua.ua_binary import test_bit
 
 from .address_space import AddressSpace
 
 if TYPE_CHECKING:
+    from asyncua.common.events import Event
+
     from .internal_subscription import InternalSubscription
 
 
@@ -28,11 +31,16 @@ def _snapshot_datavalue(dv: ua.DataValue) -> ua.DataValue:
     Return a copy of a DataValue that later changes to the original cannot reach.
     """
     variant = dv.Value
-    if type(variant) is not ua.Variant or type(variant.Value) not in _IMMUTABLE_TYPES or variant.Dimensions is not None:
+    if type(variant) is not ua.Variant or variant.Dimensions is not None:
+        return copy.deepcopy(dv)
+    value = variant.Value
+    if type(value) is list and _IMMUTABLE_TYPES.issuperset(map(type, value)):
+        value = value.copy()
+    elif type(value) not in _IMMUTABLE_TYPES:
         return copy.deepcopy(dv)
     status = dv.StatusCode
     snapshot = ua.DataValue(
-        ua.Variant(variant.Value, variant.VariantType, None, variant.is_array),
+        ua.Variant(value, variant.VariantType, None, variant.is_array),
         None if status is None else ua.StatusCode(status.value),
         dv.SourceTimestamp,
         dv.ServerTimestamp,
@@ -106,8 +114,8 @@ class MonitoredItemService:
     def __str__(self) -> str:
         return f"MonitoredItemService({self.isub.data.SubscriptionId})"
 
-    def delete_all_monitored_items(self) -> None:
-        self.delete_monitored_items(list(self._monitored_items))
+    def monitored_item_ids(self) -> list[int]:
+        return list(self._monitored_items)
 
     async def create_monitored_items(
         self, params: ua.CreateMonitoredItemsParameters, read_denial: ReadDenial | None = None
@@ -188,7 +196,7 @@ class MonitoredItemService:
         dv = self.aspace.read_attribute_value(node_id, ua.AttributeIds.EventNotifier)
         ev_notify_byte = dv.Value.Value if dv.Value is not None else None
 
-        if ev_notify_byte is None or not ua.ua_binary.test_bit(ev_notify_byte, ua.EventNotifier.SubscribeToEvents):
+        if ev_notify_byte is None or not test_bit(ev_notify_byte, ua.EventNotifier.SubscribeToEvents):
             result.StatusCode = ua.StatusCode(ua.StatusCodes.BadServiceUnsupported)
             return result
         mdata.where_clause_evaluator = WhereClauseEvaluator(self.logger, self.aspace, mdata.filter.WhereClause)
@@ -351,7 +359,7 @@ class MonitoredItemService:
             return True
         return False
 
-    async def trigger_event(self, event: Any, mid: int | None = None) -> bool:
+    async def trigger_event(self, event: Event, mid: int | None = None) -> bool:
         if event.emitting_node not in self._monitored_events:
             self.logger.debug("%s has NO subscription for events %s from node: %s", self, event, event.emitting_node)
             return False
@@ -365,7 +373,7 @@ class MonitoredItemService:
                 await self._trigger_event(event, mid)
         return True
 
-    async def _trigger_event(self, event: Any, mid: int) -> None:
+    async def _trigger_event(self, event: Event, mid: int) -> None:
         if mid not in self._monitored_items:
             self.logger.debug(
                 "Could not find monitored items for id %s for event %s in subscription %s", mid, event, self
@@ -390,7 +398,7 @@ class WhereClauseEvaluator:
         self.elements = whereclause.Elements
         self._aspace = aspace
 
-    def eval(self, event: Any) -> bool:
+    def eval(self, event: Event) -> bool:
         if not self.elements:
             return True
         try:
@@ -402,7 +410,7 @@ class WhereClauseEvaluator:
             return False
         return bool(res)
 
-    def _eval_el(self, index: int, event: Any) -> Any:
+    def _eval_el(self, index: int, event: Event) -> Any:
         el = self.elements[index]
         ops = el.FilterOperands
         if el.FilterOperator == ua.FilterOperator.Equals:
@@ -433,23 +441,29 @@ class WhereClauseEvaluator:
             self.logger.warning("Cast operand not implemented, assuming True")
             return True
         if el.FilterOperator == ua.FilterOperator.OfType:
-            return event.EventType == self._eval_op(ops[0], event)
+            return self._is_of_type(event.EventType, self._eval_op(ops[0], event))
         self.logger.warning("WhereClause not implemented for element: %s", el)
         raise NotImplementedError
+
+    def _is_of_type(self, event_type: ua.NodeId, type_id: Any) -> bool:
+        if event_type == type_id:
+            return True
+        return isinstance(type_id, ua.NodeId) and event_type in self._aspace._reference_subtypes_of(type_id)
 
     def _like_operator(self, string: str, pattern: str) -> bool:
         raise NotImplementedError
 
-    def _eval_op(self, op: Any, event: Any) -> Any:
+    def _eval_op(self, op: ua.ExtensionObjectField[ua.FilterOperand], event: Event) -> Any:
         if isinstance(op, ua.ElementOperand):
             return self._eval_el(op.Index, event)
         if isinstance(op, ua.AttributeOperand):
             if op.BrowsePath:
-                return getattr(event, op.BrowsePath.Elements[0].TargetName.Name)
+                names = [element.TargetName for element in op.BrowsePath.Elements]
+                return getattr(event, event.browse_path_to_attribute_name(names))
             return self._read_attribute_value(event.EventType, op.AttributeId)
         if isinstance(op, ua.SimpleAttributeOperand):
             if op.BrowsePath:
-                return getattr(event, op.BrowsePath[0].Name)
+                return getattr(event, event.browse_path_to_attribute_name(op.BrowsePath))
             return self._read_attribute_value(event.EventType, op.AttributeId)
         if isinstance(op, ua.LiteralOperand):
             return op.Value.Value if op.Value is not None else None

@@ -208,7 +208,9 @@ class {event.browseName}(Event):""")
             self.write('"""')
             self.add_field_annotations(event)
             self.write("")
-            self.write("def __init__(self, sourcenode=None, message=None, severity=1):")
+            self.write(
+                "def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:"
+            )
             self.iidx += 1
             self.write("Event.__init__(self)")
             self.add_properties_and_variables(event)
@@ -224,7 +226,9 @@ class {event.browseName}({parent_event_browse_name[0]}):""")
             self.write('"""')
             self.add_field_annotations(event)
             self.write("")
-            self.write("def __init__(self, sourcenode=None, message=None, severity=1):")
+            self.write(
+                "def __init__(self, sourcenode: ua.NodeId | None = None, message: str | None = None, severity: int = 1) -> None:"
+            )
             self.iidx += 1
             self.write("super().__init__(sourcenode, message, severity)")
             self.write("self.EventType = ua.NodeId(ua.ObjectIds.{0}Type)".format(event.browseName))

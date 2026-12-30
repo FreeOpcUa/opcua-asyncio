@@ -2,7 +2,6 @@ import copy
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from typing import TYPE_CHECKING, Any
 
-import asyncua
 from asyncua import ua
 
 from ..ua.uaerrors import UaError
@@ -147,10 +146,16 @@ def _event_type_field(names: list[str], fields: list[ua.Variant]) -> ua.NodeId |
     return value if isinstance(value, ua.NodeId) else None
 
 
+def _implemented_event_class(nodeid: ua.NodeId) -> type[Event] | None:
+    from asyncua.common.event_objects import IMPLEMENTED_EVENTS
+
+    if nodeid.NamespaceIndex != 0 or not isinstance(nodeid.Identifier, int):
+        return None
+    return IMPLEMENTED_EVENTS.get(nodeid.Identifier)
+
+
 def _empty_event(evtype: ua.NodeId | None) -> Event:
-    if evtype is None or evtype.NamespaceIndex != 0 or not isinstance(evtype.Identifier, int):
-        return Event()
-    event_class = asyncua.common.event_objects.IMPLEMENTED_EVENTS.get(evtype.Identifier)
+    event_class = None if evtype is None else _implemented_event_class(evtype)
     if event_class is None:
         return Event()
     ev = event_class()
@@ -427,9 +432,9 @@ async def get_event_objects_from_type_node(node: "Node") -> list["Node"] | None:
 
 
 async def get_event_obj_from_type_node(node: "Node") -> Event:
-    if node.nodeid.NamespaceIndex == 0:
-        if node.nodeid.Identifier in asyncua.common.event_objects.IMPLEMENTED_EVENTS:
-            return asyncua.common.event_objects.IMPLEMENTED_EVENTS[node.nodeid.Identifier]()  # type: ignore[index]
+    event_class = _implemented_event_class(node.nodeid)
+    if event_class is not None:
+        return event_class()
 
     parent_nodeid, parent_eventtype = await _find_parent_eventtype(node)
 
@@ -481,7 +486,7 @@ async def _find_parent_eventtype(node: "Node") -> tuple[ua.NodeId, type[Event]]:
     parents = await node.get_referenced_nodes(refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
     if len(parents) != 1:
         raise UaError("Parent of event type could not be found")
-    if parents[0].nodeid.NamespaceIndex == 0:
-        if parents[0].nodeid.Identifier in asyncua.common.event_objects.IMPLEMENTED_EVENTS:
-            return parents[0].nodeid, asyncua.common.event_objects.IMPLEMENTED_EVENTS[parents[0].nodeid.Identifier]  # type: ignore[index]
+    event_class = _implemented_event_class(parents[0].nodeid)
+    if event_class is not None:
+        return parents[0].nodeid, event_class
     return await _find_parent_eventtype(parents[0])

@@ -1,3 +1,4 @@
+import gc
 from collections.abc import AsyncIterator
 from struct import pack
 from typing import Any
@@ -7,6 +8,7 @@ import pytest
 from asyncua import Client, Node, Server, new_enum_with_id, new_struct_field, new_struct_with_id, ua
 from asyncua.common.structures104 import load_enums
 from asyncua.ua.ua_binary import extensionobject_from_binary, extensionobject_to_binary
+from asyncua.ua.ua_json import JsonContext, JsonEncoder
 
 from .conftest import find_free_port
 
@@ -126,6 +128,27 @@ async def test_two_clients_share_loaded_datatypes(datatype_server: tuple[Server,
         await check_loaded_value(second_client, nodes, second)
 
 
+def live_classes(name: str) -> int:
+    for _ in range(3):
+        gc.collect()
+    return sum(isinstance(obj, type) and obj.__name__ == name for obj in gc.get_objects())
+
+
+async def test_overwriting_datatypes_frees_replaced_classes(
+    datatype_server: tuple[Server, str, dict[str, Node]],
+) -> None:
+    _, url, nodes = datatype_server
+    for _ in range(5):
+        async with Client(url) as client:
+            await client.load_data_type_definitions(overwrite_existing=True)
+            value = await client.get_node(nodes["Value"].nodeid).read_value()
+            await client.get_node(nodes["Value"].nodeid).write_value(value)
+            JsonEncoder(JsonContext()).encode_structure(value)
+            del value
+    assert live_classes("ReloadStruct") <= 2
+    assert live_classes("ReloadEnum") <= 2
+
+
 @pytest.mark.parametrize("option_set", [False, True])
 async def test_load_enums_overwrite_existing(
     datatype_server: tuple[Server, str, dict[str, Node]], option_set: bool
@@ -199,3 +222,51 @@ async def test_overwrite_self_referencing_structure(datatype_server: tuple[Serve
         value = await client.get_node(variable.nodeid).read_value()
         check_class(value, second["ReloadRecursive"])
         check_class(value.Children[0], second["ReloadRecursive"])
+
+
+async def test_structure_fields_of_abstract_enumeration(datatype_server: tuple[Server, str, dict[str, Node]]) -> None:
+    server, url, nodes = datatype_server
+    idx = nodes["ReloadStruct"].nodeid.NamespaceIndex
+    state = new_struct_field("State", ua.NodeIds.Enumeration)
+    last = new_struct_field("Last", ua.NodeIds.UInt16)
+    fields = [
+        state,
+        new_struct_field("States", ua.NodeIds.Enumeration, array=True),
+        new_struct_field("Maybe", ua.NodeIds.Enumeration, optional=True),
+        new_struct_field("Missing", ua.NodeIds.Enumeration, optional=True),
+        last,
+    ]
+    await new_struct_with_id(server, ua.NodeId("EnumFields", idx), ua.QualifiedName("EnumFields", idx), fields)
+    await new_struct_with_id(
+        server, ua.NodeId("EnumUnion", idx), ua.QualifiedName("EnumUnion", idx), [last, state], is_union=True
+    )
+    async with Client(url) as client:
+        classes = await client.load_data_type_definitions()
+    struct, union = classes["EnumFields"], classes["EnumUnion"]
+    assert struct() == struct(State=0, States=[], Maybe=None, Missing=None, Last=0)
+    for value, body in (
+        (struct(State=-3, States=[1, -2], Maybe=5, Last=7), pack("<IiiiiiH", 1, -3, 2, 1, -2, 5, 7)),
+        (union(Encoding=2, Value=-5), pack("<Ii", 2, -5)),
+    ):
+        encoded = extensionobject_to_binary(value)
+        assert encoded.endswith(pack("<i", len(body)) + body)
+        assert extensionobject_from_binary(ua.utils.Buffer(encoded)) == value
+
+
+async def test_xml_enumeration_without_definition_as_structure_field(restore_ua_registry: Any) -> None:
+    server = Server()
+    await server.init()
+    await server.import_xml_string("""
+    <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <NamespaceUris><Uri>urn:asyncua:test:enumeration</Uri></NamespaceUris>
+      <UADataType NodeId="ns=1;i=1" BrowseName="1:BareEnum">
+        <References><Reference ReferenceType="i=45" IsForward="false">i=29</Reference></References>
+      </UADataType>
+      <UADataType NodeId="ns=1;i=2" BrowseName="1:BareEnumStruct">
+        <DisplayName>BareEnumStruct</DisplayName>
+        <References><Reference ReferenceType="i=45" IsForward="false">i=22</Reference></References>
+        <Definition Name="1:BareEnumStruct"><Field Name="State" DataType="ns=1;i=1" /></Definition>
+      </UADataType>
+    </UANodeSet>
+    """)
+    assert getattr(ua, "BareEnumStruct")().State == 0

@@ -8,7 +8,7 @@ import pytest
 from pytz import timezone
 
 from asyncua import Client, Node, XmlExporter, new_enum, new_struct, new_struct_field, ua, uamethod
-from asyncua.common.structures104 import new_enum_field, new_enum_with_id
+from asyncua.common.structures104 import new_enum_field, new_enum_with_id, new_struct_with_id
 from asyncua.ua import uaerrors
 
 _logger = logging.getLogger("asyncua.common.xmlimporter")
@@ -28,6 +28,7 @@ CUSTOM_NS_META_ADD_XML_PATH = BASE_DIR / "custom_ns_meta_add.xml"
 CUSTOM_REQ_XML_PASS_PATH = BASE_DIR / "test_requirement_pass.xml"
 CUSTOM_REQ_XML_FAIL_PATH = BASE_DIR / "test_requirement_fail.xml"
 NODESET_DIR = BASE_DIR.parents[0] / "nodeset"
+REQUIRED_UA_MODEL = '<RequiredModel ModelUri="http://opcfoundation.org/UA/" PublicationDate="2020-04-13T04:54:44Z"/>'
 NODESET_DI = NODESET_DIR / "DI" / "Opc.Ua.Di.NodeSet2.xml"
 NODESET_SCALES = NODESET_DIR / "Scales" / "Opc.Ua.Scales.NodeSet2.xml"
 NODESET_PACK = NODESET_DIR / "PackML" / "Opc.Ua.PackML.NodeSet2.xml"
@@ -138,6 +139,22 @@ async def test_xml_export_ns_dependencies(opc, tmpdir):
         second_ns, "xmlcustomunit32", 0, varianttype=ua.VariantType.UInt32, datatype=data_type_node.nodeid
     )
     await _test_xml_var_type(opc, tmpdir, node, "cuint32")
+
+
+async def test_xml_export_reference_type_ns(opc: Any, tmpdir: Any) -> None:
+    tmp_path = tmpdir.join("tmp_test_export-reftype_ns.xml").strpath
+    ref_ns = await opc.opc.register_namespace("xml_reftype_ns")
+    ns = await opc.opc.register_namespace("xml_reftype_user_ns")
+    parent = opc.opc.get_node(ua.NodeIds.NonHierarchicalReferences)
+    ref_type = await parent.add_reference_type(ref_ns, "XmlFeeds")
+    pump = await opc.opc.nodes.objects.add_object(ns, "xmlpump")
+    tank = await opc.opc.nodes.objects.add_object(ns, "xmltank")
+    await pump.add_reference(tank.nodeid, ref_type.nodeid)
+    await opc.opc.export_xml([pump, tank], tmp_path)
+    await opc.opc.delete_nodes([pump, tank])
+    await opc.opc.import_xml(tmp_path)
+    assert await pump.get_referenced_nodes(ref_type.nodeid) == [tank]
+    await opc.opc.delete_nodes([pump, tank, ref_type])
 
 
 async def test_xml_method(opc, tmpdir):
@@ -340,6 +357,77 @@ async def test_xml_import_values_without_whitespace(opc: Any) -> None:
     await opc.opc.delete_nodes(nodes)
 
 
+async def test_xml_import_maps_namespaces_of_values(opc: Any) -> None:
+    await opc.opc.register_namespace("http://examples.freeopcua.github.io/valuens_other")
+    uri = "http://examples.freeopcua.github.io/valuens"
+    qualified_name = "<uax:NamespaceIndex>1</uax:NamespaceIndex><uax:Name>Lock</uax:Name>"
+    node_id = "<uax:Identifier>ns=1;s=target</uax:Identifier>"
+    values = [
+        f"<uax:QualifiedName>{qualified_name}</uax:QualifiedName>",
+        f"<uax:ListOfQualifiedName><uax:QualifiedName>{qualified_name}</uax:QualifiedName></uax:ListOfQualifiedName>",
+        f"<uax:NodeId>{node_id}</uax:NodeId>",
+        f"<uax:ListOfNodeId><uax:NodeId>{node_id}</uax:NodeId></uax:ListOfNodeId>",
+        f"<uax:ExpandedNodeId>{node_id}</uax:ExpandedNodeId>",
+        (
+            "<uax:ExtensionObject><uax:TypeId><uax:Identifier>i=601</uax:Identifier></uax:TypeId><uax:Body>"
+            f"<uax:SimpleAttributeOperand><uax:BrowsePath><uax:QualifiedName>{qualified_name}</uax:QualifiedName>"
+            "</uax:BrowsePath></uax:SimpleAttributeOperand></uax:Body></uax:ExtensionObject>"
+        ),
+    ]
+    variables = "".join(
+        f'<UAVariable NodeId="ns=1;i={i}" BrowseName="1:Value{i}" DataType="i=24" ParentNodeId="i=85">'
+        f"<DisplayName>Value{i}</DisplayName>"
+        '<References><Reference ReferenceType="i=47" IsForward="false">i=85</Reference></References>'
+        f"<Value>{value}</Value></UAVariable>"
+        for i, value in enumerate(values, 7101)
+    )
+    nodeids = await opc.opc.import_xml_string(
+        '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"'
+        ' xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">'
+        f"<NamespaceUris><Uri>{uri}</Uri></NamespaceUris>{variables}</UANodeSet>"
+    )
+    ns = await opc.opc.get_namespace_index(uri)
+    assert ns != 1
+    nodes = [opc.opc.get_node(nodeid) for nodeid in nodeids]
+    name, names, nodeid, nodeid_list, expanded, operand = [await node.read_value() for node in nodes]
+    assert name == ua.QualifiedName("Lock", ns)
+    assert names == [ua.QualifiedName("Lock", ns)]
+    assert nodeid == ua.NodeId("target", ns)
+    assert nodeid_list == [ua.NodeId("target", ns)]
+    assert expanded == ua.ExpandedNodeId("target", ns)
+    assert operand.BrowsePath == [ua.QualifiedName("Lock", ns)]
+    await opc.opc.delete_nodes(nodes)
+
+
+@pytest.mark.parametrize("name", ["Default Binary", "Default XML", "Default JSON"])
+async def test_xml_import_encoding_object_without_parent(opc: Any, name: str) -> None:
+    xml = f"""
+    <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <NamespaceUris>
+        <Uri>http://examples.freeopcua.github.io/encodingwithoutparent</Uri>
+      </NamespaceUris>
+      <UAObject NodeId="ns=1;i=5001" BrowseName="{name}">
+        <DisplayName>{name}</DisplayName>
+        <References>
+          <Reference ReferenceType="i=40">i=76</Reference>
+        </References>
+      </UAObject>
+      <UAObject NodeId="ns=1;i=5002" BrowseName="1:AfterEncoding" ParentNodeId="i=85">
+        <DisplayName>AfterEncoding</DisplayName>
+        <References>
+          <Reference ReferenceType="i=35" IsForward="false">i=85</Reference>
+          <Reference ReferenceType="i=40">i=58</Reference>
+        </References>
+      </UAObject>
+    </UANodeSet>
+    """
+    await opc.opc.import_xml_string(xml)
+    idx = await opc.opc.get_namespace_index("http://examples.freeopcua.github.io/encodingwithoutparent")
+    node = opc.opc.get_node(ua.NodeId(5002, idx))
+    assert await node.read_browse_name() == ua.QualifiedName("AfterEncoding", idx)
+    await opc.opc.delete_nodes([node])
+
+
 async def test_xml_import_skips_design_tool_only_nodes(opc: Any) -> None:
     xml = """
     <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
@@ -387,6 +475,57 @@ async def test_xml_import_reference_type_symmetric(opc: Any) -> None:
     assert (await plain.read_attribute(ua.AttributeIds.IsAbstract)).Value.Value is False
     assert (await plain.read_attribute(ua.AttributeIds.Symmetric)).Value.Value is False
     assert (await symmetric.read_attribute(ua.AttributeIds.Symmetric)).Value.Value is True
+    await opc.opc.delete_nodes(nodes)
+
+
+async def test_xml_import_struct_default_encoding_is_binary(opc: Any, restore_ua_registry: Any) -> None:
+    name = f"BinaryEncodingLastStruct{type(opc.opc).__name__}"
+    xml = f"""
+    <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <NamespaceUris>
+        <Uri>http://examples.freeopcua.github.io/binaryencodinglast</Uri>
+      </NamespaceUris>
+      <UADataType NodeId="ns=1;i=3001" BrowseName="1:{name}">
+        <DisplayName>{name}</DisplayName>
+        <References>
+          <Reference ReferenceType="i=38">ns=1;i=5001</Reference>
+          <Reference ReferenceType="i=38">ns=1;i=5002</Reference>
+          <Reference ReferenceType="i=38">ns=1;i=5003</Reference>
+          <Reference ReferenceType="i=45" IsForward="false">i=22</Reference>
+        </References>
+        <Definition Name="1:{name}">
+          <Field Name="Number" DataType="i=6"/>
+        </Definition>
+      </UADataType>
+      <UAObject NodeId="ns=1;i=5001" BrowseName="Default XML">
+        <DisplayName>Default XML</DisplayName>
+        <References>
+          <Reference ReferenceType="i=38" IsForward="false">ns=1;i=3001</Reference>
+          <Reference ReferenceType="i=40">i=76</Reference>
+        </References>
+      </UAObject>
+      <UAObject NodeId="ns=1;i=5002" BrowseName="Default JSON">
+        <DisplayName>Default JSON</DisplayName>
+        <References>
+          <Reference ReferenceType="i=38" IsForward="false">ns=1;i=3001</Reference>
+          <Reference ReferenceType="i=40">i=76</Reference>
+        </References>
+      </UAObject>
+      <UAObject NodeId="ns=1;i=5003" BrowseName="Default Binary">
+        <DisplayName>Default Binary</DisplayName>
+        <References>
+          <Reference ReferenceType="i=38" IsForward="false">ns=1;i=3001</Reference>
+          <Reference ReferenceType="i=40">i=76</Reference>
+        </References>
+      </UAObject>
+    </UANodeSet>
+    """
+    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml_string(xml)]
+    idx = await opc.opc.get_namespace_index("http://examples.freeopcua.github.io/binaryencodinglast")
+    datatype = opc.opc.get_node(ua.NodeId(3001, idx))
+    binary_encoding = ua.NodeId(5003, idx)
+    assert (await datatype.read_data_type_definition()).DefaultEncodingId == binary_encoding
+    assert ua.extension_objects_by_typeid[binary_encoding] is getattr(ua, name)
     await opc.opc.delete_nodes(nodes)
 
 
@@ -645,6 +784,46 @@ async def test_xml_localizedtext_array_with_locale(opc, tmpdir):
     await opc.opc.delete_nodes([o])
 
 
+async def test_xml_value_in_other_namespace(opc: Any, tmpdir: Any) -> None:
+    node_ns = await opc.opc.register_namespace("http://examples.freeopcua.github.io/export_value")
+    values = [
+        ua.QualifiedName("name", 1),
+        ua.NodeId("id", 1),
+        [ua.NodeId("id", 1), ua.NodeId("id", node_ns)],
+        ua.SimpleAttributeOperand(BrowsePath=[ua.QualifiedName("name", 1)]),
+        ua.Argument(Name="arg", DataType=ua.NodeId("id", 1)),
+    ]
+    for value in values:
+        node = await opc.opc.nodes.objects.add_variable(node_ns, "xmlvalue", value)
+        node = await _test_xml_var_type(opc, tmpdir, node, "value_ns")
+        await opc.opc.delete_nodes([node])
+
+
+async def test_xml_variable_type_value_in_other_namespace(opc: Any, tmpdir: Any) -> None:
+    node_ns = await opc.opc.register_namespace("http://examples.freeopcua.github.io/export_type_value")
+    value = [ua.NodeId("id", 1), ua.NodeId("id", node_ns)]
+    item = ua.AddNodesItem(
+        RequestedNewNodeId=ua.NodeId("xmlvaluetype", node_ns),
+        BrowseName=ua.QualifiedName("xmlvaluetype", node_ns),
+        NodeClass=ua.NodeClass.VariableType,
+        ParentNodeId=ua.NodeIds.BaseDataVariableType,
+        ReferenceTypeId=ua.NodeIds.HasSubtype,
+        NodeAttributes=ua.VariableTypeAttributes(
+            DisplayName=ua.LocalizedText("xmlvaluetype"),
+            DataType=ua.NodeIds.NodeId,
+            Value=ua.Variant(value, ua.VariantType.NodeId),
+        ),
+    )
+    results = await opc.opc.nodes.objects.session.add_nodes([item])
+    vtype = opc.opc.get_node(results[0].AddedNodeId)
+    path = tmpdir.join("tmp_test_export-type_value_ns.xml").strpath
+    await opc.opc.export_xml([vtype], path)
+    await opc.opc.delete_nodes([vtype])
+    await opc.opc.import_xml(path)
+    assert await vtype.read_value() == value
+    await opc.opc.delete_nodes([vtype])
+
+
 async def test_xml_nodeid(opc, tmpdir):
     o = await opc.opc.nodes.objects.add_variable(2, "xmlnodeid", ua.NodeId("mytext", 1))
     await _test_xml_var_type(opc, tmpdir, o, "nodeid")
@@ -831,6 +1010,58 @@ async def test_xml_var_with_abstract_datatype(opc, tmpdir, datatype, value):
     )
     await _test_xml_var_type(opc, tmpdir, o, "abstract_datatype")
     await opc.opc.delete_nodes([o])
+
+
+@pytest.mark.parametrize(
+    "datatype, value",
+    [
+        (ua.ObjectIds.Duration, ua.Variant([1.5, 2.5], ua.VariantType.Double)),
+        (ua.ObjectIds.LocaleId, ua.Variant(["en", "fr"], ua.VariantType.String)),
+        (ua.ObjectIds.ApplicationType, ua.Variant([0, 1], ua.VariantType.Int32)),
+        (ua.ObjectIds.AttributeWriteMask, ua.Variant([1, 2], ua.VariantType.UInt32)),
+    ],
+)
+async def test_xml_array_with_derived_datatype(opc: Any, tmpdir: Any, datatype: int, value: ua.Variant) -> None:
+    idx = await opc.opc.register_namespace("http://examples.freeopcua.github.io/derived_array")
+    o = await opc.opc.nodes.objects.add_variable_with_id(
+        ua.NodeId(NamespaceIndex=idx), ua.QualifiedName("derived_array", idx), value, datatype=ua.NodeId(datatype)
+    )
+    await _test_xml_var_type(opc, tmpdir, o, "derived_array")
+    await opc.opc.delete_nodes([o])
+
+
+async def test_xml_array_with_string_datatype_nodeid(opc: Any, tmpdir: Any) -> None:
+    idx = await opc.opc.register_namespace("http://examples.freeopcua.github.io/string_id_array")
+    dtype = await opc.opc.get_node(ua.NodeIds.Double).add_data_type_with_id(
+        ua.NodeId("|type|MyDouble", idx), ua.QualifiedName("MyDouble", idx)
+    )
+    o = await opc.opc.nodes.objects.add_variable_with_id(
+        ua.NodeId(NamespaceIndex=idx),
+        ua.QualifiedName("string_id_array", idx),
+        ua.Variant([1.5, 2.5], ua.VariantType.Double),
+        datatype=dtype.nodeid,
+    )
+    await _test_xml_var_type(opc, tmpdir, o, "string_id_array")
+    await opc.opc.delete_nodes([o, dtype])
+
+
+async def test_xml_struct_array_with_string_datatype_nodeid(opc: Any, tmpdir: Any, restore_ua_registry: Any) -> None:
+    idx = await opc.opc.register_namespace("http://examples.freeopcua.github.io/string_id_struct_array")
+    dtype, encodings = await new_struct_with_id(
+        opc.opc,
+        ua.NodeId("|type|MyStringIdStruct", idx),
+        ua.QualifiedName("MyStringIdStruct", idx),
+        [new_struct_field("MyInt", ua.NodeIds.Int32)],
+    )
+    await opc.opc.load_data_type_definitions()
+    o = await opc.opc.nodes.objects.add_variable_with_id(
+        ua.NodeId(NamespaceIndex=idx),
+        ua.QualifiedName("string_id_struct_array", idx),
+        ua.Variant.from_python([ua.MyStringIdStruct(MyInt=1), ua.MyStringIdStruct(MyInt=2)]),
+        datatype=dtype.nodeid,
+    )
+    await _test_xml_var_type(opc, tmpdir, o, "string_id_struct_array")
+    await opc.opc.delete_nodes([o, dtype, *encodings])
 
 
 async def test_xml_var_with_abstract_datatype_custom_struct(opc, tmpdir):
@@ -1255,6 +1486,29 @@ async def test_xml_required_models_fail(opc):
         await opc.opc.import_xml(CUSTOM_REQ_XML_FAIL_PATH)
 
 
+def write_xml_requiring(tmpdir: Any, name: str, required_models: str) -> str:
+    xml = CUSTOM_REQ_XML_PASS_PATH.read_text(encoding="utf-8")
+    assert REQUIRED_UA_MODEL in xml
+    path = tmpdir.join(f"{name}.xml")
+    path.write_text(xml.replace(REQUIRED_UA_MODEL, required_models).replace("testenum104", name), encoding="utf-8")
+    return str(path)
+
+
+async def test_xml_same_required_model_twice(opc: Any, tmpdir: Any) -> None:
+    await opc.opc.import_xml(write_xml_requiring(tmpdir, "testtwice", REQUIRED_UA_MODEL * 2))
+
+
+async def test_xml_required_model_with_uri_only(opc: Any, tmpdir: Any) -> None:
+    present = '<RequiredModel ModelUri="http://opcfoundation.org/UA/"/>'
+    await opc.opc.import_xml(write_xml_requiring(tmpdir, "testurionly", present))
+
+
+async def test_xml_missing_required_model_with_uri_only(opc: Any, tmpdir: Any) -> None:
+    missing = '<RequiredModel ModelUri="http://example.org/missing/"/>'
+    with pytest.raises(ValueError, match="required XML-Models"):
+        await opc.opc.import_xml(write_xml_requiring(tmpdir, "testmissing", missing))
+
+
 async def test_xml_required_models_pass(opc):
     await opc.opc.import_xml(CUSTOM_REQ_XML_PASS_PATH)
     # check if missing namespace infos are added
@@ -1465,3 +1719,28 @@ async def test_xml_roundtrip_reference_type_attributes(opc, tmpdir):
     assert (await ref.read_attribute(ua.AttributeIds.Symmetric)).Value.Value is True
     assert (await ref.read_attribute(ua.AttributeIds.IsAbstract)).Value.Value is True
     await opc.opc.delete_nodes([ref])
+
+
+@pytest.mark.parametrize("false", ["false", "0"])
+async def test_xml_import_struct_with_false_flags(opc: Any, tmpdir: Any, restore_ua_registry: Any, false: str) -> None:
+    path = tmpdir.join("false-flags.xml")
+    path.write(f"""<?xml version="1.0" encoding="utf-8"?>
+    <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <NamespaceUris><Uri>http://examples.freeopcua.github.io/false_flags</Uri></NamespaceUris>
+      <UADataType NodeId="ns=1;s=FalseFlagsStruct" BrowseName="1:FalseFlagsStruct">
+        <DisplayName>FalseFlagsStruct</DisplayName>
+        <References><Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference></References>
+        <Definition Name="1:FalseFlagsStruct" IsUnion="{false}" IsOptional="{false}">
+          <Field Name="X" DataType="i=6" IsOptional="{false}" />
+          <Field Name="Y" DataType="i=6" IsOptional="{false}" />
+        </Definition>
+      </UADataType>
+    </UANodeSet>""")
+    (nodeid,) = await opc.opc.import_xml(path.strpath)
+    node = opc.opc.get_node(nodeid)
+    sdef = await node.read_data_type_definition()
+    await opc.opc.delete_nodes([node])
+    assert sdef.StructureType == ua.StructureType.Structure
+    assert [field.IsOptional for field in sdef.Fields] == [False, False]
+    point = ua.get_type(nodeid)(X=1, Y=2)
+    assert ua.ua_binary.struct_to_binary(point) == b"\x01\x00\x00\x00\x02\x00\x00\x00"

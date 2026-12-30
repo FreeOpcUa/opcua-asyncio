@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Sequence
 from dataclasses import fields
 from datetime import datetime
 from enum import Enum, IntEnum, IntFlag
@@ -19,6 +20,7 @@ from ..ua.ua_binary import get_string_encoding
 
 if TYPE_CHECKING:
     from asyncua.common.node import Node
+    from asyncua.server.server import Server
 
 _logger = logging.getLogger(__name__)
 
@@ -35,7 +37,7 @@ def val_to_string(val: Any, truncate: bool = False) -> str:
     if isinstance(val, list | tuple):
         res = []
         for v in val:
-            res.append(val_to_string(v))
+            res.append(val_to_string(v, truncate=truncate))
         return "[{}]".format(", ".join(res))
 
     if hasattr(val, "to_string"):
@@ -45,7 +47,7 @@ def val_to_string(val: Any, truncate: bool = False) -> str:
     elif isinstance(val, Enum | IntEnum | IntFlag):
         val = val.name
     elif isinstance(val, ua.DataValue):
-        val = variant_to_string(val.Value) if val.Value is not None else ""
+        val = val_to_string(val.Value.Value, truncate=truncate) if val.Value is not None else ""
     elif isinstance(val, ua.XmlElement):
         val = val.Value
     elif isinstance(val, str):
@@ -79,7 +81,7 @@ def variant_to_string(var: ua.Variant) -> str:
     return val_to_string(var.Value)
 
 
-def string_to_val(string: str, vtype: Any) -> Any:
+def string_to_val(string: str, vtype: ua.VariantType | type) -> Any:
     """
     Convert back a string to a python or python-asyncua object
     Note: no error checking is done here, supplying null strings could raise exceptions (datetime and guid)
@@ -156,7 +158,7 @@ def string_to_val(string: str, vtype: Any) -> Any:
     return val
 
 
-def string_to_variant(string: str, vtype: Any) -> ua.Variant:
+def string_to_variant(string: str, vtype: ua.VariantType) -> ua.Variant:
     """
     convert back a string to an ua.Variant
     """
@@ -282,7 +284,9 @@ async def get_base_data_type(datatype: Node) -> Node:
     raise ua.UaError(f"Datatype must be a subtype of builtin types {datatype!s}")
 
 
-async def get_nodes_of_namespace(server: Any, namespaces: list[str | int] | None = None) -> list[Node]:
+async def get_nodes_of_namespace(
+    server: Server, namespaces: Sequence[str | int] | str | int | None = None
+) -> list[Node]:
     """
     Get the nodes of one or more namespaces .
     Args:
@@ -293,7 +297,6 @@ async def get_nodes_of_namespace(server: Any, namespaces: list[str | int] | None
     """
     if namespaces is None:
         namespaces = []
-    assert namespaces is not None
     ns_available = await server.get_namespace_array()
 
     if not namespaces:
@@ -313,7 +316,7 @@ async def get_nodes_of_namespace(server: Any, namespaces: list[str | int] | None
     return nodes
 
 
-def get_default_value(uatype: Any) -> Any:
+def get_default_value(uatype: ua.VariantType | str) -> Any:
     if isinstance(uatype, ua.VariantType):
         return ua.get_default_value(uatype)
     if hasattr(ua.VariantType, uatype):

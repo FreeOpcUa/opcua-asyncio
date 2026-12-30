@@ -11,8 +11,9 @@ import re
 import types
 import typing
 import uuid
+import weakref
 from base64 import b64decode, b64encode
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import IntEnum
@@ -103,19 +104,17 @@ def type_from_allow_subtype(uatype: Any) -> Any:
     return get_args(uatype)[0]
 
 
+_TYPE_STRING_WRAPPER = re.compile(r"(?:[\w.]+\.)?(?:Optional|list|List|Nullable|AllowSubtypes)\[")
+_TYPE_STRING_NOISE = str.maketrans("", "", "]'\"")
+
+
 def type_string_from_type(uatype: Any) -> str:
     if isinstance(uatype, str):
         # PEP 563 / Python 3.14: type annotations may surface as strings from
         # dataclasses.fields(). Strip optional/list wrappers, quotes, and module
         # prefixes so callers get the bare class name (e.g. "QualifiedName").
-        s = uatype.strip("'\" ")
-        for prefix in ("Optional[", "list[", "List["):
-            if s.startswith(prefix):
-                s = s[len(prefix) : -1]
-        s = s.strip("'\" ")
-        # Strip "| None" (PEP 604 unions used for Optional fields).
-        s = s.split("|", 1)[0].strip()
-        return s.rsplit(".", 1)[-1]
+        s = _TYPE_STRING_WRAPPER.sub("", uatype).translate(_TYPE_STRING_NOISE)
+        return s.split("|", 1)[0].strip().rsplit(".", 1)[-1]
     if type_is_optional(uatype):
         uatype = type_from_optional(uatype)
     if type_is_union(uatype):
@@ -307,7 +306,7 @@ class _MaskEnum(IntEnum):
         return {cls(b) for b in cls._bits(the_int) if b in cls._value2member_map_}
 
     @classmethod
-    def to_bitfield(cls, collection: Any) -> int:
+    def to_bitfield(cls, collection: Iterable[Self]) -> int:
         """Takes some enum values and creates an integer from them."""
         # make sure all elements are of the correct type (use itertools.tee in case we get passed an
         # iterator)
@@ -321,7 +320,7 @@ class _MaskEnum(IntEnum):
         return 1 << self.value
 
     @staticmethod
-    def _bits(n: int) -> Any:
+    def _bits(n: int) -> Iterator[int]:
         """Iterate over the bits in n.
 
         e.g. bits(44) yields at 2, 3, 5
@@ -718,9 +717,9 @@ class NodeId:
         return ";".join(string)
 
     def to_binary(self) -> bytes | bytearray:
-        import asyncua
+        from asyncua.ua.ua_binary import nodeid_to_binary
 
-        return asyncua.ua.ua_binary.nodeid_to_binary(self)
+        return nodeid_to_binary(self)
 
 
 _set_identifier = NodeId.__dict__["Identifier"].__set__
@@ -972,7 +971,9 @@ class LocalizedText:
     def from_string(string: str) -> LocalizedText:
         m = re.match(r"""^LocalizedText\(Locale=(None|'.*'|".*"), Text=(None|'.*'|".*")\)$""", string)
         if m:
-            locale, text = (None if group.strip("'\"") == str(None) else group[1:-1] for group in m.groups())
+            locale, text = m.groups()
+            locale = None if locale.strip("'\"") == "None" else locale[1:-1]
+            text = None if text == "None" else text[1:-1]
             return LocalizedText(Text=text, Locale=locale)
         return LocalizedText(string)
 
@@ -1543,6 +1544,14 @@ def _set_ua_attribute(name: str, class_type: type, data_type: NodeId | None) -> 
     )
 
 
+def _clear_type_caches() -> None:
+    from asyncua.ua.ua_binary import clear_type_caches
+    from asyncua.ua.ua_json import _FIELD_TYPES_CACHE
+
+    clear_type_caches()
+    _FIELD_TYPES_CACHE.clear()
+
+
 # register of alias of basetypes
 def register_basetype(name: str, nodeid: NodeId, class_type: type) -> None:
     """
@@ -1556,14 +1565,16 @@ def register_basetype(name: str, nodeid: NodeId, class_type: type) -> None:
 
 # register of custom enums (Those loaded with load_enums())
 enums_by_datatype: dict[NodeId, type] = {}
-enums_datatypes: dict[type, NodeId] = {}
+enums_datatypes: weakref.WeakKeyDictionary[type, NodeId] = weakref.WeakKeyDictionary()
 
 
 def register_enum(name: str, nodeid: NodeId, class_type: type) -> None:
     """
     Register a new enum for automatic decoding and make them available in ua module
     """
-    _logger.info("registering new enum: %s %s %s", name, nodeid, class_type)
+    _logger.info("registering new enum: %s %s", name, nodeid)
+    if enums_by_datatype.get(nodeid, class_type) is not class_type:
+        _clear_type_caches()
     enums_by_datatype[nodeid] = class_type
     enums_datatypes[class_type] = nodeid
     class_type.data_type = nodeid  # type: ignore[attr-defined]
@@ -1574,8 +1585,8 @@ def register_enum(name: str, nodeid: NodeId, class_type: type) -> None:
 # decoding and encoding
 extension_objects_by_datatype: dict[NodeId, type] = {}
 extension_objects_by_typeid: dict[NodeId, type] = {}
-datatype_by_extension_object: dict[type, NodeId] = {}
-typeid_by_extension_objects: dict[type, NodeId] = {}
+datatype_by_extension_object: weakref.WeakKeyDictionary[type, NodeId] = weakref.WeakKeyDictionary()
+typeid_by_extension_objects: weakref.WeakKeyDictionary[type, NodeId] = weakref.WeakKeyDictionary()
 
 
 def register_extension_object(
@@ -1585,12 +1596,15 @@ def register_extension_object(
     Register a new extension object for automatic decoding and make them available in ua module
     """
     _logger.info(
-        "registering new extension object: %s %s %s %s",
+        "registering new extension object: %s %s %s",
         name,
         encoding_nodeid,
-        class_type,
         datatype_nodeid,
     )
+    replaced = extension_objects_by_typeid.get(encoding_nodeid, class_type) is not class_type
+    moved = typeid_by_extension_objects.get(class_type, encoding_nodeid) != encoding_nodeid
+    if replaced or moved:
+        _clear_type_caches()
     if datatype_nodeid:
         extension_objects_by_datatype[datatype_nodeid] = class_type
         datatype_by_extension_object[class_type] = datatype_nodeid

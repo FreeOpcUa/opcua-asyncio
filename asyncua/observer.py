@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from asyncua.client.ua_client import UaClientState
@@ -20,11 +20,11 @@ class SubscriptionEvent(StrEnum):
 
 
 class Observer:
-    def observe_request(self, request: Any) -> AbstractContextManager[None]:
+    def observe_request(self, request: object) -> AbstractContextManager[None]:
         return self._time_request(type(request).__name__)
 
     @contextmanager
-    def _time_request(self, request_type: str) -> Iterator[None]:
+    def _time_request(self, request_type: str) -> Generator[None]:
         started = time.monotonic()
         error: BaseException | None = None
         try:
@@ -48,7 +48,7 @@ class Observer:
 
 
 class _NullObserver(Observer):
-    def observe_request(self, request: Any) -> AbstractContextManager[None]:
+    def observe_request(self, request: object) -> AbstractContextManager[None]:
         return nullcontext()
 
 

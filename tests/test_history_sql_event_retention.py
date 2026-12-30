@@ -53,3 +53,17 @@ async def test_event_with_whole_second_time_is_read_back(sqlite_server: Server) 
     now = datetime.now(UTC)
     events = await server_node.read_event_history(now - timedelta(days=1), now + timedelta(days=1), 0)
     assert [getattr(e, "Severity") for e in events] == [7]
+
+
+async def test_node_historized_for_values_and_events_keeps_value_period() -> None:
+    history = HistorySQLite(":memory:")
+    await history.init()
+    node_id = ua.NodeId(1, 2)
+    try:
+        await history.new_historized_node(node_id, period=timedelta(days=1), count=10)
+        await history.new_historized_event(node_id, [], period=timedelta(days=1))
+        await history.save_node_value(node_id, ua.DataValue(ua.Variant(1.0, ua.VariantType.Double)))
+        results, _ = await history.read_node_history(node_id, None, None, 0)
+    finally:
+        await history.stop()
+    assert len(results) == 1

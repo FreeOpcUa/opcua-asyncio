@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from asyncua import ua
+from asyncua.ua.ua_binary import Primitives1
 
 from .ua_utils import string_to_val
 
@@ -87,7 +88,7 @@ class Field:
         self.datatype: str | ua.NodeId = data.get("DataType", "i=24")  # Default is BaseDataType
         self.name = data.get("Name")
         self.dname = data.get("DisplayName", "")
-        self.optional = bool(data.get("IsOptional", False))
+        self.optional = _to_bool(data.get("IsOptional", "false"))
         self.valuerank = int(data.get("ValueRank", -1))
         self.arraydim = data.get("ArrayDimensions", None)  # FIXME: check type
         self.value = int(data.get("Value", 0))
@@ -189,13 +190,13 @@ class XMLParser:
                 break
         return aliases
 
-    def get_node_datas(self) -> list[NodeData]:
+    def get_node_datas(self, include_design_tool_only: bool = False) -> list[NodeData]:
         nodes = []
         for child in self._get_root():
             tag = self._tag_name(child.tag)
             if tag in ["Aliases", "NamespaceUris", "Extensions", "Models"]:  # these XML tags don't contain nodes
                 continue
-            if _to_bool(child.attrib.get("DesignToolOnly", "false")):
+            if not include_design_tool_only and _to_bool(child.attrib.get("DesignToolOnly", "false")):
                 continue
             nodes.append(self._parse_node(tag, child))
         return nodes
@@ -262,9 +263,9 @@ class XMLParser:
         elif tag == "InverseName":
             obj.inversename = el.text
         elif tag == "Definition":
-            if el.attrib.get("IsUnion", False):
+            if _to_bool(el.attrib.get("IsUnion", "false")):
                 obj.struct_type = "IsUnion"
-            elif el.attrib.get("IsOptional", False):
+            elif _to_bool(el.attrib.get("IsOptional", "false")):
                 obj.struct_type = "IsOptional"
             for field_el in el:
                 field = self._parse_field(field_el)
@@ -310,7 +311,7 @@ class XMLParser:
         obj.valuetype = ntag
         if ntag == "Null":
             obj.value = None
-        elif hasattr(ua.ua_binary.Primitives1, ntag):
+        elif hasattr(Primitives1, ntag):
             # Elementary types have their parsing directly relying on ua_type_to_python.
             obj.value = ua_type_to_python(self._text(val_el), ntag)
         elif ntag == "DateTime":

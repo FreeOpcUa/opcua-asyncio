@@ -421,6 +421,14 @@ class TestReconciliator:
         sub2 = await ha_client.create_subscription(100, myhandler)
         await wait_sub_in_real_map(ha_client, sub2)
 
+        # The resubscribed node handles are only repopulated by the
+        # update_nodes done-callbacks, which lag the subscription creation.
+        for _ in range(40):
+            if node_str in reconciliator.node_to_handle.get(primary_url, {}):
+                break
+            await asyncio.sleep(0.25)
+        assert node_str in reconciliator.node_to_handle[primary_url]
+
         new_real_handle = reconciliator.node_to_handle[primary_url][node_str]
         new_real_sub = reconciliator.name_to_subscription[primary_url][sub]
         # Once resub, the low-level client subscription must be brand new.

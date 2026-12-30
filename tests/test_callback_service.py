@@ -4,6 +4,7 @@ import pytest
 
 from asyncua import Client, Server
 from asyncua.common.callback import CallbackService, CallbackType
+from asyncua.server.server_diagnostics import SessionCloseReason
 
 from .conftest import find_free_port
 
@@ -113,3 +114,106 @@ async def test_two_listeners_of_one_event_are_both_called():
     service.removeListener(CallbackType.PostWrite.name, first)
     await service.dispatch(CallbackType.PostWrite.name)
     assert calls == ["early", "second"]
+
+
+@pytest.fixture
+async def callback_server():
+    server = Server()
+    await server.init()
+    url = f"opc.tcp://127.0.0.1:{find_free_port()}"
+    server.set_endpoint(url)
+    async with server:
+        yield server, url
+
+
+async def _unsubscribe_and_delete_subscription(server, client, subscription, handles):
+    await subscription.unsubscribe_many(handles)
+    await subscription.delete()
+
+
+async def _delete_subscription(server, client, subscription, handles):
+    await subscription.delete()
+
+
+async def _disconnect(server, client, subscription, handles):
+    await client.disconnect()
+
+
+async def _time_out_session(server, client, subscription, handles):
+    session = next(iter(server.iserver._external_sessions.values()))
+    await session.close_session(True, SessionCloseReason.TIMEOUT)
+
+
+async def _expire_subscription(server, client, subscription, handles):
+    internal_subscription = server.iserver.subscription_service.subscriptions[subscription.subscription_id]
+    internal_subscription._publish_cycles_count = internal_subscription.data.RevisedLifetimeCount + 1
+    await internal_subscription.publish_results()
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        _unsubscribe_and_delete_subscription,
+        _delete_subscription,
+        _disconnect,
+        _time_out_session,
+        _expire_subscription,
+    ],
+)
+async def test_deleted_callback_reports_every_created_item_once(callback_server, end):
+    server, url = callback_server
+    created: list[tuple[int, int]] = []
+    deleted: list[tuple[int, int]] = []
+
+    def on_created(event, dispatcher):
+        created.extend((event.request_params.SubscriptionId, item.MonitoredItemId) for item in event.response_params)
+
+    async def on_deleted(event, dispatcher):
+        assert event.is_external
+        assert all(status.is_good() for status in event.response_params)
+        assert len(event.response_params) == len(event.request_params.MonitoredItemIds)
+        deleted.extend((event.request_params.SubscriptionId, mid) for mid in event.request_params.MonitoredItemIds)
+
+    server.subscribe_server_callback(CallbackType.ItemSubscriptionCreated, on_created)
+    server.subscribe_server_callback(CallbackType.ItemSubscriptionDeleted, on_deleted)
+    async with Client(url) as client:
+        subscription = await client.create_subscription(10_000, SubscriptionHandler())
+        await client.create_subscription(10_000, SubscriptionHandler())
+        nodes = [client.nodes.server_state, client.nodes.namespace_array]
+        handles = await subscription.subscribe_data_change_many(nodes)
+        assert len(created) == 2
+        await end(server, client, subscription, handles)
+        assert deleted == created
+    assert deleted == created
+
+
+async def test_failing_deleted_callback_does_not_stop_disconnect(callback_server):
+    server, url = callback_server
+    calls = []
+
+    def on_deleted(event, dispatcher):
+        calls.append(event.request_params.SubscriptionId)
+        raise RuntimeError("listener failed")
+
+    server.subscribe_server_callback(CallbackType.ItemSubscriptionDeleted, on_deleted)
+    async with Client(url) as client:
+        for _ in range(2):
+            subscription = await client.create_subscription(10_000, SubscriptionHandler())
+            await subscription.subscribe_data_change(client.nodes.server_state)
+    assert len(calls) == 2
+    assert not server.iserver.subscription_service.subscriptions
+    assert not server.iserver._external_sessions
+
+
+async def test_deleted_callback_for_server_side_subscription(callback_server):
+    server, _ = callback_server
+    events = []
+
+    def on_deleted(event, dispatcher):
+        events.append((event.request_params.SubscriptionId, event.is_external))
+
+    server.subscribe_server_callback(CallbackType.ItemSubscriptionDeleted, on_deleted)
+    subscription = await server.create_subscription(10_000, SubscriptionHandler())
+    await subscription.subscribe_data_change(server.nodes.server_state)
+    await subscription.delete()
+    assert events == [(subscription.subscription_id, False)]

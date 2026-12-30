@@ -107,6 +107,11 @@ OPC UA structures keep the CamelCase names of the specification. Line length is 
 - `schemas`: specification files and the scripts that generate code from them
 - `tests`, `examples`, `docs`
 
+UADP currently supports only unsecured publishing. Configurations requesting `Sign` or
+`SignAndEncrypt` are rejected at connection start; unset (`Invalid`) and `None` security settings
+remain supported. JSON/MQTT security depends on the MQTT broker and connection security; see OPC UA
+Part 14 §7.3.4.1.
+
 ```
 uv run pytest -v -s tests
 uv run ruff check .

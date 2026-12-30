@@ -5,18 +5,22 @@ server side implementation of subscription service
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from asyncua import ua
 from asyncua.common import uamethod, utils
+from asyncua.common.callback import CallbackType, ServerItemCallback
 
 from .address_space import AddressSpace
 from .internal_subscription import InternalSubscription, UserIdentity
 from .monitored_item_service import ReadDenial
 
 if TYPE_CHECKING:
+    from asyncua.common.events import Event
+
     from .internal_server import InternalServer
 
 
@@ -68,10 +72,28 @@ class SubscriptionService:
             publishing_enabled=params.PublishingEnabled,
             max_notifications_per_publish=params.MaxNotificationsPerPublish,
             user_identity=user_identity,
+            items_deleted_callback=functools.partial(
+                self._dispatch_items_deleted, is_external=request_callback is not None
+            ),
         )
         await internal_sub.start()
         self.subscriptions[result.SubscriptionId] = internal_sub
+        if self.iserver is not None:
+            self.iserver.diagnostics.on_subscription_created()
         return result
+
+    async def _dispatch_items_deleted(
+        self, params: ua.DeleteMonitoredItemsParameters, results: list[ua.StatusCode], is_external: bool
+    ) -> None:
+        if self.iserver is None:
+            return
+        try:
+            await self.iserver.callback_service.dispatch(
+                CallbackType.ItemSubscriptionDeleted,
+                ServerItemCallback(params, results, None, is_external),
+            )
+        except Exception:
+            self.logger.exception("Exception in callback for deleted items of subscription %s", params.SubscriptionId)
 
     def _clamp_lifetime_count(self, requested: int) -> int:
         if self.iserver is None:
@@ -232,7 +254,7 @@ class SubscriptionService:
             results.append(result)
         return results
 
-    async def trigger_event(self, event: Any, subscription_id: int | None = None) -> None:
+    async def trigger_event(self, event: Event, subscription_id: int | None = None) -> None:
         if hasattr(event, "Retain") and hasattr(event, "NodeId"):
             if event.Retain:
                 self._conditions[event.NodeId] = event
@@ -247,7 +269,7 @@ class SubscriptionService:
 
     @uamethod
     async def condition_refresh(
-        self, parent: Any, subscription_id: int, mid: int | None = None
+        self, parent: ua.NodeId, subscription_id: int, mid: int | None = None
     ) -> ua.StatusCode | None:
         if subscription_id not in self.subscriptions:
             return ua.StatusCode(ua.StatusCodes.BadSubscriptionIdInvalid)

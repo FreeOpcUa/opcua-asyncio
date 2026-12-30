@@ -209,7 +209,7 @@ Method calls
     * - 2.x
       - 3.0
     * - ``node.call_method("2:multiply", 3, 4)`` or a ``Node`` or ``QualifiedName`` as method
-      - ``node.call_method(method_nodeid, 3, 4)``; the method is a ``ua.NodeId``, find it with ``get_child`` first
+      - ``node.call_method(method_nodeid, 3, 4)``; the method is a ``ua.NodeId``, find it with ``get_child_from_string`` first
     * - ``call_method`` returned ``None``, a value or a list
       - always a ``list`` of Python values: ``[]``, ``[x]``, ``[x, y]``
     * - ``call_method(method, ua.Variant(...))``
@@ -422,6 +422,12 @@ Client and Server
       - returns ``None``, like ``write_values``
     * - ``server.historize_node_data_change(node_or_list)``, same for ``dehistorize_node_data_change``, ``historize_node_event``, ``dehistorize_node_event``
       - take one ``Node``; loop over several nodes
+    * - ``session.add_nodes(nodestoadd=...)``, ``read(params=...)``, ``call(methodstocall=...)`` and the other service methods of ``UaClient``, ``UaSession`` and ``InternalSession``
+      - the argument holding the request parameters is named ``parameters`` in every service method
+    * - a secure channel accepted a ``ClientNonce`` or ``ServerNonce`` of any length, or none
+      - opening or renewing the channel fails with ``BadNonceInvalid`` when the nonce length does not match the security policy
+    * - ``ArrayDimensions`` of ``VariableAttributes``, ``StructureField``, ``FieldMetaData`` and the other generated structures typed ``list[UInt32]``
+      - typed ``list[UInt32] | None``; ``None`` is the null array used for scalars
 
 .. code-block:: python
 

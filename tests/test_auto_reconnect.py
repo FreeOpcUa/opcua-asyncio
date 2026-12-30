@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from typing import Any
 
@@ -211,7 +212,8 @@ async def test_session_state_persistence_resumes_session_across_processes(tmp_pa
     first_auth_token = first.uaclient.session.authentication_token
     assert first_auth_token in srv.iserver._external_sessions
     assert state_path.exists()
-    assert state_path.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":
+        assert state_path.stat().st_mode & 0o777 == 0o600
 
     # Simulate a process crash: drop the transport without closing the session, then
     # build a brand-new Client (no in-memory token) pointed at the same state file.

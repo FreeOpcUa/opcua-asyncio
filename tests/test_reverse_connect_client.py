@@ -100,9 +100,10 @@ async def test_rc_client_server_leftover_data() -> None:
         with closing(writer):
             rh = ua.ReverseHello(ServerUri="urn:e2e:server", EndpointUrl="opc.tcp://127.0.0.1:4840")
             extra = b"a" * 1024
-            writer.write(ua_binary.uatcp_to_binary(ua.MessageType.ReverseHello, rh))
-            writer.write(extra)
-            writer.write(extra)
+            # Write everything at once: separate writes may arrive as separate
+            # TCP reads on some platforms (e.g. Windows proactor), and only bytes
+            # received in the same read as the ReverseHello become leftover_data.
+            writer.write(ua_binary.uatcp_to_binary(ua.MessageType.ReverseHello, rh) + extra + extra)
             await writer.drain()
             rc = await asyncio.wait_for(server.next_rc(), timeout=5)
             rc.close()
@@ -187,8 +188,13 @@ async def test_rc_ua_client_attach_socket_error_in_leftover_data() -> None:
         with closing(writer):
             rh = ua.ReverseHello(ServerUri="urn:e2e:server", EndpointUrl="opc.tcp://127.0.0.1:4840")
             err = ua.ErrorMessage(ua.StatusCode.BadTcpServerTooBusy, "server is too busy")
-            writer.write(ua_binary.uatcp_to_binary(ua.MessageType.ReverseHello, rh))
-            writer.write(ua_binary.uatcp_to_binary(ua.MessageType.Error, err))
+            # Write everything at once: separate writes may arrive as separate
+            # TCP reads on some platforms (e.g. Windows proactor), and only bytes
+            # received in the same read as the ReverseHello become leftover_data.
+            writer.write(
+                ua_binary.uatcp_to_binary(ua.MessageType.ReverseHello, rh)
+                + ua_binary.uatcp_to_binary(ua.MessageType.Error, err)
+            )
             await writer.drain()
             rc = await asyncio.wait_for(server.next_rc(), timeout=5)
 

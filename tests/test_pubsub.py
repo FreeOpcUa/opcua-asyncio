@@ -1,8 +1,13 @@
 import asyncio
 import logging
+import selectors
+import socket
 import struct
+import time
+import uuid
 from datetime import UTC
 from typing import Any, ClassVar
+from unittest.mock import Mock
 
 import pytest
 
@@ -14,9 +19,11 @@ from asyncua.pubsub.dataset import DataSetMeta, PublishedDataSet
 from asyncua.pubsub.reader import DataSetReader, ReaderGroup
 from asyncua.pubsub.uadp import (
     InformationType,
+    MessageDataSetFlags,
     MessageHeaderFlags,
     UadpChunk,
     UadpDataSetDataValue,
+    UadpDataSetKeepAlive,
     UadpDataSetMessageHeader,
     UadpDataSetRaw,
     UadpDataSetVariant,
@@ -26,17 +33,19 @@ from asyncua.pubsub.uadp import (
     UadpNetworkMessage,
 )
 from asyncua.pubsub.udp import OpcUdp, UdpSettings
-from asyncua.pubsub.writer import DataSetWriter
+from asyncua.pubsub.writer import DataSetWriter, WriterGroup
 from asyncua.server.server import Server
 from asyncua.ua.object_ids import ObjectIds
 from asyncua.ua.status_codes import StatusCodes
-from asyncua.ua.uaerrors import UaStatusCodeError
+from asyncua.ua.ua_binary import Primitives
+from asyncua.ua.uaerrors import UaError, UaStatusCodeError
 from asyncua.ua.uatypes import (
     Byte,
     DataValue,
     DateTime,
     Int16,
     Int32,
+    Int64,
     NodeId,
     StatusCode,
     String,
@@ -89,7 +98,7 @@ def test_uadp_basic():
 def test_uadp_header_publisher_id_roundtrip() -> None:
     # Every PublisherId type must survive a wire round-trip with its type intact.
     # (C1: a String id used to decode to a plain str that could not be re-encoded.)
-    for publisher_id in [Byte(5), UInt16(13), UInt32(55), String("TestPub")]:
+    for publisher_id in [Byte(5), UInt16(13), UInt32(55), UInt64(0x0102030405060708), String("TestPub")]:
         header = UadpHeader(PublisherId=publisher_id)
         data = header.to_binary(MessageHeaderFlags.NONE)
         _flags, decoded = UadpHeader.from_binary(Buffer(data))
@@ -112,6 +121,81 @@ def test_opcudp_wraps_raw_publisher_id() -> None:
     pid = udp.get_publisher_id()
     assert type(pid) is String
     assert pid == "TestPub"
+
+
+def test_uadp_header_encodes_spec_type_field() -> None:
+    # Independent wire vectors per Table 154: UADPFlags bit 7 signals that
+    # ExtendedFlags1 follows; its bits 0-2 carry the PublisherId type as a
+    # 3-bit field (000 Byte, 001 UInt16, 010 UInt32, 011 UInt64, 100 String).
+    vectors = [
+        (UadpHeader(Byte(5)), b"\x10\x05"),
+        (UadpHeader(UInt16(13)), b"\x90\x01\x0d\x00"),
+        (UadpHeader(UInt32(55)), b"\x90\x02\x37\x00\x00\x00"),
+        (UadpHeader(UInt64(0x0102030405060708)), b"\x90\x03\x08\x07\x06\x05\x04\x03\x02\x01"),
+        (UadpHeader(String("TestPub")), b"\x90\x04\x07\x00\x00\x00TestPub"),
+    ]
+    for header, expected in vectors:
+        assert header.to_binary(MessageHeaderFlags.NONE) == expected
+
+
+def test_uadp_header_decodes_spec_type_field() -> None:
+    # The same independent vectors must decode back with the right type: the
+    # decoder may not dispatch on single overlapping bits.
+    vectors = [
+        (b"\x10\x05", Byte(5)),
+        (b"\x90\x01\x0d\x00", UInt16(13)),
+        (b"\x90\x02\x37\x00\x00\x00", UInt32(55)),
+        (b"\x90\x03\x08\x07\x06\x05\x04\x03\x02\x01", UInt64(0x0102030405060708)),
+        (b"\x90\x04\x07\x00\x00\x00TestPub", String("TestPub")),
+    ]
+    for data, expected in vectors:
+        _flags, decoded = UadpHeader.from_binary(Buffer(data))
+        assert decoded.PublisherId == expected
+        assert type(decoded.PublisherId) is type(expected)
+
+
+def test_uadp_uint64_publisher_id_keeps_following_fields_aligned() -> None:
+    # A spec-compliant UInt64 message (type 011) must consume 8 bytes; the
+    # DataSetClassId that follows proves the offset stayed aligned.
+    guid = uuid.UUID("01020304-0506-0708-090a-0b0c0d0e0f10")
+    data = b"\x90\x0b" + (0x0102030405060708).to_bytes(8, "little") + Primitives.Guid.pack(guid)
+    _flags, decoded = UadpHeader.from_binary(Buffer(data))
+    assert decoded.PublisherId == UInt64(0x0102030405060708)
+    assert type(decoded.PublisherId) is UInt64
+    assert decoded.DataSetClassId == guid
+
+
+def test_uadp_header_rejects_reserved_publisher_id_types() -> None:
+    # Table 154: type values 101, 110 and 111 are reserved and receivers shall
+    # skip the message. The old code decoded 110/111 as String (reading a length
+    # prefix from raw bytes) and 101 as Byte, silently misreading the header.
+    for ext1 in (0x05, 0x06, 0x07):
+        with pytest.raises(UaError):
+            UadpHeader.from_binary(Buffer(b"\x90" + bytes([ext1]) + b"\x00" * 8))
+
+
+def test_uadp_header_ignores_type_when_publisher_id_disabled() -> None:
+    # Table 154: if the PublisherId-enabled flag (UADPFlags bit 4) is false the
+    # type field shall be handled as false; no PublisherId is present on the wire.
+    _flags, decoded = UadpHeader.from_binary(Buffer(b"\x80\x03"))
+    assert decoded.PublisherId is None
+
+
+def test_uadp_network_message_uint64_publisher_id_prefix() -> None:
+    # Full message path: UADPVersion 1, GroupHeader, PayloadHeader and a UInt64
+    # PublisherId (type 011) yield this wire prefix.
+    msg = UadpNetworkMessage(
+        UadpHeader(UInt64(0x0102030405060708)),
+        GroupHeader=UadpGroupHeader(UInt16(2), NetworkMessageNo=UInt16(3), SequenceNo=UInt16(5)),
+        DataSetPayloadHeader=[UInt16(5)],
+        Payload=[
+            UadpDataSetRaw(
+                Header=UadpDataSetMessageHeader(True, UInt16(5), DateTime.now(UTC), None, UInt16(StatusCodes.Good)),
+                Data=b"\x01\x02\x03\x04\x05",
+            )
+        ],
+    )
+    assert msg.to_binary()[:10] == b"\xf1\x03" + (0x0102030405060708).to_bytes(8, "little")
 
 
 class _Receiver:
@@ -362,11 +446,14 @@ async def test_datasource_and_subscribed_dataset(
                 assert await dest.read_value() == await src.read_value()
 
 
-async def test_dataset_writer_seq_no_wraps_at_uint16_max():
-    """Test that DataSetWriter sequence number wraps around at UInt16 max (65535).
+async def test_dataset_writer_seq_no_starts_at_zero_and_wraps_at_uint16():
+    """Test that DataSetWriter sequence numbers start at 0 and wrap at 2^16.
 
     Regression test for https://github.com/FreeOpcUa/opcua-asyncio/issues/1953
-    The sequence number must stay in range [1, 65535] and wrap back to 1.
+    Per OPC UA Part 14 §7.2.3, the SequenceNumber starts at 0, is incremented
+    by exactly one per message, and rolls over from the largest possible value
+    (65535 for UInt16) back to 0. This supersedes the range [1, 65535] chosen
+    by the original fix for issue 1953.
     """
     writer = DataSetWriter.new_uadp(
         name=String("TestWriter"),
@@ -374,29 +461,64 @@ async def test_dataset_writer_seq_no_wraps_at_uint16_max():
         dataset_name=String("Test"),
         datavalue=True,
     )
-    # Simulate reaching near the overflow boundary
-    writer._seq_no = 65534
 
-    # Generate two datasets to cross the boundary
     dataset = DataSetMeta.Create(String("Test"))
     dataset.add_field(pubsub.DataSetField.CreateScalar(String("Val"), VariantType.Int32))
     pds = pubsub.PublishedDataSet.Create(String("Test"), dataset)
     source = pds.get_source()
     source.datasources["Test"] = {"Val": DataValue(Variant.from_python(Int32(42)))}
 
+    # First message carries 0
+    msg0 = await writer.generate_uadp_dataset(pds)
+    assert msg0.Header.SequenceNo == UInt16(0)
+
+    # Normal increments
     msg1 = await writer.generate_uadp_dataset(pds)
-    assert writer._seq_no == 65535
-    assert msg1.Header.SequenceNo == UInt16(65535)
-
-    # This should wrap around to 1, not overflow
-    msg2 = await writer.generate_uadp_dataset(pds)
-    assert writer._seq_no == 1
-    assert msg2.Header.SequenceNo == UInt16(1)
-
-    # Continue incrementing normally
-    msg3 = await writer.generate_uadp_dataset(pds)
+    assert msg1.Header.SequenceNo == UInt16(1)
     assert writer._seq_no == 2
-    assert msg3.Header.SequenceNo == UInt16(2)
+
+    # Simulate reaching the maximum value and cross the rollover boundary
+    writer._seq_no = 0xFFFE
+    msg_max = await writer.generate_uadp_dataset(pds)
+    assert msg_max.Header.SequenceNo == UInt16(0xFFFE)
+
+    msg_last = await writer.generate_uadp_dataset(pds)
+    assert msg_last.Header.SequenceNo == UInt16(0xFFFF)
+
+    # Rollover from UInt16 max back to 0
+    msg_wrapped = await writer.generate_uadp_dataset(pds)
+    assert msg_wrapped.Header.SequenceNo == UInt16(0)
+    assert writer._seq_no == 1
+
+
+def test_writer_group_seq_no_starts_at_zero_and_wraps_at_uint16():
+    """Test that the UADP GroupHeader sequence number starts at 0 and wraps at 2^16.
+
+    Per OPC UA Part 14 §7.2.3 and §7.2.4.4.2, the GroupHeader SequenceNumber is a
+    UInt16 that starts at 0 and rolls over from 65535 back to 0.
+    """
+    group = pubsub.WriterGroup.new_uadp(name=String("TestGroup"), writer_group_id=UInt16(1))
+    msg_cfg = ua.UadpWriterGroupMessageDataType(
+        NetworkMessageContentMask=(
+            ua.UadpNetworkMessageContentMask.GroupHeader | ua.UadpNetworkMessageContentMask.SequenceNumber
+        ),
+    )
+    sender = Mock()
+
+    msg0, _, _ = group._init_msg(sender, msg_cfg, 1)
+    assert msg0.GroupHeader.SequenceNo == UInt16(0)
+
+    msg1, _, _ = group._init_msg(sender, msg_cfg, 1)
+    assert msg1.GroupHeader.SequenceNo == UInt16(1)
+
+    # Simulate reaching the maximum value and cross the rollover boundary
+    group._sequence_number = 0xFFFF
+    msg_max, _, _ = group._init_msg(sender, msg_cfg, 1)
+    assert msg_max.GroupHeader.SequenceNo == UInt16(0xFFFF)
+
+    msg_wrapped, _, _ = group._init_msg(sender, msg_cfg, 1)
+    assert msg_wrapped.GroupHeader.SequenceNo == UInt16(0)
+    assert group._sequence_number == 1
 
 
 async def test_load_save_ua_binary_publisher(server: Server, tmpdir_factory):
@@ -482,6 +604,112 @@ def test_udp_settings_without_address_cannot_send() -> None:
         settings.get_address()
 
 
+def _local_ipv4() -> str | None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect(("192.0.2.1", 1))
+            return probe.getsockname()[0]
+        except OSError:
+            return None
+
+
+def _free_udp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def test_udp_socket_sets_the_send_interface_for_multicast() -> None:
+    """Part 14 7.3.2.2: the configured NetworkInterface selects the outgoing interface."""
+    interface = _local_ipv4()
+    if interface is None:
+        pytest.skip("no usable IPv4 interface")
+    port = _free_udp_port()
+    settings = UdpSettings(Addr=("224.0.0.100", port), Adapter=(interface, port))
+    sock, _, _ = settings.create_socket()
+    try:
+        value = sock.getsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF)
+        if isinstance(value, int):
+            value = struct.pack("<I", value & 0xFFFFFFFF)
+        assert value == socket.inet_aton(interface)
+    finally:
+        sock.close()
+
+
+def test_udp_multicast_end_to_end_on_the_configured_interface() -> None:
+    """A socket joined and sending on the configured interface receives its own multicast."""
+    interface = _local_ipv4()
+    if interface is None:
+        pytest.skip("no usable IPv4 interface")
+    port = _free_udp_port()
+    settings = UdpSettings(Addr=("224.0.0.101", port), Adapter=(interface, port))
+    try:
+        sock, _, _ = settings.create_socket()
+    except (UaError, OSError) as exc:
+        pytest.skip(f"cannot join a multicast group on {interface} here: {exc}")
+    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(interface))
+        tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+        tx.sendto(b"ping", ("224.0.0.101", port))
+        deadline = time.monotonic() + 2.0
+        with selectors.DefaultSelector() as selector:
+            selector.register(sock, selectors.EVENT_READ)
+            while time.monotonic() < deadline:
+                if selector.select(deadline - time.monotonic()):
+                    assert sock.recvfrom(1024)[0] == b"ping"
+                    return
+        pytest.fail("no multicast datagram was received on the configured interface")
+    finally:
+        tx.close()
+        sock.close()
+
+
+def test_udp_socket_enables_broadcast_for_broadcast_addresses() -> None:
+    """Part 14 7.3.2.2 covers broadcast; sending there requires SO_BROADCAST."""
+    settings = UdpSettings(Addr=("255.255.255.255", _free_udp_port()))
+    sock, _, _ = settings.create_socket()
+    try:
+        assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST) == 1
+    finally:
+        sock.close()
+
+
+@pytest.mark.parametrize("destination", ["224.0.0.100", "127.0.0.1"])
+def test_udp_socket_reports_an_unusable_interface_clearly(destination: str) -> None:
+    port = _free_udp_port()
+    settings = UdpSettings(Addr=(destination, port), Adapter=("192.0.2.1", port))
+    with pytest.raises(UaError, match=r"192\.0\.2\.1"):
+        settings.create_socket()
+
+
+def test_udp_socket_rejects_a_non_ip_interface() -> None:
+    settings = UdpSettings(Addr=("224.0.0.100", _free_udp_port()), Adapter=("Ethernet", 4841))
+    with pytest.raises(UaError, match="Ethernet"):
+        settings.create_socket()
+
+
+def test_udp_socket_reports_an_unresolvable_host_clearly() -> None:
+    settings = UdpSettings(Addr=("no-such-host.invalid", 4841))
+    with pytest.raises(UaError, match=r"no-such-host\.invalid"):
+        settings.create_socket()
+
+
+def test_udp_settings_network_interface_roundtrip() -> None:
+    settings = UdpSettings(Addr=("224.0.0.1", 4840), Adapter=("192.168.1.10", 4840))
+    address = settings.get_address()
+    assert address.NetworkInterface == "192.168.1.10"
+    assert str(address.Url) == "opc.udp://224.0.0.1:4840"
+    from_cfg = UdpSettings.from_cfg(
+        ua.PubSubConnectionDataType(
+            Address=ua.NetworkAddressUrlDataType(NetworkInterface="192.168.1.10", Url="opc.udp://224.0.0.1:4840")
+        )
+    )
+    assert from_cfg.Adapter == ("192.168.1.10", 4840)
+    empty = UdpSettings(Url="opc.udp://224.0.0.1:4840", Adapter=("", 4840))
+    assert empty.Adapter == (None, 4840)
+
+
 async def test_raw_dataset_status_is_status_code():
     """Raw (fixed-layout) datasets must expose a StatusCode object, not a raw int.
 
@@ -528,6 +756,298 @@ def test_dataset_add_array_declares_a_one_dimensional_field() -> None:
     dataset.add_array(String("ArrayInt16"), ObjectIds.Int16)
 
     assert dataset.get_config().Fields[0].ValueRank == 1
+
+
+class _FieldCapture:
+    def __init__(self) -> None:
+        self.fields: list[pubsub.DataSetValue] = []
+
+    async def on_dataset_received(self, meta: pubsub.DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+        self.fields = fields
+
+    async def on_state_change(self, meta: pubsub.DataSetMeta, state: ua.PubSubState) -> None:
+        pass
+
+
+async def test_variant_encoding_carries_field_status() -> None:
+    dataset = DataSetMeta.Create(String("Field statuses"))
+    dataset.add_scalar(String("Good"), VariantType.Int32)
+    dataset.add_scalar(String("Uncertain"), VariantType.Int64)
+    dataset.add_scalar(String("Bad"), VariantType.Int32)
+    pds = pubsub.PublishedDataSet.Create(String("Field statuses"), dataset)
+    pds.get_source().datasources["Field statuses"] = {
+        "Good": DataValue(Variant.from_python(Int32(42))),
+        "Uncertain": DataValue(
+            Variant.from_python(Int64(7)), StatusCode(UInt32(StatusCodes.UncertainSensorNotAccurate))
+        ),
+        "Bad": DataValue(None, StatusCode(UInt32(StatusCodes.BadNodeIdUnknown))),
+    }
+    writer = DataSetWriter.new_uadp(String("Status writer"), String("Field statuses"), UInt16(1))
+
+    msg = await writer.generate_uadp_dataset(pds)
+
+    assert isinstance(msg, UadpDataSetVariant)
+    good, uncertain, bad = msg.Data
+    assert good.VariantType == VariantType.Int32
+    assert good.Value == 42
+    # Table 34 note (b): an uncertain field is encoded as a DataValue inside the Variant.
+    assert uncertain.VariantType == VariantType.DataValue
+    assert isinstance(uncertain.Value, DataValue)
+    assert uncertain.Value.Value.Value == 7
+    assert uncertain.Value.StatusCode is not None
+    assert uncertain.Value.StatusCode.value == StatusCodes.UncertainSensorNotAccurate
+    # Table 34 note (c): a bad field transfers its StatusCode instead of the value.
+    assert bad.VariantType == VariantType.StatusCode
+    assert bad.Value.value == StatusCodes.BadNodeIdUnknown
+    # Table 34: with the Variant representation the header status stays Good.
+    assert msg.Header.Status == UInt16(0)
+    # The payload matches hand-built Variant bytes (Part 6 encoding, Table 162).
+    expected_variants = bytes.fromhex("062a0000001703080700000000000000000093401300003480")
+    assert msg.message_to_binary() == (
+        msg.Header.to_binary(MessageDataSetFlags(0)) + Primitives.UInt16.pack(3) + expected_variants
+    )
+
+
+async def test_variant_field_status_wire_decoding() -> None:
+    dataset = DataSetMeta.Create(String("Wire statuses"))
+    dataset.add_scalar(String("Good"), VariantType.Int32)
+    dataset.add_scalar(String("Uncertain"), VariantType.Int64)
+    dataset.add_scalar(String("Bad"), VariantType.Int32)
+    capture = _FieldCapture()
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(1)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(1),
+        meta=dataset,
+        subscribed=capture,
+    )
+    # Hand-built per the Part 6 Variant encoding and Part 14 Table 162:
+    # Int32 42 | DataValue{Int64 7, UncertainSensorNotAccurate} | StatusCode BadNodeIdUnknown
+    variants = bytes.fromhex("062a0000001703080700000000000000000093401300003480")
+    payload = Primitives.UInt16.pack(3) + variants
+    header = UadpDataSetMessageHeader(Valid=True)
+    ds = UadpDataSetVariant.message_from_binary(header, Buffer(payload), len(payload))
+
+    await reader.handle_dataset(ds)
+
+    assert len(capture.fields) == 3
+    good, uncertain, bad = (field.Value for field in capture.fields)
+    assert good.Value.Value == 42
+    assert good.StatusCode.is_good()
+    assert uncertain.Value.Value == 7
+    assert uncertain.StatusCode.value == StatusCodes.UncertainSensorNotAccurate
+    assert bad.Value.VariantType == VariantType.Null
+    assert bad.StatusCode.value == StatusCodes.BadNodeIdUnknown
+
+
+async def test_raw_encoding_pads_strings_to_their_maximum_length() -> None:
+    dataset = DataSetMeta.Create(String("Raw strings"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Greeting"), VariantType.String, max_string_length=8))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Blob"), VariantType.ByteString, max_string_length=4))
+    pds = pubsub.PublishedDataSet.Create(String("Raw strings"), dataset)
+    pds.get_source().datasources["Raw strings"] = {
+        "Greeting": DataValue(Variant.from_python("abc")),
+        "Blob": DataValue(Variant.from_python(b"\x01\x02")),
+    }
+    writer = DataSetWriter.new_uadp(String("Raw writer"), String("Raw strings"), UInt16(1), raw=True)
+
+    msg = await writer.generate_uadp_dataset(pds)
+
+    assert isinstance(msg, UadpDataSetRaw)
+    assert msg.Header.Valid
+    assert msg.Data == (struct.pack("<i", 3) + b"abc" + b"\x00" * 5 + struct.pack("<i", 2) + b"\x01\x02" + b"\x00" * 2)
+
+
+async def test_raw_encoding_pads_arrays_to_their_declared_dimensions() -> None:
+    dataset = DataSetMeta.Create(String("Raw arrays"))
+    dataset.add_field(pubsub.DataSetField.CreateArray(String("Short"), VariantType.Int32, array_dimensions=[3]))
+    dataset.add_field(pubsub.DataSetField.CreateArray(String("Grid"), VariantType.Int16, array_dimensions=[2, 2]))
+    pds = pubsub.PublishedDataSet.Create(String("Raw arrays"), dataset)
+    pds.get_source().datasources["Raw arrays"] = {
+        "Short": DataValue(Variant.from_python([Int32(1), Int32(2)])),
+        "Grid": DataValue(Variant.from_python([Int16(1), Int16(2), Int16(3), Int16(4)])),
+    }
+    writer = DataSetWriter.new_uadp(String("Raw writer"), String("Raw arrays"), UInt16(1), raw=True)
+
+    msg = await writer.generate_uadp_dataset(pds)
+
+    assert isinstance(msg, UadpDataSetRaw)
+    assert msg.Data == struct.pack("<iii", 1, 2, 0) + struct.pack("<hhhh", 1, 2, 3, 4)
+
+
+async def test_raw_decoding_consumes_padding_and_arrays() -> None:
+    dataset = DataSetMeta.Create(String("Raw decode"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Greeting"), VariantType.String, max_string_length=8))
+    dataset.add_field(pubsub.DataSetField.CreateArray(String("Numbers"), VariantType.Int32, array_dimensions=[3]))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Temp"), VariantType.Float))
+    capture = _FieldCapture()
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(1)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(1),
+        meta=dataset,
+        subscribed=capture,
+    )
+    # Hand-built per Part 14 7.2.4.5.11: a length-prefixed string padded to its
+    # maximum length, three Int32 without a length prefix, then one Float.
+    payload = struct.pack("<i", 3) + b"abc" + b"\x00" * 5 + struct.pack("<iii", 1, 2, 3) + struct.pack("<f", 1.5)
+    header = UadpDataSetMessageHeader(Valid=True, Status=UInt16(0))
+
+    await reader.handle_dataset(UadpDataSetRaw(header, payload))
+
+    assert len(capture.fields) == 3
+    greeting, numbers, temp = (field.Value for field in capture.fields)
+    assert greeting.Value.Value == "abc"
+    assert numbers.Value.Value == [1, 2, 3]
+    assert numbers.Value.VariantType == VariantType.Int32
+    assert temp.Value.Value == 1.5
+    assert all(field.Value.StatusCode.is_good() for field in capture.fields)
+
+
+async def test_raw_encoding_rejects_values_it_cannot_represent() -> None:
+    dataset = DataSetMeta.Create(String("Raw rejects"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Number"), VariantType.Int32))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Text"), VariantType.String, max_string_length=4))
+    pds = pubsub.PublishedDataSet.Create(String("Raw rejects"), dataset)
+    source = pds.get_source()
+    writer = DataSetWriter.new_uadp(String("Reject writer"), String("Raw rejects"), UInt16(1), raw=True)
+
+    # A missing value with a Good status cannot be encoded without misleading readers.
+    source.datasources["Raw rejects"] = {"Number": DataValue(None)}
+    with pytest.raises(UaError):
+        await writer.generate_uadp_dataset(pds)
+
+    # A value that does not match the declared field type.
+    source.datasources["Raw rejects"] = {"Number": DataValue(Variant.from_python("abc"))}
+    with pytest.raises(UaError):
+        await writer.generate_uadp_dataset(pds)
+
+    # A string longer than the declared maximum length.
+    source.datasources["Raw rejects"] = {
+        "Number": DataValue(Variant.from_python(Int32(1))),
+        "Text": DataValue(Variant.from_python("abcdef")),
+    }
+    with pytest.raises(UaError):
+        await writer.generate_uadp_dataset(pds)
+
+
+async def test_raw_encoding_rejects_oversized_arrays() -> None:
+    dataset = DataSetMeta.Create(String("Raw oversized"))
+    dataset.add_field(pubsub.DataSetField.CreateArray(String("Numbers"), VariantType.Int32, array_dimensions=[2]))
+    pds = pubsub.PublishedDataSet.Create(String("Raw oversized"), dataset)
+    pds.get_source().datasources["Raw oversized"] = {
+        "Numbers": DataValue(Variant.from_python([Int32(1), Int32(2), Int32(3)]))
+    }
+    writer = DataSetWriter.new_uadp(String("Oversized writer"), String("Raw oversized"), UInt16(1), raw=True)
+
+    with pytest.raises(UaError):
+        await writer.generate_uadp_dataset(pds)
+
+
+async def test_raw_encoding_rejects_unsupported_field_types() -> None:
+    dataset = DataSetMeta.Create(String("Raw unsupported"))
+    field = pubsub.DataSetField.CreateArray(String("Names"), VariantType.String, array_dimensions=[2])
+    field._meta.MaxStringLength = UInt32(4)
+    dataset.add_field(field)
+    pds = pubsub.PublishedDataSet.Create(String("Raw unsupported"), dataset)
+    pds.get_source().datasources["Raw unsupported"] = {"Names": DataValue(Variant.from_python(["a", "b"]))}
+    writer = DataSetWriter.new_uadp(String("Unsupported writer"), String("Raw unsupported"), UInt16(1), raw=True)
+
+    with pytest.raises(UaError):
+        await writer.generate_uadp_dataset(pds)
+
+
+async def test_raw_encoding_marks_messages_with_invalid_metadata() -> None:
+    dataset = DataSetMeta.Create(String("Raw invalid meta"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Text"), VariantType.String))
+    dataset.add_field(pubsub.DataSetField.CreateArray(String("Numbers"), VariantType.Int32))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Id"), VariantType.NodeId))
+    pds = pubsub.PublishedDataSet.Create(String("Raw invalid meta"), dataset)
+    writer = DataSetWriter.new_uadp(String("Invalid meta writer"), String("Raw invalid meta"), UInt16(1), raw=True)
+
+    msg = await writer.generate_uadp_dataset(pds)
+
+    # 7.2.4.5.11: fields without MaxStringLength/ArrayDimensions or with a forbidden
+    # BuiltInType make the message invalid; it must not carry a misleading payload.
+    assert isinstance(msg, UadpDataSetRaw)
+    assert not msg.Header.Valid
+    assert msg.Data == b""
+
+
+@pytest.mark.parametrize("array_dimensions", [[0], [2, 0], [0, 2]])
+async def test_raw_encoding_marks_messages_with_zero_array_dimension(array_dimensions: list[int]) -> None:
+    dataset = DataSetMeta.Create(String("Raw zero dimension"))
+    dataset.add_field(
+        pubsub.DataSetField.CreateArray(String("Numbers"), VariantType.Int32, array_dimensions=array_dimensions)
+    )
+    pds = pubsub.PublishedDataSet.Create(String("Raw zero dimension"), dataset)
+    pds.get_source().datasources["Raw zero dimension"] = {"Numbers": DataValue(Variant.from_python([Int32(1)]))}
+    writer = DataSetWriter.new_uadp(String("Zero dimension writer"), String("Raw zero dimension"), UInt16(1), raw=True)
+
+    msg = await writer.generate_uadp_dataset(pds)
+
+    assert isinstance(msg, UadpDataSetRaw)
+    assert not msg.Header.Valid
+    assert msg.Data == b""
+
+
+async def test_raw_header_status_aggregates_field_statuses() -> None:
+    dataset = DataSetMeta.Create(String("Raw status"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("A"), VariantType.Int32))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("B"), VariantType.Int32))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("C"), VariantType.Int32))
+    pds = pubsub.PublishedDataSet.Create(String("Raw status"), dataset)
+    source = pds.get_source()
+    writer = DataSetWriter.new_uadp(String("Raw status writer"), String("Raw status"), UInt16(1), raw=True)
+
+    def set_statuses(*statuses: int) -> None:
+        source.datasources["Raw status"] = {
+            field_name: DataValue(Variant.from_python(Int32(index + 1)), StatusCode(UInt32(status)))
+            for index, (field_name, status) in enumerate(zip(("A", "B", "C"), statuses))
+        }
+
+    set_statuses(StatusCodes.Good, StatusCodes.Good, StatusCodes.Good)
+    msg = await writer.generate_uadp_dataset(pds)
+    assert msg.Header.Status == UInt16(0x0000)
+    assert msg.Data == struct.pack("<iii", 1, 2, 3)
+
+    # Table 34 note (d): one or more uncertain fields make the header Uncertain.
+    set_statuses(StatusCodes.Uncertain, StatusCodes.Good, StatusCodes.Good)
+    msg = await writer.generate_uadp_dataset(pds)
+    assert msg.Header.Status == UInt16(0x4000)
+    assert msg.Data == struct.pack("<iii", 1, 2, 3)
+
+    # Table 34 note (e): some fields bad -> Uncertain_SubNormal, and bad fields
+    # carry the default value of their DataType.
+    set_statuses(StatusCodes.BadNodeIdUnknown, StatusCodes.Good, StatusCodes.Uncertain)
+    msg = await writer.generate_uadp_dataset(pds)
+    assert msg.Header.Status == UInt16(0x4095)
+    assert msg.Data == struct.pack("<iii", 0, 2, 3)
+
+    set_statuses(StatusCodes.Bad, StatusCodes.Bad, StatusCodes.Bad)
+    msg = await writer.generate_uadp_dataset(pds)
+    assert msg.Header.Status == UInt16(0x8000)
+    assert msg.Data == struct.pack("<iii", 0, 0, 0)
+
+
+async def test_raw_decoding_promotes_the_header_status() -> None:
+    dataset = DataSetMeta.Create(String("Raw promote"))
+    dataset.add_field(pubsub.DataSetField.CreateScalar(String("Val"), VariantType.Int32))
+    capture = _FieldCapture()
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(1)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(1),
+        meta=dataset,
+        subscribed=capture,
+    )
+    header = UadpDataSetMessageHeader(Valid=True, Status=UInt16(0x4095))
+
+    await reader.handle_dataset(UadpDataSetRaw(header, struct.pack("<i", 7)))
+
+    value = capture.fields[0].Value
+    assert value.Value.Value == 7
+    assert value.StatusCode.value == StatusCodes.UncertainSubNormal
 
 
 def _udp_connection(name: str) -> PubSubConnection:
@@ -922,6 +1442,95 @@ async def test_connection_stop_closes_the_transport_of_running_writers() -> None
     assert await con.get_state() == ua.PubSubState.Disabled
 
 
+async def test_failed_writer_does_not_prevent_connection_cleanup() -> None:
+    con = _udp_connection("failed writer")
+    ps = pubsub.PubSub.new(connections=[con])
+    ps._running = True
+    con._transport = Mock()
+    transport = con._transport
+    con._writer_tasks = asyncio.get_running_loop().create_future()
+    con._writer_tasks.set_exception(RuntimeError("writer failed"))
+
+    await ps.stop()
+
+    transport.close.assert_called_once()
+    assert con._transport is None
+    assert not ps._running
+
+
+async def test_failed_reader_stop_still_closes_the_connection_transport() -> None:
+    con = _udp_connection("reader stop fails")
+    con._transport = Mock()
+    transport = con._transport
+
+    class FailingReaderGroup:
+        async def stop(self) -> None:
+            raise RuntimeError("reader stop failed")
+
+    con._reader_groups = [FailingReaderGroup()]
+
+    await con.stop()
+
+    transport.close.assert_called_once()
+    assert con._transport is None
+    assert await con.get_state() == ua.PubSubState.Disabled
+
+
+async def test_reader_timeout_event_is_cleared_after_keepalive() -> None:
+    reader = DataSetReader.new_json(Variant.from_python("publisher"), UInt16(1))
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        assert reader.timeout_ev is not None
+        reader.timeout_ev.set()
+        await asyncio.sleep(0.01)
+        assert not reader.timeout_ev.is_set()
+        await asyncio.sleep(0.15)
+        assert await reader.get_state() == ua.PubSubState.Error
+    finally:
+        await reader.stop()
+
+
+async def test_connection_rejects_mismatched_message_encoding() -> None:
+    con = _udp_connection("wrong encoding")
+    await con.add_writer_group(pubsub.WriterGroup.new_json("json", UInt16(1)))
+    with pytest.raises(ua.UaError, match="encoding does not match"):
+        await con.start()
+
+
+@pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt])
+async def test_uadp_rejects_unsupported_security_modes_before_starting(mode: ua.MessageSecurityMode) -> None:
+    group = WriterGroup.new_uadp(String("Writer"), UInt16(1))
+    group._cfg.SecurityMode = mode
+    con = PubSubConnection.udp_uadp(
+        "Unsupported security", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+    )
+    with pytest.raises(ua.UaError, match="security"):
+        await con.start()
+
+    assert con._transport is None
+    assert con._protocol is None
+    assert con._writer_tasks is None
+
+
+@pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Invalid, ua.MessageSecurityMode.None_])
+async def test_uadp_accepts_unsecured_configuration(mode: ua.MessageSecurityMode) -> None:
+    group = WriterGroup.new_uadp(String("Writer"), UInt16(1))
+    group._cfg.SecurityMode = mode
+    con = PubSubConnection.udp_uadp(
+        "Unsecured", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+    )
+    pubsub.PubSub.new(connections=[con])
+    try:
+        await con.start()
+        assert await con.get_state() == ua.PubSubState.Operational
+    finally:
+        await con.stop()
+
+    assert con._transport is None
+    assert await con.get_state() == ua.PubSubState.Disabled
+
+
 def test_dataset_reader_takes_the_configuration_of_its_subscribed_dataset() -> None:
     cfg = ua.SubscribedDataSetMirrorDataType(ParentNodeName="Configured mirror")
     mirror = pubsub.SubscribedDataSetMirror(cfg, Node(None, NodeId(1)))
@@ -940,13 +1549,15 @@ async def test_pubsub_config_includes_published_data_items(server: Server) -> No
     assert ps.get_config().PublishedDataSets == [items.get_config()]
 
 
-async def test_dict_source_publishes_a_null_variant_for_a_missing_value():
+async def test_dict_source_publishes_a_status_variant_for_a_missing_value():
     meta = DataSetMeta.Create("Missing", dataset_fields=[pubsub.DataSetField.CreateScalar("Value", VariantType.Int32)])
     source = pubsub.PubSubDataSourceDict(meta)
     source.datasources["Missing"] = {}
     variants, status, _ = await source.get_variant()
-    assert variants == [Variant(None, VariantType.Null)]
-    assert status.value == StatusCodes.BadNoDataAvailable
+    # Table 34 note (c): a bad field transfers its StatusCode instead of the value,
+    # and the header status of the Variant representation stays Good.
+    assert variants == [Variant(StatusCode(UInt32(StatusCodes.BadNoDataAvailable)), VariantType.StatusCode)]
+    assert status.value == StatusCodes.Good
 
 
 def test_dataset_meta_remove_field():
@@ -960,3 +1571,326 @@ def test_dataset_meta_remove_field():
     meta.remove_field("Removed")
     assert meta.get_field("Removed") is None
     assert [f.Name for f in meta.get_config().Fields] == ["Kept"]
+
+
+def test_uadp_keepalive_message_roundtrip() -> None:
+    msg = UadpNetworkMessage(
+        UadpHeader(UInt16(16)),
+        GroupHeader=UadpGroupHeader(UInt16(2), NetworkMessageNo=UInt16(3), SequenceNo=UInt16(5)),
+        DataSetPayloadHeader=[UInt16(5)],
+        Payload=[UadpDataSetKeepAlive(UadpDataSetMessageHeader(SequenceNo=UInt16(7)))],
+    )
+    decoded = UadpNetworkMessage.from_binary(Buffer(msg.to_binary()))
+    assert isinstance(decoded.Payload, list)
+    assert len(decoded.Payload) == 1
+    keepalive = decoded.Payload[0]
+    assert isinstance(keepalive, UadpDataSetKeepAlive)
+    assert keepalive.Header.SequenceNo == UInt16(7)
+
+
+async def test_uadp_reader_accepts_keepalive_without_updating_data() -> None:
+    received: list[list[pubsub.DataSetValue]] = []
+
+    class RecordingSubscribed:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            received.append(fields)
+
+        async def on_state_change(self, meta: DataSetMeta, state: ua.PubSubState) -> None:
+            pass
+
+    reader = DataSetReader.new(
+        Variant.from_python(UInt16(1)),
+        UInt16(0),
+        UInt16(1),
+        enabled=True,
+        subscribed=RecordingSubscribed(),
+    )
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        assert reader.timeout_ev is not None
+        await reader.handle_dataset(UadpDataSetKeepAlive(UadpDataSetMessageHeader(SequenceNo=UInt16(1))))
+        assert not received
+        assert reader.timeout_ev.is_set()
+    finally:
+        await reader.stop()
+
+
+async def test_uadp_reader_recovers_from_message_timeout_on_keepalive() -> None:
+    timed_out = asyncio.Event()
+    recovered = asyncio.Event()
+
+    class StateObserver:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            pass
+
+        async def on_state_change(self, meta: DataSetMeta, state: ua.PubSubState) -> None:
+            if state == ua.PubSubState.Error:
+                timed_out.set()
+            elif state == ua.PubSubState.Operational:
+                recovered.set()
+
+    reader = DataSetReader.new(
+        Variant.from_python(UInt16(1)),
+        UInt16(0),
+        UInt16(1),
+        enabled=True,
+        subscribed=StateObserver(),
+    )
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        await asyncio.wait_for(timed_out.wait(), 1)
+        assert await reader.get_state() == ua.PubSubState.Error
+        recovered.clear()
+        await reader.handle_dataset(UadpDataSetKeepAlive(UadpDataSetMessageHeader(SequenceNo=UInt16(1))))
+        await asyncio.wait_for(recovered.wait(), 1)
+        assert await reader.get_state() == ua.PubSubState.Operational
+    finally:
+        await reader.stop()
+
+
+async def test_failing_reader_does_not_block_other_readers() -> None:
+    meta = DataSetMeta.Create("Isolated", dataset_fields=[pubsub.DataSetField.CreateScalar("Value", VariantType.Int32)])
+
+    class FailingSubscribed:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            raise RuntimeError("handler failed")
+
+    received: list[list[pubsub.DataSetValue]] = []
+
+    class RecordingSubscribed:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            received.append(fields)
+
+    group = ReaderGroup.new(
+        name="Isolated readers",
+        reader=[
+            DataSetReader.new(
+                Variant.from_python(UInt16(1)),
+                UInt16(0),
+                UInt16(5),
+                meta=meta,
+                enabled=True,
+                subscribed=FailingSubscribed(),
+            ),
+            DataSetReader.new(
+                Variant.from_python(UInt16(1)),
+                UInt16(0),
+                UInt16(5),
+                meta=meta,
+                enabled=True,
+                subscribed=RecordingSubscribed(),
+            ),
+        ],
+        enable=True,
+    )
+    msg = UadpNetworkMessage(
+        UadpHeader(UInt16(1)),
+        DataSetPayloadHeader=[UInt16(5)],
+        Payload=[UadpDataSetVariant(UadpDataSetMessageHeader(), [Variant.from_python(42)])],
+    )
+    await group.handle_msg(msg)
+    assert len(received) == 1
+
+
+async def test_failing_reader_group_does_not_block_other_reader_groups() -> None:
+    con = _udp_connection("Isolated reader groups")
+
+    class FailingReaderGroup:
+        async def handle_msg(self, msg: UadpNetworkMessage) -> None:
+            raise RuntimeError("group failed")
+
+        def get_name(self) -> String | None:
+            return "Failing"
+
+    received: list[UadpNetworkMessage] = []
+
+    class RecordingReaderGroup:
+        async def handle_msg(self, msg: UadpNetworkMessage) -> None:
+            received.append(msg)
+
+        def get_name(self) -> String | None:
+            return "Recording"
+
+    con._reader_groups = [FailingReaderGroup(), RecordingReaderGroup()]
+    msg = _get_test_msg()
+    await con.got_uadp(msg)
+    assert received == [msg]
+
+
+def test_uadp_writer_group_warns_on_keepalive_time(caplog: pytest.LogCaptureFixture) -> None:
+    group = pubsub.WriterGroup.new_uadp(
+        name=String("G"),
+        writer_group_id=UInt16(1),
+        publishing_interval=ua.Duration(1000),
+        keep_alive_time=ua.Duration(5000),
+    )
+    assert group._cfg.KeepAliveTime == 5000
+    assert "KeepAliveTime" not in caplog.text
+    group = pubsub.WriterGroup.new_uadp(
+        name=String("G"),
+        writer_group_id=UInt16(1),
+        publishing_interval=ua.Duration(10000),
+    )
+    assert group._cfg.PublishingInterval == 10000
+    assert "exceeds KeepAliveTime" in caplog.text
+
+
+async def test_uadp_connection_start_warns_on_keepalive(caplog: pytest.LogCaptureFixture) -> None:
+    cfg = ua.WriterGroupDataType(
+        Name="G",
+        PublishingInterval=ua.Duration(1000),
+        KeepAliveTime=ua.Duration(500),
+        MessageSettings=ua.UadpWriterGroupMessageDataType(),
+    )
+    group = pubsub.WriterGroup(cfg)
+    con = PubSubConnection.udp_uadp(
+        "Long publishing interval", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+    )
+    pubsub.PubSub.new(connections=[con])
+    await con.start()
+    try:
+        assert "exceeds KeepAliveTime" in caplog.text
+    finally:
+        await con.stop()
+
+
+def _enabled_flag_publisher(*writer_enabled: bool) -> tuple[WriterGroup, Mock, Mock]:
+    dataset = DataSetMeta.Create(String("Enabled flags"))
+    pds = pubsub.PublishedDataSet.Create(String("Enabled flags"), dataset)
+    writers = [
+        DataSetWriter.new_uadp(String(f"Writer {index}"), String("Enabled flags"), UInt16(index), enabled=enabled)
+        for index, enabled in enumerate(writer_enabled, start=1)
+    ]
+    group = WriterGroup.new_uadp(String("Enabled flags group"), UInt16(1), writer=writers)
+    sender = Mock()
+    sender.get_publisher_id.return_value = UInt16(1)
+    app = Mock()
+    app.get_published_dataset.return_value = pds
+    return group, sender, app
+
+
+async def test_uadp_writer_group_skips_disabled_dataset_writers() -> None:
+    group, sender, app = _enabled_flag_publisher(True, False, True)
+
+    await group._generate_uadp(sender, app)
+
+    [msgs] = sender.send_uadp.call_args.args
+    [msg] = msgs
+    assert msg.DataSetPayloadHeader == [1, 3]
+    assert len(msg.Payload) == 2
+
+
+async def test_uadp_writer_group_sends_nothing_without_enabled_dataset_writers() -> None:
+    group, sender, app = _enabled_flag_publisher(False, False)
+
+    await group._generate_uadp(sender, app)
+
+    sender.send_uadp.assert_not_called()
+
+
+async def test_disabled_writer_group_does_not_publish_until_it_is_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    group, sender, app = _enabled_flag_publisher(True)
+    group._cfg.Enabled = False
+    cycles = 0
+    states: list[ua.PubSubState] = []
+    sends_while_disabled: list[int] = []
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(delay: float) -> None:
+        nonlocal cycles
+        cycles += 1
+        states.append(await group.get_state())
+        if cycles == 2:
+            sends_while_disabled.append(sender.send_uadp.call_count)
+            group._cfg.Enabled = True
+        if cycles == 4:
+            raise asyncio.CancelledError
+        await real_sleep(0)
+
+    monkeypatch.setattr("asyncua.pubsub.writer.asyncio.sleep", fake_sleep)
+
+    with pytest.raises(asyncio.CancelledError):
+        await group.run(sender, app)
+
+    assert sends_while_disabled == [0]
+    assert sender.send_uadp.call_count == 2
+    assert states == [
+        ua.PubSubState.Disabled,
+        ua.PubSubState.Disabled,
+        ua.PubSubState.Operational,
+        ua.PubSubState.Operational,
+    ]
+
+
+def test_uadp_dataset_message_header_roundtrips_the_valid_flag() -> None:
+    for valid in (True, False):
+        encoded = UadpDataSetMessageHeader(Valid=valid, SequenceNo=UInt16(3)).to_binary(MessageDataSetFlags(0))
+        _, decoded = UadpDataSetMessageHeader.from_binary(Buffer(encoded))
+        assert decoded.Valid is valid
+        assert decoded.SequenceNo == 3
+
+
+async def test_uadp_reader_skips_invalid_dataset_messages() -> None:
+    received: list[list[pubsub.DataSetValue]] = []
+
+    class RecordingSubscribed:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            received.append(fields)
+
+        async def on_state_change(self, meta: DataSetMeta, state: ua.PubSubState) -> None:
+            pass
+
+    meta = DataSetMeta.Create("Invalid", dataset_fields=[pubsub.DataSetField.CreateScalar("Value", VariantType.Int32)])
+    reader = DataSetReader.new(
+        Variant.from_python(UInt16(1)), UInt16(0), UInt16(5), meta=meta, enabled=True, subscribed=RecordingSubscribed()
+    )
+    reader._cfg.MessageReceiveTimeout = 100
+    await reader.start()
+    try:
+        assert reader.timeout_ev is not None
+        await reader.handle_dataset(UadpDataSetVariant(UadpDataSetMessageHeader(Valid=False), [Variant.from_python(1)]))
+        assert not received
+        assert reader.timeout_ev.is_set()
+        await reader.handle_dataset(UadpDataSetVariant(UadpDataSetMessageHeader(Valid=True), [Variant.from_python(2)]))
+        assert len(received) == 1
+    finally:
+        await reader.stop()
+
+
+async def test_uadp_reader_group_delivers_invalid_wire_message_to_no_reader() -> None:
+    received: list[list[pubsub.DataSetValue]] = []
+
+    class RecordingSubscribed:
+        async def on_dataset_received(self, meta: DataSetMeta, fields: list[pubsub.DataSetValue]) -> None:
+            received.append(fields)
+
+        async def on_state_change(self, meta: DataSetMeta, state: ua.PubSubState) -> None:
+            pass
+
+    meta = DataSetMeta.Create("Wire", dataset_fields=[pubsub.DataSetField.CreateScalar("Value", VariantType.Int32)])
+    group = ReaderGroup.new(
+        name="Wire invalid",
+        reader=[
+            DataSetReader.new(
+                Variant.from_python(UInt16(1)),
+                UInt16(0),
+                UInt16(5),
+                meta=meta,
+                enabled=True,
+                subscribed=RecordingSubscribed(),
+            )
+        ],
+        enable=True,
+    )
+    sent = UadpNetworkMessage(
+        UadpHeader(UInt16(1)),
+        DataSetPayloadHeader=[UInt16(5)],
+        Payload=[UadpDataSetVariant(UadpDataSetMessageHeader(Valid=False), [Variant.from_python(42)])],
+    )
+    decoded = UadpNetworkMessage.from_binary(Buffer(sent.to_binary()))
+
+    await group.handle_msg(decoded)
+
+    assert not received

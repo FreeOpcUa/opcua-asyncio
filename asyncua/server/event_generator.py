@@ -107,7 +107,7 @@ class EventGenerator:
         self.event.LocalTime = ua.uaprotocol_auto.TimeZoneDataType()
         localtime = time.localtime(self.event.Time.timestamp())
         self.event.LocalTime.Offset = localtime.tm_gmtoff // 60
-        self.event.LocalTime.DaylightSavingInOffset = bool(localtime.tm_isdst != -1)
+        self.event.LocalTime.DaylightSavingInOffset = localtime.tm_isdst > 0
 
         if message:
             self.event.Message = ua.LocalizedText(message)

@@ -39,7 +39,8 @@ class HistorySQLite(HistoryStorageInterface):
     def __init__(self, path: str = "history.db", max_history_data_response_size: int = 10000) -> None:
         self.max_history_data_response_size = max_history_data_response_size
         self.logger = logging.getLogger(__name__)
-        self._datachanges_period: dict[ua.NodeId, Any] = {}
+        self._datachanges_period: dict[ua.NodeId, tuple[timedelta | None, int]] = {}
+        self._events_period: dict[ua.NodeId, timedelta | None] = {}
         self._db_file = path
         self._event_fields: dict[ua.NodeId, list[str]] = {}
         self._db: aiosqlite.Connection = None  # type: ignore[assignment]
@@ -158,7 +159,7 @@ class HistorySQLite(HistoryStorageInterface):
     ) -> None:
         # get all fields for the event type nodes
         ev_fields = await self._get_event_fields(evtypes)
-        self._datachanges_period[source_id] = period
+        self._events_period[source_id] = period
         self._event_fields[source_id] = ev_fields
         table = self._get_table_name(source_id)
         columns = self._get_event_columns(ev_fields)
@@ -198,7 +199,7 @@ class HistorySQLite(HistoryStorageInterface):
             await self._db.commit()
         except aiosqlite.Error as e:
             self.logger.error("Historizing SQL Insert Error for events from %s: %s", event.emitting_node, e)
-        period = self._datachanges_period[event.emitting_node]
+        period = self._events_period[event.emitting_node]
         if period:
             date_limit = datetime.now(UTC) - period
             try:

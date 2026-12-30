@@ -1063,6 +1063,24 @@ async def test_events_wrong_source(opc):
     await opc.opc.delete_nodes([o])
 
 
+async def test_events_of_type_filter_includes_subtypes(opc):
+    base = await opc.server.get_event_generator()
+    alarm = await opc.server.get_event_generator(ua.NodeIds.ExclusiveLevelAlarmType)
+    efilter = await opc.opc.get_event_filter([ua.NodeIds.BaseEventType], where_clause_generation=False)
+    alarm_type = ua.LiteralOperand(Value=ua.Variant(ua.NodeIds.AlarmConditionType, ua.VariantType.NodeId))
+    efilter.WhereClause.Elements.append(ua.ContentFilterElement(ua.FilterOperator.OfType, [alarm_type]))
+    myhandler = MySubHandler()
+    sub = await opc.opc.create_subscription(100, myhandler)
+    handle = await sub.subscribe_events_with_filter(ua.NodeIds.Server, efilter)
+    await base.trigger(message="not an alarm")
+    await alarm.trigger(message="level is too high")
+    ev = await myhandler.result()
+    assert ev.EventType == ua.NodeIds.ExclusiveLevelAlarmType
+    assert ev.Message.Text == "level is too high"
+    await sub.unsubscribe(handle)
+    await sub.delete()
+
+
 async def test_events_CustomEvent(opc):
     etype = await opc.server.create_custom_event_type(
         2,
@@ -1157,6 +1175,29 @@ async def test_events_CustomEvent_CustomFilter(opc):
     await sub.unsubscribe(handle)
     await sub.delete()
     await opc.opc.delete_nodes([etype])
+
+
+async def test_events_where_clause_on_a_nested_field(opc):
+    evgen = await opc.server.get_event_generator(ua.NodeIds.ExclusiveLevelAlarmType)
+    efilter = await opc.opc.get_event_filter([ua.NodeIds.ExclusiveLevelAlarmType], where_clause_generation=False)
+    active_id = ua.SimpleAttributeOperand(
+        TypeDefinitionId=ua.NodeIds.AlarmConditionType,
+        BrowsePath=[ua.QualifiedName("ActiveState"), ua.QualifiedName("Id")],
+        AttributeId=ua.AttributeIds.Value,
+    )
+    active = ua.LiteralOperand(Value=ua.Variant(True, ua.VariantType.Boolean))
+    efilter.WhereClause.Elements.append(ua.ContentFilterElement(ua.FilterOperator.Equals, [active_id, active]))
+    myhandler = MySubHandler()
+    sub = await opc.opc.create_subscription(100, myhandler)
+    handle = await sub.subscribe_events_with_filter(ua.NodeIds.Server, efilter)
+    setattr(evgen.event, "ActiveState/Id", False)
+    await evgen.trigger(message="level is back to normal")
+    setattr(evgen.event, "ActiveState/Id", True)
+    await evgen.trigger(message="level is too high")
+    ev = await myhandler.result()
+    assert ev.Message.Text == "level is too high"
+    await sub.unsubscribe(handle)
+    await sub.delete()
 
 
 async def test_events_CustomEvent_MyObject(opc):
@@ -1507,16 +1548,16 @@ class _FakeSession:
         self._create_items = create_items
         self.recreated_with = []
 
-    async def create_subscription(self, params, callback):
+    async def create_subscription(self, parameters, callback):
         result = ua.CreateSubscriptionResult()
         result.SubscriptionId = 7
-        result.RevisedPublishingInterval = params.RequestedPublishingInterval
-        result.RevisedLifetimeCount = params.RequestedLifetimeCount
-        result.RevisedMaxKeepAliveCount = params.RequestedMaxKeepAliveCount
+        result.RevisedPublishingInterval = parameters.RequestedPublishingInterval
+        result.RevisedLifetimeCount = parameters.RequestedLifetimeCount
+        result.RevisedMaxKeepAliveCount = parameters.RequestedMaxKeepAliveCount
         return result
 
-    async def create_monitored_items(self, params):
-        return await self._create_items(params)
+    async def create_monitored_items(self, parameters):
+        return await self._create_items(parameters)
 
 
 def _make_subscription(session) -> Subscription:

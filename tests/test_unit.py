@@ -11,7 +11,7 @@ import pickle
 import re
 import uuid
 from dataclasses import FrozenInstanceError, dataclass, field, fields, make_dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import IntEnum, IntFlag
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,6 +31,7 @@ from asyncua.common.event_objects import BaseEvent
 from asyncua.common.structures import StructGenerator
 from asyncua.common.structures104 import clean_name, make_enum, make_structure
 from asyncua.common.ua_utils import string_to_val, string_to_variant, val_to_string
+from asyncua.common.utils import Buffer
 from asyncua.crypto import cert_gen, uacrypto
 from asyncua.crypto.security_policies import SecurityPolicyBasic256Sha256, SecurityPolicyNone
 from asyncua.server.history_sql import HistorySQLite
@@ -46,6 +47,7 @@ from asyncua.ua.ua_binary import (
     _reshape,
     extensionobject_from_binary,
     extensionobject_to_binary,
+    header_from_binary,
     nodeid_from_binary,
     nodeid_to_binary,
     struct_from_binary,
@@ -441,6 +443,7 @@ def test_string_to_variant_localized_text_with_none2():
         ua.LocalizedText("my name is ..."),
         ua.LocalizedText("my name is ...", "en-US"),
         ua.LocalizedText(None, "en-US"),
+        ua.LocalizedText("None", "en-US"),
         ua.LocalizedText(),
         ua.LocalizedText("it's mine", "en-US"),
     ],
@@ -1108,6 +1111,34 @@ def test_where_clause():
     assert wce.eval(ev)
 
 
+@pytest.mark.parametrize(
+    "operand",
+    [
+        ua.SimpleAttributeOperand(
+            BrowsePath=[ua.QualifiedName("LimitState"), ua.QualifiedName("CurrentState"), ua.QualifiedName("Id")]
+        ),
+        ua.AttributeOperand(
+            BrowsePath=ua.RelativePath(
+                [
+                    ua.RelativePathElement(TargetName=ua.QualifiedName("LimitState")),
+                    ua.RelativePathElement(TargetName=ua.QualifiedName("CurrentState")),
+                    ua.RelativePathElement(TargetName=ua.QualifiedName("Id")),
+                ]
+            )
+        ),
+    ],
+    ids=["SimpleAttributeOperand", "AttributeOperand"],
+)
+def test_where_clause_follows_the_whole_browse_path(operand):
+    high = ua.NodeIds.ExclusiveLimitStateMachineType_High
+    literal = ua.LiteralOperand(Value=ua.Variant(high, ua.VariantType.NodeId))
+    element = ua.ContentFilterElement(ua.FilterOperator.Equals, [operand, literal])
+    wce = WhereClauseEvaluator(logging.getLogger(__name__), None, ua.ContentFilter([element]))
+    ev = BaseEvent()
+    ev.add_property("LimitState/CurrentState/Id", high, ua.VariantType.NodeId)
+    assert wce.eval(ev)
+
+
 class MyEnum(_MaskEnum):
     member1 = 0
     member2 = 1
@@ -1399,6 +1430,20 @@ def test_typeid_by_extension_objects_distinguishes_same_named_classes(restore_ua
     assert ua.typeid_by_extension_objects[CollideB] == enc_b
     assert ua.extension_objects_by_datatype[dt_a] is CollideA
     assert ua.extension_objects_by_datatype[dt_b] is CollideB
+
+
+def test_extension_object_encodes_with_its_latest_encoding_id(restore_ua_registry) -> None:
+    @dataclass
+    class Moved:
+        pass
+
+    first = ua.NodeId(70021, 5)
+    second = ua.NodeId(70022, 5)
+
+    ua.register_extension_object("Moved", first, Moved)
+    assert extensionobject_to_binary(Moved()).startswith(nodeid_to_binary(first))
+    ua.register_extension_object("Moved", second, Moved)
+    assert extensionobject_to_binary(Moved()).startswith(nodeid_to_binary(second))
 
 
 def test_get_type_resolves_by_nodeid(restore_ua_registry) -> None:
@@ -1790,6 +1835,22 @@ def _connection(limits: TransportLimits) -> SecureConnection:
     return connection
 
 
+@pytest.mark.parametrize("nonce", [None, b"", bytes(16)])
+def test_set_channel_rejects_nonce_of_wrong_length(nonce: bytes | None) -> None:
+    policy = SecurityPolicyNone()
+    policy.secure_channel_nonce_length = 32
+    connection = SecureConnection(policy, TransportLimits())
+    result = ua.OpenSecureChannelResult(ServerNonce=nonce)
+    with pytest.raises(ua.uaerrors.BadNonceInvalid):
+        connection.set_channel(result, ua.SecurityTokenRequestType.Issue, bytes(32))
+
+
+def test_set_channel_accepts_null_nonce_without_security() -> None:
+    connection = SecureConnection(SecurityPolicyNone(), TransportLimits())
+    connection.set_channel(ua.OpenSecureChannelResult(), ua.SecurityTokenRequestType.Issue, b"")
+    assert connection.remote_nonce == b""
+
+
 def test_incomplete_message_is_capped_by_max_message_size():
     limits = TransportLimits(max_recv_buffer=1024, max_chunk_count=1000, max_message_size=4096)
     connection = _connection(limits)
@@ -1905,6 +1966,8 @@ async def test_absolute_deadband_compares_against_last_reported_value() -> None:
         ua.DataValue(ua.Variant.from_python("text"), StatusCode=ua.StatusCode.UncertainLastUsableValue),
         ua.DataValue(ua.Variant(None, ua.VariantType.Null), StatusCode=ua.StatusCode.BadNoData),
         ua.DataValue(ua.Variant([1, 2, 3], ua.VariantType.Int32)),
+        ua.DataValue(ua.Variant([], ua.VariantType.Double), StatusCode=ua.StatusCode.UncertainLastUsableValue),
+        ua.DataValue(ua.Variant(["a", None], ua.VariantType.String)),
         ua.DataValue(ua.Variant([[1, 2], [3, 4]], ua.VariantType.Int32)),
         ua.DataValue(ua.Variant.from_python(ua.Argument(Name="a"))),
         ua.DataValue(ua.Variant.from_python(ua.NodeId(4, 2))),
@@ -1919,6 +1982,25 @@ def test_monitored_item_snapshot_is_an_independent_equal_copy(dv: ua.DataValue) 
     assert snapshot.StatusCode is not dv.StatusCode
     if isinstance(dv.Value.Value, (list, ua.Argument, ua.NodeId)):
         assert snapshot.Value.Value is not dv.Value.Value
+
+
+def test_monitored_item_snapshot_of_array_is_not_reached_by_later_changes() -> None:
+    numbers = [1.5, 2.5]
+    matrix = [[1, 2], [3, 4]]
+    arguments = [ua.Argument(Name="a")]
+    snapshots = [
+        _snapshot_datavalue(ua.DataValue(ua.Variant(numbers, ua.VariantType.Double))),
+        _snapshot_datavalue(ua.DataValue(ua.Variant(matrix, ua.VariantType.Int32))),
+        _snapshot_datavalue(ua.DataValue(ua.Variant(arguments, ua.VariantType.ExtensionObject))),
+    ]
+    numbers[0] = 9.0
+    matrix[0][0] = 9
+    arguments[0].Name = "b"
+    assert [snapshot.to_python() for snapshot in snapshots] == [
+        [1.5, 2.5],
+        [[1, 2], [3, 4]],
+        [ua.Argument(Name="a")],
+    ]
 
 
 @pytest.mark.parametrize(
@@ -2479,7 +2561,7 @@ class _HistorySession:
     def __init__(self, history_data: Any) -> None:
         self.history_data = history_data
 
-    async def history_read(self, params: ua.HistoryReadParameters) -> list[ua.HistoryReadResult]:
+    async def history_read(self, parameters: ua.HistoryReadParameters) -> list[ua.HistoryReadResult]:
         return [
             ua.HistoryReadResult(StatusCode=ua.StatusCode(ua.StatusCodes.GoodNoData), HistoryData=self.history_data)
         ]
@@ -2555,3 +2637,35 @@ async def test_absolute_deadband_on_arrays_and_non_numbers(
     for value in values:
         await service.datachange_callback(10, ua.DataValue(ua.Variant(value, variant_type)))
     assert reported == expected
+
+
+@pytest.mark.parametrize(
+    ("annotation", "expected"),
+    [
+        ("'ua.Nullable[ua.String]'", "String"),
+        ("'ua.Nullable[list[ua.UInt32]]'", "UInt32"),
+        ("'ua.AllowSubtypes[ua.ExtensionObject]'", "ExtensionObject"),
+        ("'list[ua.QualifiedName]'", "QualifiedName"),
+        ("'ua.LocalizedText | None'", "LocalizedText"),
+    ],
+)
+def test_type_string_from_type_strips_string_wrappers(annotation: str, expected: str) -> None:
+    assert ua.uatypes.type_string_from_type(annotation) == expected
+
+
+@pytest.mark.parametrize("skew", [timedelta(hours=-3), timedelta(0), timedelta(hours=3)])
+def test_client_accepts_previous_token_when_server_clock_differs(skew: timedelta) -> None:
+    client = _connection(TransportLimits())
+    server = _connection(TransportLimits())
+    for token_id, request_type in ((1, ua.SecurityTokenRequestType.Issue), (2, ua.SecurityTokenRequestType.Renew)):
+        token = ua.ChannelSecurityToken(
+            ChannelId=1, TokenId=token_id, CreatedAt=datetime.now(UTC) + skew, RevisedLifetime=3600000
+        )
+        client.set_channel(ua.OpenSecureChannelResult(SecurityToken=token), request_type, b"")
+    client.revolve_tokens()
+    server.security_token.TokenId = 1
+    data = Buffer(server.message_to_binary(b"sent with the old token", request_id=1))
+
+    message = client.receive_from_header_and_body(header_from_binary(data), data)
+
+    assert message.body().read(len(b"sent with the old token")) == b"sent with the old token"

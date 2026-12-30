@@ -6,6 +6,7 @@ Can be used on server side or to implement binary/https opc-ua servers
 from __future__ import annotations
 
 import asyncio
+import dbm
 import logging
 from collections.abc import Callable
 from copy import copy
@@ -13,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from hmac import compare_digest
 from pathlib import Path
 from struct import unpack_from
-from typing import Any
+from typing import Any, TypeAlias
 from urllib.parse import urlparse
 
 from asyncua import ua
@@ -27,14 +28,21 @@ from .address_space import AddressSpace, AttributeService, MethodService, NodeDa
 from .event_generator import EventGenerator
 from .history import HistoryManager
 from .internal_session import InternalSession
+from .server_diagnostics import ServerDiagnostics
 from .subscription_service import SubscriptionService
 from .user_managers import PermissiveUserManager, UserManager
 
 _logger = logging.getLogger(__name__)
 
+SockName: TypeAlias = tuple[str, int] | tuple[str, int, int, int]
+
 
 class ServerDesc:
-    def __init__(self, serv: Any, cap: Any = None) -> None:
+    def __init__(
+        self,
+        serv: ua.ApplicationDescription,
+        cap: list[ua.ExtensionObjectField[ua.DiscoveryConfiguration]] | None = None,
+    ) -> None:
         self.Server = serv
         self.Capabilities = cap
 
@@ -98,6 +106,7 @@ class InternalServer:
         self.node_mgt_service = NodeManagementService(self.aspace)
         self.asyncio_transports: list[Any] = []
         self.subscription_service: SubscriptionService = SubscriptionService(self.aspace, iserver=self)
+        self.diagnostics = ServerDiagnostics(self.subscription_service)
         self.history_manager = HistoryManager(self)
         if user_manager is None:
             _logger.info("No user manager specified. Using default permissive manager instead.")
@@ -112,6 +121,8 @@ class InternalServer:
         self.current_time_node = Node(self.isession, ua.NodeId(ua.ObjectIds.Server_ServerStatus_CurrentTime))
         self.server_status_node = Node(self.isession, ua.NodeId(ua.ObjectIds.Server_ServerStatus))
         self.time_task: asyncio.Task[None] | None = None
+        self.diagnostics_task: asyncio.Task[None] | None = None
+        self._diagnostics_start_enabled: bool = False
         self._time_task_stop = False
         self.match_discovery_endpoint_url: bool = True
         self.match_discovery_source_ip: bool = True
@@ -181,7 +192,7 @@ class InternalServer:
 
     async def load_standard_address_space(self, shelf_file: Path | None = None) -> None:
         if shelf_file:
-            if shelf_file.is_file() or shelf_file.with_suffix(".db").is_file():  # noqa: ASYNC240
+            if await asyncio.to_thread(dbm.whichdb, shelf_file) is not None:
                 # import address space from shelf
                 self.aspace.load_aspace_shelf(shelf_file)
                 return
@@ -242,14 +253,22 @@ class InternalServer:
             ua.ServerState.Running, ua.VariantType.Int32
         )
         await Node(self.isession, ua.NodeId(ua.ObjectIds.Server_ServerStatus_StartTime)).write_value(status.StartTime)
+        await self._init_diagnostics_nodes()
         if not self.disabled_clock:
             self.time_task = asyncio.create_task(self._set_current_time_loop())
+        self.diagnostics_task = asyncio.create_task(self._set_diagnostics_loop())
 
     async def stop(self) -> None:
         self.logger.info("stopping internal server")
+        self._time_task_stop = True
         if self.time_task:
-            self._time_task_stop = True
             await self.time_task
+        if self.diagnostics_task:
+            self.diagnostics_task.cancel()
+            try:
+                await self.diagnostics_task
+            except asyncio.CancelledError:
+                pass
         self.method_service.stop()
         await self.isession.close_session()
         await self.history_manager.stop()
@@ -262,6 +281,65 @@ class InternalServer:
             await self.current_time_node.write_value(status.CurrentTime)
             await asyncio.sleep(1)
 
+    async def _init_diagnostics_nodes(self) -> None:
+        await self._write_diagnostics_snapshot()
+        enabled_flag = ua.NodeId(ua.ObjectIds.Server_ServerDiagnostics_EnabledFlag)
+        variant = ua.Variant(self._diagnostics_start_enabled, ua.VariantType.Boolean)
+        await self.write_attribute_value(enabled_flag, ua.DataValue(variant))
+        if self._diagnostics_start_enabled:
+            self.diagnostics.on_enabled_flag_written(True)
+        self.set_attribute_value_setter(enabled_flag, self._on_enabled_flag_written)
+
+    async def enable_diagnostics(self) -> None:
+        """
+        Start collecting diagnostics data. Same effect as writing TRUE to the
+        EnabledFlag node from a client: resets all counters (Part 5 §6.3.3).
+        Before start() the request is remembered and applied while initializing
+        the diagnostics nodes.
+        """
+        if self.diagnostics_task is None:
+            self._diagnostics_start_enabled = True
+            return
+        await self._set_diagnostics_enabled_flag(True)
+
+    async def disable_diagnostics(self) -> None:
+        """
+        Stop collecting diagnostics data and freeze the diagnostic nodes at
+        their current values. Same effect as writing FALSE to the EnabledFlag
+        node from a client.
+        """
+        if self.diagnostics_task is None:
+            self._diagnostics_start_enabled = False
+            return
+        await self._set_diagnostics_enabled_flag(False)
+
+    async def _set_diagnostics_enabled_flag(self, enabled: bool) -> None:
+        enabled_flag = ua.NodeId(ua.ObjectIds.Server_ServerDiagnostics_EnabledFlag)
+        await self.write_attribute_value(enabled_flag, ua.DataValue(ua.Variant(enabled, ua.VariantType.Boolean)))
+
+    def _on_enabled_flag_written(self, node: NodeData, attr: ua.AttributeIds, value: ua.DataValue) -> None:
+        node.attributes[attr].value = value
+        if attr != ua.AttributeIds.Value or value.Value is None or value.Value.Value is None:
+            return
+        self.diagnostics.on_enabled_flag_written(bool(value.Value.Value))
+
+    async def _set_diagnostics_loop(self) -> None:
+        while not self._time_task_stop:
+            if self.diagnostics.enabled:
+                try:
+                    await self._write_diagnostics_snapshot()
+                except Exception:
+                    self.logger.exception("Error while writing diagnostics nodes")
+            await asyncio.sleep(1)
+
+    async def _write_diagnostics_snapshot(self) -> None:
+        now = datetime.now(UTC)
+        for nodeid, variant in self.diagnostics.node_values(self.diagnostics.snapshot()).items():
+            current = self.read_attribute_value(nodeid).Value
+            if current is not None and current.VariantType == variant.VariantType and current.Value == variant.Value:
+                continue
+            await self.write_attribute_value(nodeid, ua.DataValue(variant, SourceTimestamp=now))
+
     def get_new_channel_id(self) -> int:
         self._channel_id_counter += 1
         return self._channel_id_counter
@@ -273,7 +351,7 @@ class InternalServer:
         self,
         ep_url: str,
         params_ep_url: str | None = None,
-        sockname: tuple[str, int] | None = None,
+        sockname: SockName | None = None,
     ) -> str:
         url = urlparse(ep_url)
         if self.match_discovery_endpoint_url and params_ep_url:
@@ -289,7 +367,7 @@ class InternalServer:
         return url.geturl()
 
     async def get_endpoints(
-        self, params: ua.GetEndpointsParameters | None = None, sockname: tuple[str, int] | None = None
+        self, params: ua.GetEndpointsParameters | None = None, sockname: SockName | None = None
     ) -> list[ua.EndpointDescription]:
         self.logger.info("get endpoint")
         edps = []
@@ -308,13 +386,15 @@ class InternalServer:
         return edps
 
     def find_servers(
-        self, params: ua.FindServersParameters, sockname: tuple[str, int] | None = None
+        self, params: ua.FindServersParameters, sockname: SockName | None = None
     ) -> list[ua.ApplicationDescription]:
         servers = []
         params_server_uris = [uri.split(":") for uri in params.ServerUris] if params.ServerUris else []
         our_application_uris = [edp.Server.ApplicationUri for edp in self.endpoints]
         for desc in self._known_servers.values():
             if params_server_uris:
+                if desc.Server.ApplicationUri is None:
+                    continue
                 serv_uri = desc.Server.ApplicationUri.split(":")
                 if not any(serv_uri[: len(uri)] == uri for uri in params_server_uris):
                     continue
@@ -329,7 +409,11 @@ class InternalServer:
             servers.append(serv)
         return servers
 
-    def register_server(self, server: Any, conf: Any = None) -> None:
+    def register_server(
+        self,
+        server: ua.RegisteredServer,
+        conf: list[ua.ExtensionObjectField[ua.DiscoveryConfiguration]] | None = None,
+    ) -> None:
         appdesc = ua.ApplicationDescription()
         appdesc.ApplicationUri = server.ServerUri
         appdesc.ProductUri = server.ProductUri
@@ -460,7 +544,9 @@ class InternalServer:
         """
         self.user_manager = _checked_user_manager(user_manager)
 
-    def decrypt_user_token(self, isession: Any, token: ua.UserNameIdentityToken) -> tuple[str | None, str | None]:
+    def decrypt_user_token(
+        self, isession: InternalSession, token: ua.UserNameIdentityToken
+    ) -> tuple[str | None, str | None]:
         """
         unpack the username and password for the benefit of the user defined user manager
         """
@@ -486,14 +572,19 @@ class InternalServer:
 
     @staticmethod
     def _password_from_secret(secret: bytes, server_nonce: bytes) -> bytes:
-        if len(secret) < 4 or unpack_from("<I", secret)[0] != len(secret) - 4:
+        if len(secret) < 4:
             raise ValueError("Wrong length in encrypted password")
-        password_end = len(secret) - len(server_nonce)
-        if not server_nonce or password_end < 4 or not compare_digest(secret[password_end:], server_nonce):
+        token_end = 4 + unpack_from("<I", secret)[0]
+        if token_end > len(secret):
+            raise ValueError("Wrong length in encrypted password")
+        password_end = token_end - len(server_nonce)
+        if not server_nonce or password_end < 4 or not compare_digest(secret[password_end:token_end], server_nonce):
             raise ValueError("Encrypted password does not carry the server nonce of the session")
         return secret[4:password_end]
 
-    def verify_x509_token(self, isession: Any, token: ua.X509IdentityToken, signature: ua.SignatureData) -> bytes:
+    def verify_x509_token(
+        self, isession: InternalSession, token: ua.X509IdentityToken, signature: ua.SignatureData
+    ) -> bytes:
         """
         verify certificate signature
         """

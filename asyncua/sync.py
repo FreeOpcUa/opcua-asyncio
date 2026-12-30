@@ -19,10 +19,21 @@ from typing import Any, ParamSpec, Protocol, Self, TypeVar
 from cryptography import x509
 
 from asyncua import client, common, server, ua
-from asyncua.common import node, shortcuts, subscription, type_dictionary_builder, xmlexporter
+from asyncua.common import (
+    copy_node_util,
+    instantiate_util,
+    node,
+    shortcuts,
+    structures104,
+    subscription,
+    type_dictionary_builder,
+    ua_utils,
+    xmlexporter,
+)
 from asyncua.common.callback import CallbackType
 from asyncua.common.event_objects import BaseEvent
 from asyncua.common.events import Event
+from asyncua.common.session_interface import AbstractSession
 from asyncua.common.structures import StructGenerator
 from asyncua.crypto import security_policies, uacrypto, validator
 from asyncua.crypto.permission_rules import PermissionRuleset
@@ -227,17 +238,17 @@ def sync_async_client_method(aio_func: Callable[..., Any]) -> Callable[[Client],
 def call_method_full(parent: SyncNode, methodid: ua.NodeId, *args: Any) -> ua.CallMethodResult: ...
 
 
-@syncfunc(aio_func=common.ua_utils.data_type_to_variant_type)
+@syncfunc(aio_func=ua_utils.data_type_to_variant_type)
 def data_type_to_variant_type(dtype_node: SyncNode) -> ua.VariantType: ...
 
 
-@syncfunc(aio_func=common.copy_node_util.copy_node)
+@syncfunc(aio_func=copy_node_util.copy_node)
 def copy_node(
     parent: SyncNode, node: SyncNode, nodeid: ua.NodeId | None = None, recursive: bool = True
 ) -> list[SyncNode]: ...
 
 
-@syncfunc(aio_func=common.instantiate_util.instantiate)
+@syncfunc(aio_func=instantiate_util.instantiate)
 def instantiate(
     parent: SyncNode,
     node_type: SyncNode,
@@ -302,7 +313,7 @@ class Client:
         self.close_tloop, self.tloop = init_tloop(tloop, sync_wrapper_timeout)
         try:
             self.aio_obj: client.Client = client.Client(url, timeout, watchdog_intervall)
-            self.nodes: Shortcuts = Shortcuts(self.tloop, self.aio_obj.uaclient)
+            self.nodes: Shortcuts = Shortcuts(self.tloop, self.aio_obj.uaclient.session)
         except Exception:
             self._stop_own_tloop()
             raise
@@ -655,7 +666,7 @@ class RCClient(Client):
             self.aio_obj = client.reverse_connect.RCClient(
                 rc_server, rc_timeout=rc_timeout, timeout=timeout, watchdog_intervall=watchdog_intervall
             )
-            self.nodes: Shortcuts = Shortcuts(self.tloop, self.aio_obj.uaclient)
+            self.nodes: Shortcuts = Shortcuts(self.tloop, self.aio_obj.uaclient.session)
         except Exception:
             self._stop_own_tloop()
             raise
@@ -757,7 +768,7 @@ class Shortcuts:
     Organizes: SyncNode
     HasEncoding: SyncNode
 
-    def __init__(self, tloop: ThreadLoop, aio_server: Any) -> None:
+    def __init__(self, tloop: ThreadLoop, aio_server: AbstractSession) -> None:
         self.tloop: ThreadLoop = tloop
         self.aio_obj: shortcuts.Shortcuts = shortcuts.Shortcuts(aio_server)
         for k, v in self.aio_obj.__dict__.items():
@@ -839,6 +850,12 @@ class Server:
 
     def disable_clock(self, val: bool = True) -> None:
         return self.aio_obj.disable_clock(val)
+
+    @syncmethod
+    def enable_diagnostics(self) -> None: ...
+
+    @syncmethod
+    def disable_diagnostics(self) -> None: ...
 
     @syncmethod
     def register_namespace(self, uri: str) -> int: ...
@@ -1499,7 +1516,9 @@ class Subscription:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type: Any, exc_value: Any, tb: Any) -> None:
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc_value: BaseException | None, tb: TracebackType | None
+    ) -> None:
         self.delete()
 
     def __iter__(self) -> Self:
@@ -1687,10 +1706,10 @@ def new_struct_field(
     optional: bool = False,
     description: str = "",
 ) -> ua.StructureField:
-    return common.structures104.new_struct_field(name, datatype, array, optional, description)
+    return structures104.new_struct_field(name, datatype, array, optional, description)
 
 
-@syncfunc(aio_func=common.structures104.new_enum)
+@syncfunc(aio_func=structures104.new_enum)
 def new_enum(
     server: Server | Client,
     ns: int,
@@ -1700,7 +1719,7 @@ def new_enum(
 ) -> SyncNode: ...
 
 
-@syncfunc(aio_func=common.structures104.new_enum_with_id)
+@syncfunc(aio_func=structures104.new_enum_with_id)
 def new_enum_with_id(
     server: Server | Client,
     nodeid: ua.NodeId,
@@ -1710,7 +1729,7 @@ def new_enum_with_id(
 ) -> SyncNode: ...
 
 
-@syncfunc(aio_func=common.structures104.new_struct)
+@syncfunc(aio_func=structures104.new_struct)
 def new_struct(
     server: Server | Client,
     ns: int,
@@ -1720,7 +1739,7 @@ def new_struct(
 ) -> tuple[SyncNode, list[SyncNode]]: ...
 
 
-@syncfunc(aio_func=common.structures104.new_struct_with_id)
+@syncfunc(aio_func=structures104.new_struct_with_id)
 def new_struct_with_id(
     server: Server | Client,
     nodeid: ua.NodeId,
