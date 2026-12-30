@@ -88,3 +88,21 @@ def test_add_node_stores_write_masks_as_uint32() -> None:
         assert variant is not None
         assert variant.VariantType == ua.VariantType.UInt32
         assert variant.Value == expected
+
+
+def test_fill_address_space_does_not_log_postponed_nodes(caplog: pytest.LogCaptureFixture) -> None:
+    node_mgt_service = NodeManagementService(AddressSpace())
+    with caplog.at_level("INFO", logger="asyncua.server.address_space"):
+        standard_address_space.fill_address_space(node_mgt_service)
+    assert [r.getMessage() for r in caplog.records if "requested parent node" in r.getMessage()] == []
+
+
+def test_add_nodes_logs_missing_parent(caplog: pytest.LogCaptureFixture) -> None:
+    node_mgt_service = NodeManagementService(AddressSpace())
+    item = ua.AddNodesItem()
+    item.RequestedNewNodeId = ua.NodeId(1, 1)
+    item.ParentNodeId = ua.NodeId(2, 1)
+    with caplog.at_level("INFO", logger="asyncua.server.address_space"):
+        results = node_mgt_service.add_nodes([item])
+    assert results[0].StatusCode.value == ua.StatusCodes.BadParentNodeIdInvalid
+    assert any("requested parent node" in r.getMessage() for r in caplog.records)
