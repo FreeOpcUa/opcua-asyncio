@@ -18,6 +18,7 @@ from asyncua import ua
 
 if TYPE_CHECKING:
     from .internal_session import InternalSession
+    from .internal_subscription import InternalSubscription
     from .subscription_service import SubscriptionService
 
 
@@ -131,6 +132,9 @@ class ServerDiagnostics:
         elif reason is SessionCloseReason.ABORT and activated:
             self._session_abort_count += 1
 
+    def get_session(self, session_id: ua.NodeId) -> InternalSession | None:
+        return self._sessions.get(session_id)
+
     def on_request_rejected(self, code: ua.StatusCode, typeid: ua.NodeId) -> None:
         if not self.enabled:
             return
@@ -216,7 +220,9 @@ class ServerDiagnostics:
         summary.RejectedRequestsCount = self._rejected_requests_count
         return summary
 
-    def session_snapshot(self, session: InternalSession) -> ua.SessionDiagnosticsDataType:
+    def session_snapshot(
+        self, session: InternalSession, subscriptions: list[InternalSubscription] | None = None
+    ) -> ua.SessionDiagnosticsDataType:
         entry = ua.SessionDiagnosticsDataType()
         entry.SessionId = session.session_id
         entry.SessionName = session.session_name
@@ -228,9 +234,10 @@ class ServerDiagnostics:
         entry.MaxResponseMessageSize = session.max_response_message_size
         entry.ClientConnectionTime = session.connection_time
         entry.ClientLastContactTime = session.last_contact
-        subscriptions = [
-            sub for sub in self._subscription_service.subscriptions.values() if sub.session_id == session.session_id
-        ]
+        if subscriptions is None:
+            subscriptions = [
+                sub for sub in self._subscription_service.subscriptions.values() if sub.session_id == session.session_id
+            ]
         entry.CurrentSubscriptionsCount = len(subscriptions)
         entry.CurrentMonitoredItemsCount = sum(sub.monitored_item_srv.monitored_items_count for sub in subscriptions)
         if session.channel_owner is not None:
@@ -258,7 +265,13 @@ class ServerDiagnostics:
         return entry
 
     def _session_diagnostics_array(self) -> ua.Variant:
-        entries = [self.session_snapshot(session) for session in self._sessions.values()]
+        subs_by_session: dict[ua.NodeId, list[InternalSubscription]] = {}
+        for sub in self._subscription_service.subscriptions.values():
+            subs_by_session.setdefault(sub.session_id, []).append(sub)
+        entries = [
+            self.session_snapshot(session, subs_by_session.get(session.session_id, []))
+            for session in self._sessions.values()
+        ]
         if not entries:
             return ua.Variant([], ua.VariantType.ExtensionObject, is_array=True)
         return ua.Variant.from_python(entries)

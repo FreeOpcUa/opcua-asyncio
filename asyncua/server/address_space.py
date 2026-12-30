@@ -241,6 +241,14 @@ class AttributeService:
     def __init__(self, aspace: AddressSpace) -> None:
         self.logger = logging.getLogger(__name__)
         self._aspace: AddressSpace = aspace
+        self._authenticated_read_nodes: set[ua.NodeId] = set()
+
+    def require_authenticated_reads(self, nodeids: collections.abc.Iterable[ua.NodeId]) -> None:
+        """
+        Restrict reads of these nodes to non-anonymous users; anonymous reads get
+        BadUserAccessDenied. Used for security-related diagnostics (Part 5 12.12).
+        """
+        self._authenticated_read_nodes.update(nodeids)
 
     def read(self, params: ua.ReadParameters, user: User = User(role=UserRole.Admin)) -> list[ua.DataValue]:
         # self.logger.debug("read %s", params)
@@ -297,6 +305,8 @@ class AttributeService:
     def read_denial(self, readvalue: ua.ReadValueId, user: User) -> int | None:
         if user.role == UserRole.Admin:
             return None
+        if user.role == UserRole.Anonymous and readvalue.NodeId in self._authenticated_read_nodes:
+            return ua.StatusCodes.BadUserAccessDenied
         return self._read_denial(readvalue)
 
     def _read_denial(self, readvalue: ua.ReadValueId) -> int | None:

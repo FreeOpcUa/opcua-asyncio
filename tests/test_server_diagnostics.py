@@ -14,7 +14,7 @@ import pytest
 from asyncua import Client, Server, ua
 from asyncua.common.subscription import DataChangeEvent
 from asyncua.common.utils import Buffer
-from asyncua.crypto.permission_rules import User
+from asyncua.crypto.permission_rules import PermissionRuleset, User, UserRole
 from asyncua.server.internal_session import ChannelSecurity
 from asyncua.server.server_diagnostics import _SERVICE_FIELD_BY_TYPEID, ServerDiagnostics, SessionCloseReason
 from asyncua.ua.ua_binary import variant_from_binary, variant_to_binary
@@ -50,10 +50,16 @@ def _child_node(field: str) -> ua.NodeId:
     return ua.NodeId(getattr(ua.ObjectIds, f"Server_ServerDiagnostics_ServerDiagnosticsSummary_{field}"))
 
 
-async def _start_server(port: int, enable_diagnostics: bool = False) -> Server:
+async def _start_server(
+    port: int,
+    enable_diagnostics: bool = False,
+    permission_ruleset: PermissionRuleset | None = None,
+) -> Server:
     srv = Server()
     await srv.init()
     srv.set_endpoint(f"opc.tcp://127.0.0.1:{port}")
+    if permission_ruleset is not None:
+        srv._permission_ruleset = permission_ruleset
     if enable_diagnostics:
         await srv.enable_diagnostics()
     await srv.start()
@@ -519,6 +525,110 @@ async def test_session_security_diagnostics_array() -> None:
     finally:
         await client.disconnect()
         await srv.stop()
+
+
+class _AnonymousUserManager:
+    def get_user(
+        self,
+        iserver: Any,
+        username: str | None = None,
+        password: str | None = None,
+        certificate: bytes | None = None,
+    ) -> User:
+        return User(role=UserRole.Anonymous)
+
+
+class _AllowAllRuleset:
+    def check_validity(self, user: User, action_type_id: ua.NodeId, body: Any) -> bool:
+        return True
+
+
+async def test_security_diagnostics_array_requires_authenticated_user() -> None:
+    """Part 5 12.12: SessionSecurityDiagnosticsArray is security-related and
+    shall only be accessible by authorised users; a session whose user manager
+    grants the Anonymous role must be denied."""
+    port = find_free_port()
+    srv = await _start_server(port, enable_diagnostics=True, permission_ruleset=_AllowAllRuleset())
+    srv.iserver.set_user_manager(_AnonymousUserManager())
+    client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
+    try:
+        await client.connect()
+        with pytest.raises(ua.uaerrors.BadUserAccessDenied):
+            await client.get_node(_SECURITY_ARRAY_NODE).read_value()
+        value = await client.get_node(_SESSION_ARRAY_NODE).read_value()
+        assert isinstance(value, list)
+    finally:
+        await client.disconnect()
+        await srv.stop()
+
+
+async def test_security_diagnostics_array_readable_by_authenticated_client() -> None:
+    port = find_free_port()
+    srv = await _start_server(port, enable_diagnostics=True)
+    client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
+    client.server_uri = f"opc.tcp://127.0.0.1:{port}"
+    client.set_user("alice")
+    try:
+        await client.connect()
+
+        async def entry_available() -> bool:
+            value = await client.get_node(_SECURITY_ARRAY_NODE).read_value()
+            return isinstance(value, list) and len(value) >= 1
+
+        await _wait_until(entry_available)
+        value = await client.get_node(_SECURITY_ARRAY_NODE).read_value()
+        assert isinstance(value, list) and len(value) >= 1
+        assert isinstance(value[0], ua.SessionSecurityDiagnosticsDataType)
+    finally:
+        await client.disconnect()
+        await srv.stop()
+
+
+async def test_transfer_counters_distinguish_client_change() -> None:
+    """Part 5 Table 252: TransferredToSameClientCount counts transfers to a new
+    session of the same client, TransferredToAltClientCount transfers to a
+    session of a different client (compared by the client ApplicationUri)."""
+    from asyncua.server.address_space import AddressSpace
+    from asyncua.server.internal_subscription import InternalSubscription
+    from asyncua.server.subscription_service import SubscriptionService
+
+    async def _callback(*args: Any, **kwargs: Any) -> None:
+        pass
+
+    data = ua.CreateSubscriptionResult()
+    data.SubscriptionId = 42
+    data.RevisedPublishingInterval = 500.0
+    data.RevisedMaxKeepAliveCount = 20
+    data.RevisedLifetimeCount = 100
+    sub = InternalSubscription(data, AddressSpace(), _callback, ua.NodeId(1), user_identity=("Anonymous", ""))
+    service: Any = SubscriptionService(AddressSpace())
+    service.iserver = SimpleNamespace(diagnostics=ServerDiagnostics(service))
+    service.subscriptions[42] = sub
+    sessions = service.iserver.diagnostics._sessions
+    sessions[ua.NodeId(1)] = SimpleNamespace(client_application_uri="urn:app:one")
+    sessions[ua.NodeId(2)] = SimpleNamespace(client_application_uri="urn:app:one")
+    sessions[ua.NodeId(3)] = SimpleNamespace(client_application_uri="urn:app:two")
+
+    params = ua.TransferSubscriptionsParameters()
+    params.SubscriptionIds = [42]
+
+    results = await service.transfer_subscriptions(params, ua.NodeId(2), _callback, user_identity=("Anonymous", ""))
+    assert results[0].StatusCode.is_good()
+    assert sub.transfer_request_count == 1
+    assert sub.transferred_to_same_client_count == 1
+    assert sub.transferred_to_alt_client_count == 0
+
+    results = await service.transfer_subscriptions(params, ua.NodeId(3), _callback, user_identity=("Anonymous", ""))
+    assert results[0].StatusCode.is_good()
+    assert sub.transfer_request_count == 2
+    assert sub.transferred_to_same_client_count == 1
+    assert sub.transferred_to_alt_client_count == 1
+
+    results = await service.transfer_subscriptions(params, ua.NodeId(4), _callback, user_identity=("Anonymous", ""))
+    assert results[0].StatusCode.is_good()
+    assert sub.transfer_request_count == 3
+    assert sub.transferred_to_same_client_count == 1
+    assert sub.transferred_to_alt_client_count == 2
 
 
 async def test_subscription_diagnostics_array() -> None:

@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from asyncua.common.events import Event
 
     from .internal_server import InternalServer
+    from .internal_session import InternalSession
 
 
 class SubscriptionService:
@@ -235,6 +236,11 @@ class SubscriptionService:
             if sub.session_id == session_id:
                 sub.user_identity = user_identity
 
+    def _get_session(self, session_id: ua.NodeId) -> InternalSession | None:
+        if self.iserver is None:
+            return None
+        return self.iserver.diagnostics.get_session(session_id)
+
     async def transfer_subscriptions(
         self,
         params: ua.TransferSubscriptionsParameters,
@@ -263,7 +269,16 @@ class SubscriptionService:
             sub.pub_request_callback = request_callback
             sub.transfer_request_count += 1
             if previous_session_id != session_id:
-                sub.transferred_to_same_client_count += 1
+                old_session = self._get_session(previous_session_id)
+                new_session = self._get_session(session_id)
+                if (
+                    old_session is not None
+                    and new_session is not None
+                    and old_session.client_application_uri == new_session.client_application_uri
+                ):
+                    sub.transferred_to_same_client_count += 1
+                else:
+                    sub.transferred_to_alt_client_count += 1
             result.AvailableSequenceNumbers = sorted(sub._not_acknowledged_results.keys())
             results.append(result)
         return results

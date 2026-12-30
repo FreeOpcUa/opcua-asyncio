@@ -107,6 +107,13 @@ class InternalServer:
         self.asyncio_transports: list[Any] = []
         self.subscription_service: SubscriptionService = SubscriptionService(self.aspace, iserver=self)
         self.diagnostics = ServerDiagnostics(self.subscription_service)
+        self.attribute_service.require_authenticated_reads(
+            [
+                ua.NodeId(
+                    ua.ObjectIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionSecurityDiagnosticsArray
+                )
+            ]
+        )
         self.history_manager = HistoryManager(self)
         if user_manager is None:
             _logger.info("No user manager specified. Using default permissive manager instead.")
