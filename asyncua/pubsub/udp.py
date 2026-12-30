@@ -84,8 +84,6 @@ class UdpSettings:
             self.DiscoveryAddr = ("224.0.2.14", 4840)
 
     def discovery_address(self) -> tuple[str, int]:
-        # Part 14 7.3.2.1: the default DiscoveryAddress for UDP is the IANA
-        # registered multicast address and port 4840.
         return self.DiscoveryAddr or ("224.0.2.14", 4840)
 
     def required_addr(self) -> tuple[str, int]:

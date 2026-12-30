@@ -332,8 +332,6 @@ class PubSubConnection(PubSubInformationModel):
         await self._set_state(PubSubState.Operational)
         rate = getattr(self._network_settings, "DiscoveryRate", 0)
         if rate > 0:
-            # Part 14 7.2.4.6.1: a Publisher configured for periodic announcements
-            # sends them cyclically in addition to answering discovery probes.
             addr = self._network_settings.discovery_address()
             self._send_discovery_announcement(addr)
             self._announcement_task = asyncio.create_task(self._discover_loop(rate))
@@ -598,8 +596,6 @@ class PubSubConnection(PubSubInformationModel):
             ),
         )
         self._protocol.send_uadp_to(addr, msg)
-        # Table 168: the sequence number increments in the scope of the
-        # PublisherId; 0 is the first value.
         self._announcement_seq = (self._announcement_seq + 1) % 0x10000
 
     async def _discover_loop(self, rate: int) -> None:
