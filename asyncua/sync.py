@@ -19,6 +19,7 @@ from typing import Any, ParamSpec, Protocol, Self, TypeVar
 from cryptography import x509
 
 from asyncua import client, common, server, ua
+from asyncua.client.ua_session import UaSession
 from asyncua.common import (
     copy_node_util,
     instantiate_util,
@@ -562,6 +563,19 @@ class Client:
         password: str | None = None,
         certificate: x509.Certificate | None = None,
     ) -> ua.ActivateSessionResult: ...
+
+    def build_activate_session_parameters(
+        self,
+        session: UaSession | None = None,
+        *,
+        username: str | None = None,
+        password: str | None = None,
+        certificate: x509.Certificate | None = None,
+    ) -> ua.ActivateSessionParameters:
+        """Build activation parameters for the given session or the default session."""
+        return self.aio_obj.build_activate_session_parameters(
+            session, username=username, password=password, certificate=certificate
+        )
 
     @syncmethod
     def close_session(self) -> None: ...
