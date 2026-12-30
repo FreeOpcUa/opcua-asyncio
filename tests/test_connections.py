@@ -205,3 +205,26 @@ async def test_server_closes_connection_on_oversized_chunk_header() -> None:
     protocol.data_received(header + b"x" * 100)
     assert transport.closed
     assert protocol.messages.empty()
+
+
+async def test_server_stops_processing_requests_while_writing_is_paused() -> None:
+    protocol = OPCUAProtocol(SimpleNamespace(max_pending_messages_per_connection=10), [], [], [], TransportLimits())
+    processed = asyncio.Event()
+
+    async def process_one_msg(header: object, buf: object) -> bool:
+        processed.set()
+        return False
+
+    protocol._process_one_msg = process_one_msg
+    protocol.transport = Mock()
+    protocol.pause_writing()
+    protocol.transport.pause_reading.assert_called_once()
+    protocol.messages.put_nowait(("header", "body"))
+    task = asyncio.create_task(protocol._process_received_message_loop())
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert not processed.is_set()
+    protocol.resume_writing()
+    protocol.transport.resume_reading.assert_called_once()
+    await asyncio.wait_for(task, 5)
+    assert processed.is_set()
