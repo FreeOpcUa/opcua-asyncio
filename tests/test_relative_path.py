@@ -3,7 +3,7 @@ import pytest
 from asyncua.common.utils import Buffer
 from asyncua.ua.object_ids import ObjectIds
 from asyncua.ua.ua_binary import struct_from_binary, struct_to_binary
-from asyncua.ua.uatypes import QualifiedName, RelativePath
+from asyncua.ua.uatypes import NodeId, QualifiedName, RelativePath, RelativePathElement
 
 
 def test_relative_path():
@@ -149,6 +149,18 @@ def test_relative_path_with_non_standard_reference_type():
 
     with pytest.raises(ValueError):
         RelativePath.from_string("<1:ConnectedTo>1:Boiler/")
+
+
+def test_relative_path_rejects_custom_reference_named_like_standard_reference() -> None:
+    with pytest.raises(ValueError, match="Non-standard ReferenceTypes"):
+        RelativePath.from_string("<2:HasChild>2:Pump")
+
+
+@pytest.mark.parametrize("identifier", [ObjectIds.HierarchicalReferences, ObjectIds.Aggregates, ObjectIds.HasChild])
+def test_relative_path_rejects_custom_reference_with_standard_numeric_id(identifier: int) -> None:
+    element = RelativePathElement(ReferenceTypeId=NodeId(identifier, 2), TargetName=QualifiedName("Pump", 2))
+    with pytest.raises(ValueError, match="Non-standard ReferenceTypes"):
+        RelativePath(Elements=[element]).to_string()
 
 
 def test_relative_path_with_invalid_format():

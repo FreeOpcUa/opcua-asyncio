@@ -173,3 +173,8 @@ mind that browsing through the nodes will create network traffic and server load
 you already know the NodeId using :meth:`~asyncua.client.client.Client.get_node` should
 be preferred. You might also consider caching NodeIds which you found through browsing
 to reduce the traffic.
+
+The text format supported by :meth:`~asyncua.ua.RelativePath.from_string` and
+:meth:`~asyncua.ua.RelativePath.to_string` requires reference types in namespace zero.
+Target names can use other namespaces. For example, :code:`<HasChild>2:Pump` uses
+the standard HasChild reference, while :code:`<2:HasChild>2:Pump` raises :code:`ValueError`.
