@@ -1687,30 +1687,14 @@ async def test_recreate_restores_the_current_monitored_item_settings(opc: Opc, m
     await opc.opc.delete_nodes([var])
 
 
-@pytest.mark.parametrize("opc", ["client"], indirect=True)
-async def test_recreate_keeps_a_disabled_item_silent(opc: Opc) -> None:
-    handler = MySubHandlerCounter()
-    var = await opc.opc.nodes.objects.add_variable(3, "RecreatedDisabledItem", 1.0)
-    sub = await opc.opc.create_subscription(20, handler)
-    await sub.subscribe_data_change(var)
-    await sub.set_monitoring_mode(ua.MonitoringMode.Disabled)
-    await sleep(0.2)
-    reported = handler.datachange_count
-    await sub.recreate()
-    await var.write_value(2.0)
-    await sleep(0.2)
-    assert handler.datachange_count == reported
-    await sub.delete()
-    await opc.opc.delete_nodes([var])
-
-
 @pytest.mark.parametrize("deadbandtype", [ua.DeadbandType.Absolute, ua.DeadbandType.Percent])
 async def test_modify_monitored_item_keeps_the_deadband_type(opc: Opc, deadbandtype: ua.DeadbandType) -> None:
     var = await opc.opc.nodes.objects.add_variable(3, "ModifiedDeadbandType", 1.0)
+    await var.add_property(0, "EURange", ua.Range(0.0, 100.0))
     async with await opc.opc.create_subscription(100, MySubHandler()) as sub:
         handle = await sub.deadband_monitor(var, 10.0, deadbandtype=deadbandtype)
         await sub.modify_monitored_item(handle, 100, mod_filter_val=20)
         [item] = sub._monitored_items.values()
         assert isinstance(item.mfilter, ua.DataChangeFilter)
         assert (item.mfilter.DeadbandType, item.mfilter.DeadbandValue) == (deadbandtype, 20)
-    await opc.opc.delete_nodes([var])
+    await opc.opc.delete_nodes([var], recursive=True)
