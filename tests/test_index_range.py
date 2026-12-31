@@ -1,7 +1,10 @@
 import pytest
 
-from asyncua import ua
+from asyncua import Node, Subscription, ua
+from asyncua.common.subscription import DataChangeEvent
 from asyncua.server.index_range import IndexRangeError, read_index_range, write_index_range
+
+from .conftest import Opc
 
 ARRAY = ua.DataValue(ua.Variant([10, 11, 12, 13], ua.VariantType.Int32))
 TEXT = ua.DataValue(ua.Variant("abcdef", ua.VariantType.String))
@@ -79,4 +82,39 @@ async def test_index_range_through_read_and_write_services(opc) -> None:
     assert (await node.read_attribute(ua.AttributeIds.Value, indexrange="2:3")).Value.Value == [22, 13]
     with pytest.raises(ua.uaerrors.BadIndexRangeNoData):
         await node.read_attribute(ua.AttributeIds.Value, indexrange="7")
+    await opc.opc.delete_nodes([node])
+
+
+async def _subscribe_range(sub: Subscription, node: Node, index_range: str) -> int | ua.StatusCode:
+    request = ua.MonitoredItemCreateRequest(
+        ItemToMonitor=ua.ReadValueId(node.nodeid, ua.AttributeIds.Value, index_range),
+        MonitoringMode=ua.MonitoringMode.Reporting,
+        RequestedParameters=ua.MonitoringParameters(ClientHandle=1),
+    )
+    return (await sub.create_monitored_items([request]))[0]
+
+
+async def _next_value(sub: Subscription) -> ua.DataValue:
+    event = await sub.next_event(timeout=5)
+    assert isinstance(event, DataChangeEvent)
+    return event.data.monitored_item.Value
+
+
+async def test_monitored_item_reports_only_its_index_range(opc: Opc) -> None:
+    node = await opc.opc.nodes.objects.add_variable(2, "MonitoredIndexRange", [10, 11, 12, 13], ua.VariantType.Int32)
+    async with await opc.opc.create_subscription(10) as sub:
+        assert isinstance(await _subscribe_range(sub, node, "1:2"), int)
+        assert (await _next_value(sub)).Value == ua.Variant([11, 12], ua.VariantType.Int32)
+        for value in ([0, 11, 12, 0], [0, 11, 22, 0], [5], [5, 6]):
+            await node.write_value(value, ua.VariantType.Int32)
+        assert (await _next_value(sub)).Value == ua.Variant([11, 22], ua.VariantType.Int32)
+        assert (await _next_value(sub)).StatusCode == ua.StatusCode(ua.StatusCodes.BadIndexRangeNoData)
+        assert (await _next_value(sub)).Value == ua.Variant([6], ua.VariantType.Int32)
+    await opc.opc.delete_nodes([node])
+
+
+async def test_monitored_item_with_invalid_index_range_is_refused(opc: Opc) -> None:
+    node = await opc.opc.nodes.objects.add_variable(2, "MonitoredInvalidIndexRange", [1, 2], ua.VariantType.Int32)
+    async with await opc.opc.create_subscription(10) as sub:
+        assert await _subscribe_range(sub, node, "2:1") == ua.StatusCode(ua.StatusCodes.BadIndexRangeInvalid)
     await opc.opc.delete_nodes([node])

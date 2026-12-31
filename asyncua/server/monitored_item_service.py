@@ -13,6 +13,7 @@ from logging import Logger
 from typing import TYPE_CHECKING, Any
 
 from asyncua import ua
+from asyncua.server.index_range import IndexRangeError, parse_index_range, read_index_range
 from asyncua.ua.ua_binary import test_bit
 
 from .address_space import AddressSpace
@@ -220,6 +221,12 @@ class MonitoredItemService:
         if denial is not None:
             result.StatusCode = ua.StatusCode(denial)
             return result
+        if params.ItemToMonitor.IndexRange:
+            try:
+                parse_index_range(params.ItemToMonitor.IndexRange)
+            except IndexRangeError as error:
+                result.StatusCode = ua.StatusCode(error.code)
+                return result
         result.StatusCode, handle = self.aspace.add_datachange_callback(
             params.ItemToMonitor.NodeId, params.ItemToMonitor.AttributeId, self.datachange_callback
         )
@@ -328,6 +335,8 @@ class MonitoredItemService:
             mdata = self._monitored_items[mid]
             if mdata.mode != ua.MonitoringMode.Reporting:
                 return
+            if mdata.read_value_id is not None and mdata.read_value_id.IndexRange:
+                value = read_index_range(value, mdata.read_value_id.IndexRange)
             mdata.mvalue.set_current_datavalue(value)
             if mdata.filter:
                 deadband_flag_pass = self._is_data_changed(
