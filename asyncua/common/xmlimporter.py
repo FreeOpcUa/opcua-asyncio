@@ -701,7 +701,7 @@ class XmlImporter:
         attrs.DisplayName = ua.LocalizedText(obj.displayname)
         if obj.datatype is not None:
             attrs.DataType = _require(obj.datatype, ua.NodeId)
-        if obj.value:
+        if obj.value is not None:
             attrs.Value = await self._add_variable_value(
                 obj,
             )
