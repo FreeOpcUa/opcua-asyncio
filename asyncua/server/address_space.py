@@ -87,6 +87,28 @@ _NODE_ATTRIBUTE_TABLE = tuple(
     )
 )
 
+_MANDATORY_ATTRIBUTE_DEFAULTS: dict[int, dict[str, Any]] = {
+    ua.NodeClass.Object: {"EventNotifier": 0},
+    ua.NodeClass.Variable: {
+        "Value": ua.Variant(),
+        "DataType": ua.NodeId(ua.ObjectIds.BaseDataType),
+        "ValueRank": ua.ValueRank.Any,
+        "AccessLevel": ua.AccessLevel.CurrentRead.mask,
+        "UserAccessLevel": ua.AccessLevel.CurrentRead.mask,
+        "Historizing": False,
+    },
+    ua.NodeClass.Method: {"Executable": False, "UserExecutable": False},
+    ua.NodeClass.ObjectType: {"IsAbstract": False},
+    ua.NodeClass.VariableType: {
+        "DataType": ua.NodeId(ua.ObjectIds.BaseDataType),
+        "ValueRank": ua.ValueRank.Any,
+        "IsAbstract": False,
+    },
+    ua.NodeClass.ReferenceType: {"IsAbstract": False, "Symmetric": False},
+    ua.NodeClass.DataType: {"IsAbstract": False},
+    ua.NodeClass.View: {"ContainsNoLoops": False, "EventNotifier": 0},
+}
+
 
 class AttributeValue:
     """
@@ -522,7 +544,9 @@ class NodeManagementService:
         self._aspace[nodedata.nodeid] = nodedata
 
         if parentdata is not None:
-            self._add_ref_from_parent(nodedata, item, attributes, parentdata)
+            is_named = attributes.SpecifiedAttributes & ua.NodeAttributesMask.DisplayName
+            display_name = attributes.DisplayName if is_named else ua.LocalizedText(item.BrowseName.Name)
+            self._add_ref_from_parent(nodedata, item, display_name, parentdata)
             self._add_ref_to_parent(nodedata, item, parentdata)
 
         # add type definition
@@ -548,7 +572,11 @@ class NodeManagementService:
             ua.DataValue(ua.Variant(item.NodeClass, ua.VariantType.Int32))
         )
         # add requested attrs
-        self._add_nodeattributes(attributes, nodedata, add_timestamps)
+        defaults = {
+            "DisplayName": ua.LocalizedText(item.BrowseName.Name),
+            **_MANDATORY_ATTRIBUTE_DEFAULTS.get(item.NodeClass, {}),
+        }
+        self._add_nodeattributes(attributes, defaults, nodedata, add_timestamps)
 
     def _add_unique_reference(self, nodedata: NodeData, desc: ua.ReferenceDescription) -> ua.StatusCode:
         existing = nodedata._find_reference(desc.ReferenceTypeId, desc.NodeId)
@@ -562,11 +590,8 @@ class NodeManagementService:
         return ua.StatusCode()
 
     def _add_ref_from_parent(
-        self, nodedata: NodeData, item: ua.AddNodesItem, attributes: ua.NodeAttributes, parentdata: NodeData
+        self, nodedata: NodeData, item: ua.AddNodesItem, display_name: ua.LocalizedText, parentdata: NodeData
     ) -> None:
-        display_name = ua.LocalizedText()
-        if ua.AttributeIds.DisplayName in nodedata.attributes:
-            display_name = attributes.DisplayName
         desc = ua.ReferenceDescription(
             ReferenceTypeId=item.ReferenceTypeId,
             IsForward=True,
@@ -737,12 +762,17 @@ class NodeManagementService:
             self._delete_unique_reference(item, True)
         return self._delete_unique_reference(item)
 
-    def _add_nodeattributes(self, node_attributes: ua.NodeAttributes, nodedata: NodeData, add_timestamps: bool) -> None:
+    def _add_nodeattributes(
+        self, node_attributes: ua.NodeAttributes, defaults: dict[str, Any], nodedata: NodeData, add_timestamps: bool
+    ) -> None:
         specified = node_attributes.SpecifiedAttributes
         for name, mask, attribute_id, vtype, is_array in _NODE_ATTRIBUTE_TABLE:
-            if not specified & mask:
+            if specified & mask and hasattr(node_attributes, name):
+                value = getattr(node_attributes, name)
+            elif name in defaults:
+                value = defaults[name]
+            else:
                 continue
-            value = getattr(node_attributes, name)
             if name == "DataTypeDefinition" and not isinstance(value, ua.DataTypeDefinition):
                 variant = ua.Variant(None, ua.VariantType.Null)
             elif name == "Value":
