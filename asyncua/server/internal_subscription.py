@@ -91,11 +91,14 @@ class InternalSubscription:
         self._publish_cycles_count = 0
         self._task: asyncio.Task[None] | None = None
         self._closing = False
+        self._in_late_state = False
         self.priority = priority
         self.modify_count = 0
         self.enable_count = 0
         self.disable_count = 0
         self.republish_request_count = 0
+        self.republish_message_count = 0
+        self.republished_message_count = 0
         self.transfer_request_count = 0
         self.transferred_to_alt_client_count = 0
         self.transferred_to_same_client_count = 0
@@ -222,8 +225,11 @@ class InternalSubscription:
             requestdata = self.pub_request_callback(self.data.SubscriptionId)
             if requestdata is None:
                 self._publish_cycles_count += 1
-                self.late_publish_request_count += 1
+                if not self._startup and not self._in_late_state:
+                    self._in_late_state = True
+                    self.late_publish_request_count += 1
                 return False
+        self._in_late_state = False
         while True:
             result = self._pop_publish_result()
             if requestdata is None:
@@ -315,10 +321,12 @@ class InternalSubscription:
 
     def republish(self, nb: int) -> ua.NotificationMessage:
         # self.logger.info("re-publish request for ack %s in subscription %s", nb, self)
+        self.republish_request_count += 1
+        self.republish_message_count += 1
         result = self._not_acknowledged_results.get(nb)
         if result:
             self.logger.info("re-publishing ack %s in subscription %s", nb, self)
-            self.republish_request_count += 1
+            self.republished_message_count += 1
             return result.NotificationMessage
         self.logger.info("Error request to re-published non existing ack %s in subscription %s", nb, self)
         raise ua.UaStatusCodeError(ua.StatusCodes.BadMessageNotAvailable)
@@ -337,8 +345,8 @@ class InternalSubscription:
         entry.EnableCount = self.enable_count
         entry.DisableCount = self.disable_count
         entry.RepublishRequestCount = self.republish_request_count
-        entry.RepublishMessageRequestCount = self.republish_request_count
-        entry.RepublishMessageCount = self.republish_request_count
+        entry.RepublishMessageRequestCount = self.republish_message_count
+        entry.RepublishMessageCount = self.republished_message_count
         entry.TransferRequestCount = self.transfer_request_count
         entry.TransferredToAltClientCount = self.transferred_to_alt_client_count
         entry.TransferredToSameClientCount = self.transferred_to_same_client_count
@@ -362,6 +370,8 @@ class InternalSubscription:
         self.enable_count = 0
         self.disable_count = 0
         self.republish_request_count = 0
+        self.republish_message_count = 0
+        self.republished_message_count = 0
         self.transfer_request_count = 0
         self.transferred_to_alt_client_count = 0
         self.transferred_to_same_client_count = 0

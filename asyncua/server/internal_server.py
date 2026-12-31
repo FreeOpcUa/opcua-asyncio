@@ -107,7 +107,7 @@ class InternalServer:
         self.asyncio_transports: list[Any] = []
         self.subscription_service: SubscriptionService = SubscriptionService(self.aspace, iserver=self)
         self.diagnostics = ServerDiagnostics(self.subscription_service)
-        self.attribute_service.require_authenticated_reads(
+        self.attribute_service.require_restricted_reads(
             [
                 ua.NodeId(
                     ua.ObjectIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionSecurityDiagnosticsArray

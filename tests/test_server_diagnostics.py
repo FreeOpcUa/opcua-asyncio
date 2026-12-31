@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import fields
 from datetime import UTC, datetime
@@ -14,7 +15,7 @@ import pytest
 from asyncua import Client, Server, ua
 from asyncua.common.subscription import DataChangeEvent
 from asyncua.common.utils import Buffer
-from asyncua.crypto.permission_rules import PermissionRuleset, User, UserRole
+from asyncua.crypto.permission_rules import PermissionRuleset, User
 from asyncua.server.internal_session import ChannelSecurity
 from asyncua.server.server_diagnostics import _SERVICE_FIELD_BY_TYPEID, ServerDiagnostics, SessionCloseReason
 from asyncua.ua.ua_binary import variant_from_binary, variant_to_binary
@@ -295,6 +296,65 @@ async def test_subscription_counters() -> None:
         await srv.stop()
 
 
+async def test_late_and_republish_counter_semantics() -> None:
+    """Part 5 12.15 / Part 4 5.14.1.2: LatePublishRequestCount counts entries
+    into the LATE State (publishing timer expires with unsent notifications and
+    no Publish request queued), not every cycle spent in LATE;
+    RepublishMessageRequestCount counts requested messages and
+    RepublishMessageCount the successfully republished ones."""
+    from asyncua.server.address_space import AddressSpace
+    from asyncua.server.internal_subscription import InternalSubscription
+    from asyncua.server.uaprocessor import PublishRequestData
+    from asyncua.ua.uaerrors import UaStatusCodeError
+
+    published: list[ua.PublishResult] = []
+
+    async def _callback(result: ua.PublishResult, requestdata: Any = None) -> None:
+        published.append(result)
+
+    data = ua.CreateSubscriptionResult()
+    data.SubscriptionId = 42
+    data.RevisedPublishingInterval = 500.0
+    data.RevisedMaxKeepAliveCount = 20
+    data.RevisedLifetimeCount = 100
+    requestdata = PublishRequestData(ua.RequestHeader(), ua.SequenceHeader(), [])
+    queued: list[PublishRequestData] = []
+    sub = InternalSubscription(
+        data, AddressSpace(), _callback, ua.NodeId(7), request_callback=lambda sid: queued.pop(0) if queued else None
+    )
+    sub._startup = False
+    sub._triggered_datachanges[1] = deque([ua.MonitoredItemNotification()])
+    # timer expires, notifications unsent, no Publish request queued: enter LATE
+    assert not await sub.publish_results()
+    assert sub.late_publish_request_count == 1
+    # timer expires again while still in LATE: no new entry (Part 4 Table 79 row 12)
+    assert not await sub.publish_results()
+    assert sub.late_publish_request_count == 1
+    # a Publish request arrives and is served: leave LATE
+    queued.append(requestdata)
+    assert await sub.publish_results()
+    assert sub.late_publish_request_count == 1
+    assert len(sub._not_acknowledged_results) == 1
+    seq = next(iter(sub._not_acknowledged_results))
+    result = sub.republish(seq)
+    assert isinstance(result, ua.NotificationMessage)
+    assert sub.republish_request_count == 1
+    assert sub.republish_message_count == 1
+    assert sub.republished_message_count == 1
+    # a republish request for an unknown ack is processed but nothing is
+    # republished: the request counters count it, RepublishMessageCount does not
+    with pytest.raises(UaStatusCodeError) as exc_info:
+        sub.republish(seq + 1000)
+    assert exc_info.value.code == ua.StatusCodes.BadMessageNotAvailable
+    assert sub.republish_request_count == 2
+    assert sub.republish_message_count == 2
+    assert sub.republished_message_count == 1
+    # new notifications starve again: a new LATE entry
+    sub._triggered_datachanges[1] = deque([ua.MonitoredItemNotification()])
+    assert not await sub.publish_results()
+    assert sub.late_publish_request_count == 2
+
+
 async def test_enabled_flag_reset_and_disable_via_wire() -> None:
     port = find_free_port()
     srv = await _start_server(port)
@@ -527,29 +587,13 @@ async def test_session_security_diagnostics_array() -> None:
         await srv.stop()
 
 
-class _AnonymousUserManager:
-    def get_user(
-        self,
-        iserver: Any,
-        username: str | None = None,
-        password: str | None = None,
-        certificate: bytes | None = None,
-    ) -> User:
-        return User(role=UserRole.Anonymous)
-
-
-class _AllowAllRuleset:
-    def check_validity(self, user: User, action_type_id: ua.NodeId, body: Any) -> bool:
-        return True
-
-
-async def test_security_diagnostics_array_requires_authenticated_user() -> None:
+async def test_security_diagnostics_array_requires_admin_role() -> None:
     """Part 5 12.12: SessionSecurityDiagnosticsArray is security-related and
-    shall only be accessible by authorised users; a session whose user manager
-    grants the Anonymous role must be denied."""
+    shall only be accessible by authorised users; sessions whose user manager
+    grants the User role (the default, e.g. anonymous clients with the default
+    permissive manager) must be denied."""
     port = find_free_port()
-    srv = await _start_server(port, enable_diagnostics=True, permission_ruleset=_AllowAllRuleset())
-    srv.iserver.set_user_manager(_AnonymousUserManager())
+    srv = await _start_server(port, enable_diagnostics=True)
     client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
     try:
         await client.connect()
@@ -562,12 +606,12 @@ async def test_security_diagnostics_array_requires_authenticated_user() -> None:
         await srv.stop()
 
 
-async def test_security_diagnostics_array_readable_by_authenticated_client() -> None:
+async def test_security_diagnostics_array_readable_by_admin_client() -> None:
     port = find_free_port()
     srv = await _start_server(port, enable_diagnostics=True)
     client = Client(f"opc.tcp://127.0.0.1:{port}", timeout=5)
     client.server_uri = f"opc.tcp://127.0.0.1:{port}"
-    client.set_user("alice")
+    client.set_user("admin")
     try:
         await client.connect()
 
@@ -1063,6 +1107,8 @@ def test_subscription_diagnostics_snapshot_mapping() -> None:
     sub.enable_count = 2
     sub.disable_count = 1
     sub.republish_request_count = 4
+    sub.republish_message_count = 6
+    sub.republished_message_count = 5
     sub.transfer_request_count = 5
     sub.transferred_to_same_client_count = 5
     sub.publish_request_count = 6
@@ -1095,8 +1141,8 @@ def test_subscription_diagnostics_snapshot_mapping() -> None:
     assert entry.EnableCount == 2
     assert entry.DisableCount == 1
     assert entry.RepublishRequestCount == 4
-    assert entry.RepublishMessageRequestCount == 4
-    assert entry.RepublishMessageCount == 4
+    assert entry.RepublishMessageRequestCount == 6
+    assert entry.RepublishMessageCount == 5
     assert entry.TransferRequestCount == 5
     assert entry.TransferredToAltClientCount == 0
     assert entry.TransferredToSameClientCount == 5
