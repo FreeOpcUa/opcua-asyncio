@@ -171,6 +171,13 @@ class UaProcessor:
         response.ResponseHeader.ServiceResult = ua.StatusCode(ua.StatusCodes.BadTimeout)
         self.send_response(requestdata.requesthdr.RequestHandle, requestdata.seqhdr, response)
 
+    def _close_publish_requests(self) -> None:
+        while self._publish_requests:
+            requestdata = self._publish_requests.popleft()
+            response = ua.ServiceFault()
+            response.ResponseHeader.ServiceResult = ua.StatusCode(ua.StatusCodes.BadSessionClosed)
+            self.send_response(requestdata.requesthdr.RequestHandle, requestdata.seqhdr, response)
+
     async def forward_publish_response(self, result: ua.PublishResult, requestdata: PublishRequestData) -> None:
         """
         Try to send a `PublishResponse` with the given `PublishResult`.
@@ -336,6 +343,7 @@ class UaProcessor:
                 self._check_session_binding(requesthdr)
                 deletesubs = Primitives.Boolean.unpack(body)
                 self._closing = True
+                self._close_publish_requests()
                 await self.session.close_session(deletesubs)
             else:
                 _logger.info("Request to close non-existing session (%s)", user)
