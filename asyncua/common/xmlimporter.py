@@ -32,7 +32,7 @@ from asyncua.ua.uatypes import (
 )
 
 from ..ua.uaerrors import UaError
-from .ua_utils import string_to_val
+from .ua_utils import get_structure_fields, string_to_val
 from .xmlparser import ExtObj, NodeData, XMLParser, ua_type_to_python
 
 if TYPE_CHECKING:
@@ -766,7 +766,7 @@ class XmlImporter:
                 attrs.DataTypeDefinition = self._get_edef(obj)
                 is_enum = True
             elif obj.parent == self.session.nodes.base_structure_type.nodeid:
-                attrs.DataTypeDefinition = self._get_sdef(obj)
+                attrs.DataTypeDefinition = await self._get_sdef(obj)
                 is_struct = True
             else:
                 parent_node = self.session.get_node(_require(obj.parent, ua.NodeId))
@@ -777,7 +777,7 @@ class XmlImporter:
                     is_enum = True
                     is_option_set = True
                 elif self.session.nodes.base_structure_type in path:
-                    attrs.DataTypeDefinition = self._get_sdef(obj)
+                    attrs.DataTypeDefinition = await self._get_sdef(obj)
                     is_struct = True
                 elif (uinteger := self.session.get_node(ua.NodeIds.UInteger)) in path:
                     attrs.DataTypeDefinition = self._get_edef(obj)
@@ -834,7 +834,7 @@ class XmlImporter:
             edef.Fields.append(f)
         return edef
 
-    def _get_sdef(self, obj: NodeData) -> ua.StructureDefinition:
+    async def _get_sdef(self, obj: NodeData) -> ua.StructureDefinition:
         sdef = ua.StructureDefinition()
         if obj.parent:
             sdef.BaseDataType = _require(obj.parent, ua.NodeId)
@@ -845,7 +845,6 @@ class XmlImporter:
         ]
         if encodings:
             sdef.DefaultEncodingId = next((enc for enc in encodings if enc in self._binary_encodings), encodings[0])
-        optional = False
         for field in obj.definitions:
             f = ua.StructureField()
             f.Name = field.name
@@ -853,17 +852,19 @@ class XmlImporter:
             f.ValueRank = field.valuerank
             f.IsOptional = field.optional
             f.MaxStringLength = field.max_str_len
-            if f.IsOptional:
-                optional = True
             if field.arraydim is None:
                 f.ArrayDimensions = field.arraydim
             else:
                 f.ArrayDimensions = [int(i) for i in field.arraydim.split(",")]
             f.Description = ua.LocalizedText(Text=field.desc)
             sdef.Fields.append(f)
+        if obj.parent:
+            listed = {f.Name for f in sdef.Fields}
+            inherited = await get_structure_fields(self.session.get_node(sdef.BaseDataType))
+            sdef.Fields = [f for f in inherited if f.Name not in listed] + sdef.Fields
         if obj.struct_type == "IsUnion":
             sdef.StructureType = ua.StructureType.Union
-        elif optional or obj.struct_type == "IsOptional":
+        elif obj.struct_type == "IsOptional" or any(f.IsOptional for f in sdef.Fields):
             sdef.StructureType = ua.StructureType.StructureWithOptionalFields
         else:
             sdef.StructureType = ua.StructureType.Structure

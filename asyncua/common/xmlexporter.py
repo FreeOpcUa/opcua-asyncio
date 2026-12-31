@@ -33,7 +33,7 @@ from asyncua.ua.uatypes import (
 
 from .. import Node
 from ..ua import object_ids as o_ids
-from .ua_utils import get_base_data_type
+from .ua_utils import get_base_data_type, get_structure_fields
 from .utils import fields_with_resolved_types
 
 _ABSTRACT_DATATYPES = {
@@ -413,14 +413,17 @@ class XmlExporter:
                     sdef_el.attrib["IsUnion"] = "true"
                 elif sdef.StructureType == ua.StructureType.StructureWithOptionalFields:
                     sdef_el.attrib["IsOptional"] = "true"
-                self._structure_fields_to_etree(sdef_el, sdef)
+                base_fields = await get_structure_fields(self.server.get_node(sdef.BaseDataType))
+                inherited = {field.Name for field in base_fields}
+                own_fields = [field for field in sdef.Fields if field.Name not in inherited]
+                self._structure_fields_to_etree(sdef_el, own_fields or sdef.Fields)
             elif isinstance(sdef, ua.EnumDefinition):
                 self._enum_fields_to_etree(sdef_el, sdef)
             else:
                 self.logger.warning("Unknown DataTypeSpecification element: %s", sdef)
 
-    def _structure_fields_to_etree(self, sdef_el: Et.Element, sdef: ua.StructureDefinition) -> None:
-        for field in sdef.Fields:
+    def _structure_fields_to_etree(self, sdef_el: Et.Element, struct_fields: list[ua.StructureField]) -> None:
+        for field in struct_fields:
             field_el = Et.SubElement(sdef_el, "Field")
             field_el.attrib["Name"] = field.Name or ""
             field_el.attrib["DataType"] = self._node_to_string(field.DataType)

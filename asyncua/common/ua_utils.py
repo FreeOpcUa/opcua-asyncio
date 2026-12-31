@@ -185,6 +185,15 @@ async def get_node_subtypes(node: Node) -> list[Node]:
     return nodes
 
 
+async def get_structure_fields(node: Node) -> list[ua.StructureField]:
+    """
+    Get the fields of the DataTypeDefinition of a structure DataType, an empty list if it has none
+    """
+    attr = await node.read_attribute(ua.AttributeIds.DataTypeDefinition, raise_on_bad_status=False)
+    definition = attr.to_python()
+    return definition.Fields if isinstance(definition, ua.StructureDefinition) else []
+
+
 async def get_node_supertypes(node: Node, includeitself: bool = False, skipbase: bool = True) -> list[Node]:
     """
     return get all subtype parents of node recursive
