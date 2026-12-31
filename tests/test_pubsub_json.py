@@ -2839,6 +2839,139 @@ async def test_action_responder_rejects_invalid_requests() -> None:
         await responder_transport.stop()
 
 
+async def test_action_responder_drops_invalid_timeout_hint() -> None:
+    broker = FakeBroker()
+    settings = MqttSettings(prefix="plant")
+    responder_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Responder")
+    executed: list[int] = []
+
+    async def handler(network: JsonActionNetworkMsg, request: JsonActionRequestMsg) -> JsonActionResponseMsg:
+        executed.append(request.RequestId)
+        return await _double_action(network, request)
+
+    responder = pubsub.MqttActionResponder(
+        responder_transport,
+        "Responder",
+        "Actions",
+        _action_metadata(),
+        handler,
+        DS.FieldEncoding1 | DS.FieldEncoding2,
+    )
+    await responder_transport.start()
+    await responder.start()
+    try:
+        for timeout_hint in [float("nan"), float("inf")]:
+            await broker.deliver(
+                MqttMessage(
+                    "plant/json/action-request/Responder/Actions",
+                    to_bytes(
+                        encode_action_network_message(
+                            JsonActionNetworkMsg(
+                                PublisherId="Responder",
+                                RequestorId="Requestor",
+                                ResponseAddress="plant/json/action-response/Responder/Actions",
+                                TimeoutHint=timeout_hint,
+                                Messages=[
+                                    JsonActionRequestMsg(
+                                        DataSetWriterId=2,
+                                        ActionTargetId=3,
+                                        RequestId=1,
+                                        ActionState=ua.ActionState.Executing,
+                                        Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
+                                    )
+                                ],
+                            ),
+                            DS.FieldEncoding1 | DS.FieldEncoding2 | DS.MessageType,
+                        )
+                    ),
+                    content_type=CONTENT_TYPE_JSON,
+                    user_properties={"UAMessageType": "ua-action-request"},
+                )
+            )
+        await _wait_action_responder_idle(responder)
+        assert executed == []
+        response_topics = [message.topic for message in broker.published]
+        assert "plant/json/action-response/Responder/Actions" not in response_topics
+    finally:
+        await responder.stop()
+        await responder_transport.stop()
+
+
+async def test_action_responder_stop_cleans_up_when_unsubscribe_fails() -> None:
+    broker = FakeBroker()
+    settings = MqttSettings(prefix="plant")
+
+    class UnsubscribeFailingClient(FakeMqttClient):
+        async def unsubscribe(self, topic: str) -> None:
+            raise RuntimeError("broker unavailable")
+
+    responder_transport = pubsub.MqttJsonTransport(UnsubscribeFailingClient(broker), settings, "Responder")
+    handler_started = asyncio.Event()
+    handler_cancelled = asyncio.Event()
+
+    async def handler(_network: JsonActionNetworkMsg, request: JsonActionRequestMsg) -> JsonActionResponseMsg:
+        handler_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            handler_cancelled.set()
+            raise
+        raise AssertionError("handler should not complete")
+
+    responder = pubsub.MqttActionResponder(
+        responder_transport,
+        "Responder",
+        "Actions",
+        _action_metadata(),
+        handler,
+        DS.FieldEncoding1 | DS.FieldEncoding2,
+    )
+    await responder_transport.start()
+    await responder.start()
+    try:
+        await broker.deliver(
+            MqttMessage(
+                "plant/json/action-request/Responder/Actions",
+                to_bytes(
+                    encode_action_network_message(
+                        JsonActionNetworkMsg(
+                            PublisherId="Responder",
+                            RequestorId="Requestor",
+                            ResponseAddress="plant/json/action-response/Responder/Actions",
+                            TimeoutHint=5000.0,
+                            Messages=[
+                                JsonActionRequestMsg(
+                                    DataSetWriterId=2,
+                                    ActionTargetId=3,
+                                    RequestId=1,
+                                    ActionState=ua.ActionState.Executing,
+                                    Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
+                                )
+                            ],
+                        ),
+                        DS.FieldEncoding1 | DS.FieldEncoding2 | DS.MessageType,
+                    )
+                ),
+                content_type=CONTENT_TYPE_JSON,
+                user_properties={"UAMessageType": "ua-action-request"},
+            )
+        )
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 2
+        while not handler_started.is_set() and loop.time() < deadline:
+            await asyncio.sleep(0.01)
+        assert handler_started.is_set()
+        with pytest.raises(RuntimeError, match="broker unavailable"):
+            await responder.stop()
+        deadline = loop.time() + 2
+        while not handler_cancelled.is_set() and loop.time() < deadline:
+            await asyncio.sleep(0.01)
+        assert handler_cancelled.is_set()
+        assert not responder._request_tasks
+    finally:
+        await responder_transport.stop()
+
+
 def test_action_responder_rejects_mismatched_responder_id() -> None:
     broker = FakeBroker()
     transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), MqttSettings(), "Responder")

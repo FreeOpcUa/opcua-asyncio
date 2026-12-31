@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import secrets
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -98,8 +99,11 @@ class MqttActionResponder:
                 logger.warning("Ignoring Action response received on request topic %s", message.topic)
                 return
             timeout_hint = decoded.TimeoutHint
-            if decoded.PublisherId != self._responder_id or timeout_hint is None:
+            if decoded.PublisherId != self._responder_id:
                 logger.warning("Ignoring Action request NetworkMessage that does not identify this responder")
+                return
+            if timeout_hint is None or not math.isfinite(timeout_hint) or timeout_hint <= 0:
+                logger.warning("Ignoring Action request with invalid TimeoutHint %s", timeout_hint)
                 return
             timeout = max(timeout_hint / 1000, 0.001)
             for request in decoded.Messages:
@@ -196,14 +200,16 @@ class MqttActionResponder:
         """Unsubscribes the action-request topic and cancels the running request handlers"""
         if not self._started:
             return
-        await self._transport.unsubscribe(self._topic_filter)
-        tasks = list(self._request_tasks)
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-        self._request_tasks.clear()
-        self._started = False
+        try:
+            await self._transport.unsubscribe(self._topic_filter)
+        finally:
+            tasks = list(self._request_tasks)
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            self._request_tasks.clear()
+            self._started = False
 
 
 class MqttActionRequestor:
