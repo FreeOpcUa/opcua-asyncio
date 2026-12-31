@@ -24,6 +24,8 @@ def ua_type_to_python(val: str, uatype_as_str: str) -> Any:
     if uatype_as_str == "ByteString":
         # XML encodes a ByteString as xs:base64Binary
         return base64.b64decode(val)
+    if uatype_as_str == "String":
+        return val
     if hasattr(ua.VariantType, uatype_as_str):
         return string_to_val(val, getattr(ua.VariantType, uatype_as_str))
     if hasattr(ua, uatype_as_str):
