@@ -1688,3 +1688,40 @@ async def test_create_subscription_with_params(opc):
         assert sub.parameters is params
     finally:
         await sub.delete()
+
+
+@pytest.mark.parametrize("opc", ["client"], indirect=True)
+async def test_recreate_restores_the_current_monitored_item_settings(opc: Opc, mocker: MockerFixture) -> None:
+    var = await opc.opc.nodes.objects.add_variable(3, "RecreatedItem", [1.0, 2.0, 3.0])
+    request = ua.MonitoredItemCreateRequest(
+        ItemToMonitor=ua.ReadValueId(var.nodeid, ua.AttributeIds.Value, "0:1"),
+        MonitoringMode=ua.MonitoringMode.Reporting,
+        RequestedParameters=ua.MonitoringParameters(ClientHandle=1, QueueSize=5, DiscardOldest=False),
+    )
+    async with await opc.opc.create_subscription(100) as sub:
+        [handle] = await sub.create_monitored_items([request])
+        assert isinstance(handle, int)
+        await sub.modify_monitored_item(handle, 500, new_queuesize=7, mod_filter_val=20)
+        await sub.set_monitoring_mode(ua.MonitoringMode.Sampling)
+        create = mocker.spy(sub.server, "create_monitored_items")
+        await sub.recreate()
+        [recreated] = create.call_args.args[0].ItemsToCreate
+    assert recreated.ItemToMonitor.IndexRange == "0:1"
+    assert recreated.MonitoringMode == ua.MonitoringMode.Sampling
+    parameters = recreated.RequestedParameters
+    assert (parameters.SamplingInterval, parameters.QueueSize, parameters.DiscardOldest) == (500, 7, False)
+    assert parameters.Filter.DeadbandValue == 20
+    await opc.opc.delete_nodes([var])
+
+
+@pytest.mark.parametrize("deadbandtype", [ua.DeadbandType.Absolute, ua.DeadbandType.Percent])
+async def test_modify_monitored_item_keeps_the_deadband_type(opc: Opc, deadbandtype: ua.DeadbandType) -> None:
+    var = await opc.opc.nodes.objects.add_variable(3, "ModifiedDeadbandType", 1.0)
+    await var.add_property(0, "EURange", ua.Range(0.0, 100.0))
+    async with await opc.opc.create_subscription(100, MySubHandler()) as sub:
+        handle = await sub.deadband_monitor(var, 10.0, deadbandtype=deadbandtype)
+        await sub.modify_monitored_item(handle, 100, mod_filter_val=20)
+        [item] = sub._monitored_items.values()
+        assert isinstance(item.mfilter, ua.DataChangeFilter)
+        assert (item.mfilter.DeadbandType, item.mfilter.DeadbandValue) == (deadbandtype, 20)
+    await opc.opc.delete_nodes([var], recursive=True)

@@ -30,8 +30,8 @@ class SubscriptionItemData:
     """
     To store useful data from a monitored item.
 
-    The queuesize / monitoring_mode / sampling_interval fields are captured so the
-    Subscription can be re-created on the server after a reconnect.
+    The index_range / queuesize / discard_oldest / monitoring_mode / sampling_interval fields
+    are captured so the Subscription can be re-created on the server after a reconnect.
     """
 
     def __init__(self) -> None:
@@ -39,8 +39,10 @@ class SubscriptionItemData:
         self.client_handle: int = 0
         self.server_handle: int | None = None
         self.attribute: int | None = None
+        self.index_range: str | None = None
         self.mfilter: ua.MonitoringFilter | ua.ExtensionObject | None = None
         self.queuesize: int = 0
+        self.discard_oldest: bool = True
         self.monitoring_mode: ua.MonitoringMode = ua.MonitoringMode.Reporting
         self.sampling_interval: ua.Duration = 0.0
 
@@ -536,11 +538,12 @@ class Subscription:
             rv = ua.ReadValueId()
             rv.NodeId = item.node.nodeid
             rv.AttributeId = item.attribute
+            rv.IndexRange = item.index_range
             mparams = ua.MonitoringParameters()
             mparams.ClientHandle = item.client_handle
             mparams.SamplingInterval = item.sampling_interval
             mparams.QueueSize = item.queuesize
-            mparams.DiscardOldest = True
+            mparams.DiscardOldest = item.discard_oldest
             if item.mfilter is not None:
                 mparams.Filter = item.mfilter
             mir = ua.MonitoredItemCreateRequest()
@@ -745,10 +748,12 @@ class Subscription:
             data.client_handle = mi.RequestedParameters.ClientHandle
             data.node = Node(self.server, mi.ItemToMonitor.NodeId)
             data.attribute = mi.ItemToMonitor.AttributeId
+            data.index_range = mi.ItemToMonitor.IndexRange
             # TODO: Either use the filter from request or from response.
             #  Here it uses from request, in modify it uses from response
             data.mfilter = mi.RequestedParameters.Filter
             data.queuesize = mi.RequestedParameters.QueueSize
+            data.discard_oldest = mi.RequestedParameters.DiscardOldest
             data.monitoring_mode = mi.MonitoringMode
             data.sampling_interval = mi.RequestedParameters.SamplingInterval
             self._monitored_items[mi.RequestedParameters.ClientHandle] = data
@@ -828,7 +833,8 @@ class Subscription:
         :param handle: Handle returned when originally subscribing
         :param new_samp_time: New wanted sample time
         :param new_queuesize: New wanted queuesize, default is 0
-        :param mod_filter_val: New deadband filter value
+        :param mod_filter_val: New deadband filter value: a percentage if the item was subscribed with
+            a percentage deadband, an absolute value otherwise
         """
         item_to_change = next((item for item in self._monitored_items.values() if item.server_handle == handle), None)
         if item_to_change is None:
@@ -837,13 +843,10 @@ class Subscription:
             mod_filter = None
         elif mod_filter_val < 0:
             mod_filter = item_to_change.mfilter
+        elif getattr(item_to_change.mfilter, "DeadbandType", None) == ua.DeadbandType.Percent:
+            mod_filter = _deadband_filter(mod_filter_val, ua.DeadbandType.Percent)
         else:
-            mod_filter = ua.DataChangeFilter()
-            # send notification when status or value change
-            mod_filter.Trigger = ua.DataChangeTrigger(1)
-            mod_filter.DeadbandType = 1
-            # absolute float value or from 0 to 100 for percentage deadband
-            mod_filter.DeadbandValue = mod_filter_val
+            mod_filter = _deadband_filter(mod_filter_val, ua.DeadbandType.Absolute)
         modif_item = ua.MonitoredItemModifyRequest()
         modif_item.MonitoredItemId = handle
         modif_item.RequestedParameters = self._modify_monitored_item_request(
@@ -859,6 +862,8 @@ class Subscription:
         result = results[0]
         result.StatusCode.check()
         item_to_change.mfilter = mod_filter
+        item_to_change.queuesize = new_queuesize
+        item_to_change.sampling_interval = new_samp_time
         return result
 
     def _modify_monitored_item_request(
@@ -917,13 +922,17 @@ class Subscription:
         """
         if not isinstance(self.server, UaSession):
             raise ua.uaerrors.UaError(f"set_monitoring_mode() is not supported in {self.server}.")
-        node_handles = [mi.server_handle for mi in self._monitored_items.values() if mi.server_handle is not None]
+        items = [mi for mi in self._monitored_items.values() if mi.server_handle is not None]
 
         params = ua.SetMonitoringModeParameters()
         params.SubscriptionId = self._created_subscription_id()
-        params.MonitoredItemIds = node_handles
+        params.MonitoredItemIds = [mi.server_handle for mi in items if mi.server_handle is not None]
         params.MonitoringMode = monitoring
-        return await self.server.set_monitoring_mode(params)
+        results = await self.server.set_monitoring_mode(params)
+        for item, result in zip(items, results):
+            if result.is_good():
+                item.monitoring_mode = monitoring
+        return results
 
     async def set_publishing_mode(self, publishing: bool) -> list[ua.uatypes.StatusCode]:
         """
