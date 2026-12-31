@@ -415,7 +415,6 @@ class DataSetWriter(PubSubInformationModel):
         key_frame = self._uadp_message_count % key_frame_count == 0
         key_msg = key_cls(header, variants)
         if key_frame or self._last_uadp_values is None or len(self._last_uadp_values) != len(variants):
-            key_msg.message_to_binary()
             self._uadp_message_count = (self._uadp_message_count + 1) % key_frame_count
             self._last_uadp_values = copy.deepcopy(comparable)
             return key_msg
@@ -429,7 +428,6 @@ class DataSetWriter(PubSubInformationModel):
             ):
                 return None
             keep_alive = UadpDataSetKeepAlive(header)
-            keep_alive.message_to_binary()
             return keep_alive
         if key_cls is UadpDataSetVariant:
             delta_msg: UadpDataSetMessage = UadpDataSetDeltaVariant(
