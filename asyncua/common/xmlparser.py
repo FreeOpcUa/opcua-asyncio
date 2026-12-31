@@ -302,12 +302,13 @@ class XMLParser:
         """
         Parse the node val_el as a constant.
         """
-        if val_el is None or (val_el.text is None and not len(val_el)):
+        ntag = "Null" if val_el is None else self._tag_name(val_el.tag)
+        is_empty = val_el is None or (val_el.text is None and not len(val_el))
+        if val_el is None or (is_empty and not ntag.startswith("ListOf")):
             obj.valuetype = "Null"
             obj.value = None
             return
 
-        ntag = self._tag_name(val_el.tag)
         obj.valuetype = ntag
         if ntag == "Null":
             obj.value = None
@@ -379,25 +380,31 @@ class XMLParser:
         txtlist = [txt.strip() for txt in el.itertext()]
         return "".join(txtlist)
 
-    def _parse_list_of_localized_text(self, el: ET.Element) -> list[dict[str, Any]]:
-        value = []
+    def _parse_list_of_localized_text(self, el: ET.Element) -> list[Any]:
+        value: list[Any] = []
         for localized_text in el:
+            if self._tag_name(localized_text.tag) == "ListOfLocalizedText":
+                value.append(self._parse_list_of_localized_text(localized_text))
+                continue
             mylist = self._parse_body(localized_text)
             # each localized text is in a dictionary with "Locale" and "Text" keys
-            item = {"Text": None, "Locale": None}
+            item: dict[str, Any] = {"Text": None, "Locale": None}
             for name, val in mylist:
                 item.update({str(name): val})
             # value is an array of dictionaries with localized texts
             value.append(item)
         return value
 
-    def _parse_list_of_extension_object(self, el: ET.Element) -> list[ExtObj]:
+    def _parse_list_of_extension_object(self, el: ET.Element) -> list[Any]:
         """
         Parse an uax:ListOfExtensionObject Value
-        Return a list of ExtObj
+        Return a list of ExtObj, nested for a multi-dimensional array
         """
-        value = []
+        value: list[Any] = []
         for extension_object in el:
+            if self._tag_name(extension_object.tag) == "ListOfExtensionObject":
+                value.append(self._parse_list_of_extension_object(extension_object))
+                continue
             ext_obj = self._parse_ext_obj(extension_object)
             value.append(ext_obj)
         return value

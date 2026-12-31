@@ -218,6 +218,39 @@ async def test_xml_vars(opc, tmpdir):
     assert [1, 0] == (await a3.read_attribute(ua.AttributeIds.ArrayDimensions)).Value.Value
 
 
+_ARRAY_ITEMS = [
+    (ua.VariantType.Int32, [1, 2]),
+    (ua.VariantType.String, ["a", "b"]),
+    (ua.VariantType.Guid, [uuid.UUID(int=1), uuid.UUID(int=2)]),
+    (ua.VariantType.NodeId, [ua.NodeId(1, 2), ua.NodeId("b", 2)]),
+    (ua.VariantType.ExpandedNodeId, [ua.ExpandedNodeId(1, 2), ua.ExpandedNodeId("b", 2)]),
+    (ua.VariantType.QualifiedName, [ua.QualifiedName("a", 2), ua.QualifiedName("b", 2)]),
+    (ua.VariantType.LocalizedText, [ua.LocalizedText("a", "en"), ua.LocalizedText("b")]),
+    (ua.VariantType.StatusCode, [ua.StatusCode(), ua.StatusCode(ua.StatusCodes.BadTimeout)]),
+    (ua.VariantType.XmlElement, [ua.XmlElement("<a/>"), ua.XmlElement("<b/>")]),
+    (ua.VariantType.ExtensionObject, [ua.Range(1.0, 2.0), ua.Range(3.0, 4.0)]),
+]
+
+
+@pytest.mark.parametrize(("variant_type", "items"), _ARRAY_ITEMS, ids=[vtype.name for vtype, _ in _ARRAY_ITEMS])
+@pytest.mark.parametrize("shape", ["empty", "matrix"])
+async def test_xml_array_values(
+    opc: Any, tmp_path: pathlib.Path, variant_type: ua.VariantType, items: list[Any], shape: str
+) -> None:
+    await opc.opc.register_namespace("http://examples.freeopcua.github.io/arrayvalues")
+    values: list[Any] = [] if shape == "empty" else [items, items[::-1], items]
+    datatype = ua.NodeIds.Range if variant_type == ua.VariantType.ExtensionObject else None
+    node = await opc.opc.nodes.objects.add_variable(2, "xml_array_value", values, variant_type, datatype)
+    await opc.opc.export_xml([node], tmp_path / "array.xml", export_values=True)
+    await opc.opc.delete_nodes([node])
+    await opc.opc.import_xml(tmp_path / "array.xml")
+    imported = (await node.read_data_value()).Value
+    await opc.opc.delete_nodes([node])
+    assert imported.VariantType == variant_type
+    assert imported.is_array
+    assert imported.Value == values
+
+
 async def test_xml_ns(opc, tmpdir):
     """
     This test is far too complicated but catches a lot of things...

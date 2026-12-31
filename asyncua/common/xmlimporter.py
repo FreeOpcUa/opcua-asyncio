@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import fields, is_dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -52,6 +53,10 @@ def _require(value: object, expected: type[_T]) -> _T:
     if not isinstance(value, expected):
         raise TypeError(f"Expected {expected.__name__} in XML node data, got {value!r}")
     return value
+
+
+def _map_nested(values: list[Any], convert: Callable[[Any], Any]) -> list[Any]:
+    return [_map_nested(value, convert) if isinstance(value, list) else convert(value) for value in values]
 
 
 def _parse_version(version_string: str) -> list[int]:
@@ -640,6 +645,25 @@ class XmlImporter:
         else:
             raise RuntimeError(f"Could not handle type {atttype} of type {type(atttype)}")
 
+    async def _make_ext_objs(self, objs: list[Any]) -> list[Any]:
+        return [
+            await self._make_ext_objs(obj) if isinstance(obj, list) else await self._make_ext_obj(obj) for obj in objs
+        ]
+
+    def _get_item_converter(self, vtype: str) -> Callable[[Any], Any] | None:
+        converters: dict[str, Callable[[Any], Any]] = {
+            "Guid": uuid.UUID,
+            "LocalizedText": lambda item: ua.LocalizedText(Text=item["Text"], Locale=item["Locale"]),
+            "NodeId": lambda item: self._migrate_value_ns(ua.NodeId.from_string(item)),
+            "ExpandedNodeId": self._migrate_value_ns,
+            "QualifiedName": self._migrate_value_ns,
+        }
+        if vtype in converters:
+            return converters[vtype]
+        if hasattr(Primitives, vtype) or vtype in ("XmlElement", "StatusCode"):
+            return None
+        return getattr(ua, vtype)
+
     async def _add_variable_value(self, obj: NodeData) -> ua.Variant:
         """
         Returns the value for a Variable based on the objects value type.
@@ -647,30 +671,12 @@ class XmlImporter:
         _logger.debug("Setting value with type %s and value %s", obj.valuetype, obj.value)
         valuetype = _require(obj.valuetype, str)
         if valuetype == "ListOfExtensionObject":
-            values = []
-            for ext in obj.value:
-                extobj = await self._make_ext_obj(ext)
-                values.append(extobj)
-            return ua.Variant(values, ua.VariantType.ExtensionObject)
-        if valuetype == "ListOfGuid":
-            return ua.Variant([uuid.UUID(guid) for guid in obj.value], getattr(ua.VariantType, valuetype[6:]))
+            return ua.Variant(await self._make_ext_objs(obj.value), ua.VariantType.ExtensionObject)
         if valuetype.startswith("ListOf"):
             vtype = valuetype[6:]
-            if hasattr(Primitives, vtype):
-                return ua.Variant(obj.value, getattr(ua.VariantType, vtype))
-            if vtype == "LocalizedText":
-                return ua.Variant.from_python(
-                    [ua.LocalizedText(Text=item["Text"], Locale=item["Locale"]) for item in obj.value]
-                )
-            if vtype == "NodeId":
-                return ua.Variant(
-                    [self._migrate_value_ns(ua.NodeId.from_string(v)) for v in obj.value], ua.VariantType.NodeId
-                )
-            if vtype in ["ExpandedNodeId", "QualifiedName"]:
-                return ua.Variant.from_python([self._migrate_value_ns(v) for v in obj.value])
-            if vtype in ["XmlElement", "StatusCode"]:
-                return ua.Variant.from_python(obj.value)
-            return ua.Variant.from_python([getattr(ua, vtype)(v) for v in obj.value])
+            convert = self._get_item_converter(vtype)
+            values = obj.value if convert is None else _map_nested(obj.value, convert)
+            return ua.Variant(values, getattr(ua.VariantType, vtype))
         if valuetype == "ExtensionObject":
             extobj = await self._make_ext_obj(obj.value)
             return ua.Variant(extobj, getattr(ua.VariantType, valuetype))
