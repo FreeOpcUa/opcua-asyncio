@@ -4,6 +4,7 @@ implement ua datatypes
 
 from __future__ import annotations
 
+import ast
 import binascii
 import itertools
 import logging
@@ -938,6 +939,13 @@ class RelativePath:
         return RelativePathFormatter(self).to_string()
 
 
+def _unquote_literal(literal: str) -> str:
+    try:
+        return str(ast.literal_eval(literal))
+    except (SyntaxError, ValueError):
+        return literal[1:-1]
+
+
 @dataclass(init=False, slots=True)
 class LocalizedText:
     """
@@ -975,8 +983,8 @@ class LocalizedText:
         m = re.match(r"""^LocalizedText\(Locale=(None|'.*'|".*"), Text=(None|'.*'|".*")\)$""", string)
         if m:
             locale, text = m.groups()
-            locale = None if locale.strip("'\"") == "None" else locale[1:-1]
-            text = None if text == "None" else text[1:-1]
+            locale = None if locale.strip("'\"") == "None" else _unquote_literal(locale)
+            text = None if text == "None" else _unquote_literal(text)
             return LocalizedText(Text=text, Locale=locale)
         return LocalizedText(string)
 

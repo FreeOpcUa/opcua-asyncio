@@ -481,10 +481,18 @@ def test_string_to_variant_localized_text_with_none2():
         ua.LocalizedText("None", "en-US"),
         ua.LocalizedText(),
         ua.LocalizedText("it's mine", "en-US"),
+        ua.LocalizedText("first line\nsecond line", "en-US"),
+        ua.LocalizedText("C:\\temp\\new", "en-US"),
+        ua.LocalizedText('it\'s "mine"', "en-US"),
     ],
 )
 def test_string_to_val_localized_text_roundtrip(obj):
     assert obj == string_to_val(val_to_string(obj), ua.VariantType.LocalizedText)
+
+
+def test_string_to_val_localized_text_with_unescaped_quote() -> None:
+    obj = string_to_val("LocalizedText(Locale='en-US', Text='it's mine')", ua.VariantType.LocalizedText)
+    assert obj == ua.LocalizedText("it's mine", "en-US")
 
 
 def test_string_to_val_xml_element():
