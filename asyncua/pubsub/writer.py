@@ -1,7 +1,8 @@
 """
 missing features:
     Uadp: - implement a lot of specs correct  (timing, publishing)
-          - DeltaFrames
+          - DeltaFrames with RawData encoding
+          - ConfiguredSize padding
           - PromotedFields
     JsonEncoding: all
     DataSetWriter: implement state
@@ -10,6 +11,7 @@ missing features:
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import time
 from datetime import UTC
@@ -73,7 +75,12 @@ from .json_message import (
 )
 from .protocols import IPubSub, JsonPubSubSender, PubSubSender, UadpPubSubSender
 from .uadp import (
+    DeltaDataValue,
+    DeltaVariant,
     UadpDataSetDataValue,
+    UadpDataSetDeltaDataValue,
+    UadpDataSetDeltaVariant,
+    UadpDataSetKeepAlive,
     UadpDataSetMessage,
     UadpDataSetMessageHeader,
     UadpDataSetRaw,
@@ -98,9 +105,24 @@ _DATA_VALUE_FIELD_MASK = (
 )
 
 
-def _comparable(dv: DataValue) -> Any:
-    value = dv.Value.Value if dv.Value is not None else None
-    return (repr(value), dv.StatusCode)
+def _comparable(dv: DataValue, mask: DataSetFieldContentMask) -> Any:
+    value = dv.Value
+    variant = None
+    if value is not None:
+        variant = (
+            value.VariantType,
+            copy.deepcopy(value.Value),
+            copy.deepcopy(value.Dimensions),
+            value.is_array,
+        )
+    return (
+        variant,
+        dv.StatusCode if DataSetFieldContentMask.StatusCode in mask else None,
+        dv.SourceTimestamp if DataSetFieldContentMask.SourceTimestamp in mask else None,
+        dv.ServerTimestamp if DataSetFieldContentMask.ServerTimestamp in mask else None,
+        dv.SourcePicoseconds if DataSetFieldContentMask.SourcePicoSeconds in mask else None,
+        dv.ServerPicoseconds if DataSetFieldContentMask.ServerPicoSeconds in mask else None,
+    )
 
 
 class DataSetWriter(PubSubInformationModel):
@@ -119,6 +141,10 @@ class DataSetWriter(PubSubInformationModel):
         self._json_count = 0
         self._last_metadata_sent = 0.0
         self._last_json_values: dict[str, Any] = {}
+        self._uadp_message_count = 0
+        self._last_uadp_values: list[Any] | None = None
+        self._uadp_baseline_signature: tuple[Any, ...] | None = None
+        self._last_uadp_message_time: float | None = None
         super().__init__()
 
     def _metadata_due(self, now: float) -> bool:
@@ -144,6 +170,7 @@ class DataSetWriter(PubSubInformationModel):
         *,
         message_timestamp: bool | None = None,
         message_status: bool | None = None,
+        key_frame_count: int = 1,
     ) -> Self:
         """
         Create a DataSetWriter for UADP with sane defaults
@@ -155,6 +182,9 @@ class DataSetWriter(PubSubInformationModel):
         raw: sends raw value. data either datavalue or raw can be used
         message_timestamp: whether the timestamp is added to message header
         message_status: whether the overall status is added to message header
+        key_frame_count: a keyframe is sent every n-th message, in between delta
+            frames (not with RawData encoding) are sent; when nothing changed a
+            keep-alive is sent once the WriterGroup's KeepAliveTime elapsed
         """
         message_mask = UadpDataSetMessageContentMask.SequenceNumber
         mask: DataSetFieldContentMask
@@ -183,7 +213,7 @@ class DataSetWriter(PubSubInformationModel):
             Enabled=bool(enabled),
             DataSetWriterId=dataset_writer_id,
             DataSetName=dataset_name,
-            KeyFrameCount=UInt32(1),
+            KeyFrameCount=UInt32(key_frame_count),
             MessageSettings=message_settings,
             DataSetFieldContentMask=mask,
         )
@@ -269,12 +299,39 @@ class DataSetWriter(PubSubInformationModel):
     def generate_promoted_fields(self) -> list[Variant]:
         return []
 
+    def _uadp_baseline_identity(self, pds: PublishedDataSet | PublishedDataItems | PublishedEvents) -> tuple[Any, ...]:
+        fields = tuple(
+            (
+                str(field.Name) if field.Name is not None else None,
+                field.DataType,
+                field.ValueRank,
+                field.ArrayDimensions,
+            )
+            for field in pds.dataset._meta.Fields
+        )
+        version = pds.dataset._meta.ConfigurationVersion
+        return (
+            pds.dataset._meta.Name,
+            version.MajorVersion,
+            version.MinorVersion,
+            fields,
+            int(self._cfg.DataSetFieldContentMask),
+            int(self._cfg.KeyFrameCount or 1),
+        )
+
     async def generate_uadp_dataset(
-        self, pds: PublishedDataSet | PublishedDataItems | PublishedEvents
-    ) -> UadpDataSetMessage:
+        self,
+        pds: PublishedDataSet | PublishedDataItems | PublishedEvents,
+        keep_alive_time: Duration | None = None,
+    ) -> UadpDataSetMessage | None:
         msg_cfg = self._cfg.MessageSettings
         if not isinstance(msg_cfg, UadpDataSetWriterMessageDataType):
             raise UaError(f"DataSetWriter {self._cfg.Name} needs UADP message settings, got {msg_cfg}")
+        baseline_identity = self._uadp_baseline_identity(pds)
+        if baseline_identity != self._uadp_baseline_signature:
+            self._uadp_baseline_signature = baseline_identity
+            self._uadp_message_count = 0
+            self._last_uadp_values = None
         header = UadpDataSetMessageHeader(Valid=True)
         if UadpDataSetMessageContentMask.MajorVersion in msg_cfg.DataSetMessageContentMask:
             header.CfgMajorVersion = pds.dataset._meta.ConfigurationVersion.MajorVersion
@@ -282,18 +339,31 @@ class DataSetWriter(PubSubInformationModel):
             header.CfgMinorVersion = pds.dataset._meta.ConfigurationVersion.MinorVersion
         if UadpDataSetMessageContentMask.PicoSeconds in msg_cfg.DataSetMessageContentMask:
             header.PicoSeconds = UInt16(0)  # Not supported
-        if UadpDataSetMessageContentMask.SequenceNumber in msg_cfg.DataSetMessageContentMask:
+        seq_in_mask = UadpDataSetMessageContentMask.SequenceNumber in msg_cfg.DataSetMessageContentMask
+        if seq_in_mask:
             header.SequenceNo = UInt16(self._seq_no)
-            self._seq_no = (self._seq_no + 1) % 0x10000
+        now = time.monotonic()
+        keep_alive_ms = float(keep_alive_time or 0)
         if DataSetFieldContentMask.RawData in self._cfg.DataSetFieldContentMask:
             values = await pds.get_source().get_value(True, False, False)
             raw, status, valid = pack_raw_fields(pds.dataset._fields, values)
             header.Valid = valid
-            ds: UadpDataSetMessage = UadpDataSetRaw(header, raw)
+            ds: UadpDataSetMessage | None = UadpDataSetRaw(header, raw)
             dt = DateTime.now(UTC)
         elif self._cfg.DataSetFieldContentMask == DataSetFieldContentMask(0):
             variants, status, dt = await pds.get_source().get_variant()
-            ds = UadpDataSetVariant(header, variants)
+            comparable: list[Any] = [
+                (
+                    v.VariantType,
+                    copy.deepcopy(v.Value),
+                    copy.deepcopy(v.Dimensions),
+                    v.is_array,
+                )
+                for v in variants
+            ]
+            if UadpDataSetMessageContentMask.Status in msg_cfg.DataSetMessageContentMask:
+                comparable = [(item, ((status.value >> 16) & 0xFFFF)) for item in comparable]
+            ds = self._uadp_message_with_deltas(UadpDataSetVariant, variants, comparable, header, keep_alive_ms, now)
         else:
             mask = self._cfg.DataSetFieldContentMask
             values = await pds.get_source().get_value(
@@ -301,15 +371,81 @@ class DataSetWriter(PubSubInformationModel):
                 DataSetFieldContentMask.ServerTimestamp in mask,
                 DataSetFieldContentMask.SourceTimestamp in mask,
             )
-            ds = UadpDataSetDataValue(header, values)
+            ds = self._uadp_message_with_deltas(
+                UadpDataSetDataValue,
+                values,
+                [_comparable(v, mask) for v in values],
+                header,
+                keep_alive_ms,
+                now,
+            )
             dt = DateTime.now(UTC)
             status = StatusCode(UInt32(status_codes.StatusCodes.Good))
-        if UadpDataSetMessageContentMask.Status in msg_cfg.DataSetMessageContentMask:
-            # per OPC UA v1.05, 7.2.4.5.4, Header.Status is the high word of a StatusCode
-            ds.Header.Status = UInt16((status.value >> 16) & 0xFFFF)
-        if UadpDataSetMessageContentMask.Timestamp in msg_cfg.DataSetMessageContentMask:
-            ds.Header.Timestamp = dt
+        if ds is not None:
+            if UadpDataSetMessageContentMask.Status in msg_cfg.DataSetMessageContentMask:
+                # per OPC UA v1.05, 7.2.4.5.4, Header.Status is the high word of a StatusCode
+                ds.Header.Status = UInt16((status.value >> 16) & 0xFFFF)
+            if UadpDataSetMessageContentMask.Timestamp in msg_cfg.DataSetMessageContentMask:
+                ds.Header.Timestamp = dt
+            self._last_uadp_message_time = now
+            if seq_in_mask and not isinstance(ds, UadpDataSetKeepAlive):
+                self._seq_no = (self._seq_no + 1) % 0x10000
         return ds
+
+    def _uadp_message_with_deltas(
+        self,
+        key_cls: type[UadpDataSetVariant] | type[UadpDataSetDataValue],
+        variants: list[Any],
+        comparable: list[Any],
+        header: UadpDataSetMessageHeader,
+        keep_alive_ms: float,
+        now: float,
+    ) -> UadpDataSetMessage | None:
+        """Pick key frame, delta frame or keep-alive for a UADP DataSetMessage.
+
+        A key frame is sent every KeyFrameCount messages (Part 14 6.2.6.2);
+        in between only changed fields are sent as delta frame. When nothing
+        changed a keep-alive is sent once KeepAliveTime elapsed without any
+        DataSetMessage (Part 14 6.2.6.3); keep_alive_ms <= 0 keeps sending a
+        keep-alive on every idle cycle. A delta frame is only sent when it is
+        smaller than the key frame (Part 14 7.2.4.5.6). Returns None when
+        nothing shall be sent this cycle.
+        """
+        key_frame_count = max(int(self._cfg.KeyFrameCount or 1), 1)
+        key_frame = self._uadp_message_count % key_frame_count == 0
+        key_msg = key_cls(header, variants)
+        if key_frame or self._last_uadp_values is None or len(self._last_uadp_values) != len(variants):
+            self._uadp_message_count = (self._uadp_message_count + 1) % key_frame_count
+            self._last_uadp_values = copy.deepcopy(comparable)
+            return key_msg
+        changed = [i for i, (old, new) in enumerate(zip(self._last_uadp_values, comparable)) if old != new]
+        if not changed:
+            self._uadp_message_count = (self._uadp_message_count + 1) % key_frame_count
+            if (
+                keep_alive_ms > 0
+                and self._last_uadp_message_time is not None
+                and (now - self._last_uadp_message_time) * 1000 < keep_alive_ms
+            ):
+                return None
+            keep_alive = UadpDataSetKeepAlive(header)
+            return keep_alive
+        if key_cls is UadpDataSetVariant:
+            delta_msg: UadpDataSetMessage = UadpDataSetDeltaVariant(
+                header, [DeltaVariant(UInt16(i), variants[i]) for i in changed]
+            )
+        else:
+            delta_msg = UadpDataSetDeltaDataValue(header, [DeltaDataValue(UInt16(i), variants[i]) for i in changed])
+        key_binary = key_msg.message_to_binary()
+        delta_binary = delta_msg.message_to_binary()
+        selected: UadpDataSetMessage
+        if len(delta_binary) >= len(key_binary):
+            selected = key_msg
+            self._last_uadp_values = copy.deepcopy(comparable)
+        else:
+            selected = delta_msg
+            self._last_uadp_values = copy.deepcopy(comparable)
+        self._uadp_message_count = (self._uadp_message_count + 1) % key_frame_count
+        return selected
 
     async def generate_json_dataset(
         self, pds: PublishedDataSet | PublishedDataItems | PublishedEvents, publisher_id: str, group_name: str
@@ -339,10 +475,16 @@ class DataSetWriter(PubSubInformationModel):
         payload = dict(zip(names, values))
         message_type = DATASET_KEYFRAME
         if keyframe:
-            self._last_json_values = {n: _comparable(v) for n, v in payload.items()}
+            self._last_json_values = {n: _comparable(v, self._cfg.DataSetFieldContentMask) for n, v in payload.items()}
         else:
-            changed = {n: v for n, v in payload.items() if self._last_json_values.get(n) != _comparable(v)}
-            self._last_json_values.update({n: _comparable(v) for n, v in changed.items()})
+            changed = {
+                n: v
+                for n, v in payload.items()
+                if self._last_json_values.get(n) != _comparable(v, self._cfg.DataSetFieldContentMask)
+            }
+            self._last_json_values.update(
+                {n: _comparable(v, self._cfg.DataSetFieldContentMask) for n, v in changed.items()}
+            )
             message_type = DATASET_DELTAFRAME if changed else DATASET_KEEPALIVE
             payload = changed
         return JsonDataSetMsg(
@@ -526,9 +668,10 @@ class WriterGroup(PubSubInformationModel):
         writer_group_id: Id for the subscriber to identify the writer_group
         enabled: if not enabled no msg are generated
         publishing_interval: time between each publish
-        keep_alive_time: no keep-alive messages are sent because a DataSetMessage is
-            sent on every PublishingInterval; a warning is logged when PublishingInterval
-            exceeds KeepAliveTime (Part 14 6.2.6.3), 0 disables the check
+        keep_alive_time: a keep-alive DataSetMessage is sent when no DataSetMessage
+            was sent within this period (Part 14 6.2.6.3); a warning is logged when
+            PublishingInterval exceeds KeepAliveTime, 0 sends a keep-alive on every
+            idle cycle and disables the check
         payload_header: add the count and list of DataSetWriterIds to the UADP header
         """
         WriterGroup._warn_keepalive(publishing_interval or Duration(0), keep_alive_time or Duration(0))
@@ -708,25 +851,32 @@ class WriterGroup(PubSubInformationModel):
         msg_no = 1  # 0 is invalid, 1 is the only value for unsplit messages
         msgs: list[UadpNetworkMessage] = []
         for msg_writers in writer:
-            msg, promoted_fields, payload_header = self._init_msg(sender, msg_cfg, msg_no)
-            if promoted_fields and len(msg_writers) > 1:
-                logger.error("Promoted Fields only work if number Datasets in a message is 1")
-                raise UaError("Promoted Fields only work if number Datasets in a message is 1")
+            entries: list[tuple[DataSetWriter, UadpDataSetMessage]] = []
             for w in msg_writers:
-                if payload_header:
-                    msg.DataSetPayloadHeader.append(w.get_id())
                 pds = ps.get_published_dataset(w._cfg.DataSetName)
                 if pds is None:
                     logger.error("Pds with name %s not found!", w._cfg.DataSetName)
                     raise UaError("Error in Connection!")
                 if isinstance(pds, PublishedEvents):
                     raise UaError("Published event DataSets require JSON message mapping")
-                if isinstance(msg.Payload, list):
-                    msg.Payload.append(await w.generate_uadp_dataset(pds))
-                else:
-                    raise UaError(f"Unexpected Payload type: {type(msg.Payload)}")
-                if promoted_fields:
-                    msg.PromotedFields = w.generate_promoted_fields()
+                ds = await w.generate_uadp_dataset(pds, keep_alive_time=self._cfg.KeepAliveTime)
+                if ds is not None:
+                    entries.append((w, ds))
+            if not entries:
+                continue
+            msg, promoted_fields, payload_header = self._init_msg(sender, msg_cfg, msg_no)
+            if promoted_fields and len(msg_writers) > 1:
+                logger.error("Promoted Fields only work if number Datasets in a message is 1")
+                raise UaError("Promoted Fields only work if number Datasets in a message is 1")
+            if isinstance(msg.Payload, list):
+                for w, ds in entries:
+                    if payload_header:
+                        msg.DataSetPayloadHeader.append(w.get_id())
+                    msg.Payload.append(ds)
+            else:
+                raise UaError(f"Unexpected Payload type: {type(msg.Payload)}")
+            if promoted_fields:
+                msg.PromotedFields = entries[-1][0].generate_promoted_fields()
             msg_no += 1  # NOTE: There is no need to split unless payload size > 65535
             msgs.append(msg)
         sender.send_uadp(msgs)
