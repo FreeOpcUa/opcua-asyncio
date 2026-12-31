@@ -96,11 +96,6 @@ def _absolute_deadband_exceeded(old: Any, new: Any, deadband: float) -> bool:
     return bool(old != new)
 
 
-def _is_invalid_percent_deadband(mfilter: Any) -> bool:
-    deadband_type = getattr(mfilter, "DeadbandType", None)
-    return deadband_type == ua.DeadbandType.Percent and not 0.0 <= mfilter.DeadbandValue <= 100.0
-
-
 ReadDenial = Callable[[ua.ReadValueId], int | None]
 
 
@@ -153,8 +148,9 @@ class MonitoredItemService:
         if mdata is None:
             result.StatusCode = ua.StatusCode(ua.StatusCodes.BadMonitoredItemIdInvalid)
             return result
-        if _is_invalid_percent_deadband(params.RequestedParameters.Filter):
-            result.StatusCode = ua.StatusCode(ua.StatusCodes.BadDeadbandFilterInvalid)
+        refusal = self._percent_deadband_refusal(params.RequestedParameters.Filter, mdata.read_value_id)
+        if refusal is not None:
+            result.StatusCode = ua.StatusCode(refusal)
             return result
         result.RevisedSamplingInterval = params.RequestedParameters.SamplingInterval
         result.RevisedQueueSize = self._revise_queue_size(params.RequestedParameters.QueueSize)
@@ -226,10 +222,9 @@ class MonitoredItemService:
         )
 
         result, mdata = self._make_monitored_item_common(params)
-        if _is_invalid_percent_deadband(mdata.filter):
-            result.StatusCode = ua.StatusCode(ua.StatusCodes.BadDeadbandFilterInvalid)
-            return result
         denial = read_denial(params.ItemToMonitor) if read_denial is not None else None
+        if denial is None and params.ItemToMonitor.NodeId in self.aspace:
+            denial = self._percent_deadband_refusal(mdata.filter, params.ItemToMonitor)
         if denial is not None:
             result.StatusCode = ua.StatusCode(denial)
             return result
@@ -369,11 +364,20 @@ class MonitoredItemService:
         if flt.DeadbandType == ua.DeadbandType.Percent:
             eu_range = self._read_eu_range(mdata.read_value_id)
             if eu_range is None:
-                self.logger.warning("Percent deadband needs an EURange property, reporting every change")
+                # The range was there when the item was made
                 return True
             deadband = flt.DeadbandValue / 100.0 * (eu_range.High - eu_range.Low)
             return _absolute_deadband_exceeded(old.Value.Value, cur.Value.Value, deadband)
         return False
+
+    def _percent_deadband_refusal(self, mfilter: Any, read_value_id: ua.ReadValueId | None) -> int | None:
+        if getattr(mfilter, "DeadbandType", None) != ua.DeadbandType.Percent:
+            return None
+        if not 0.0 <= mfilter.DeadbandValue <= 100.0:
+            return ua.StatusCodes.BadDeadbandFilterInvalid
+        if self._read_eu_range(read_value_id) is None:
+            return ua.StatusCodes.BadMonitoredItemFilterUnsupported
+        return None
 
     def _read_eu_range(self, read_value_id: ua.ReadValueId | None) -> ua.Range | None:
         node = self.aspace.get(read_value_id.NodeId) if read_value_id is not None else None
