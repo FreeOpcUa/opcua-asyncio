@@ -341,10 +341,10 @@ class PubSubConnection(PubSubInformationModel):
         await reader_tasks
         protocol.set_receiver(self._receiver)
         await self._set_state(PubSubState.Operational)
+        await self._start_discovery_listener()
         rate = getattr(self._network_settings, "DiscoveryRate", 0)
         if rate > 0:
             addr = self._network_settings.discovery_address()
-            await self._start_discovery_listener()
             self._send_discovery_announcement(addr)
             self._announcement_task = asyncio.create_task(self._discover_loop(rate))
 
@@ -365,11 +365,11 @@ class PubSubConnection(PubSubInformationModel):
             Adapter=(interface, addr[1]),
         )
         try:
-            sock, _, _ = settings.create_socket()
+            sock, _, _ = settings.create_socket(local_host=addr[0])
         except UaError:
             logger.warning("Cannot listen for discovery probes on %s:%s", addr[0], addr[1])
             return
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         transport, _ = await loop.create_datagram_endpoint(
             lambda: OpcUdp(settings, self, self._cfg.PublisherId),
             sock=sock,
@@ -683,7 +683,7 @@ class PubSubConnection(PubSubInformationModel):
     async def got_uadp(self, msg: UadpNetworkMessage, addr: tuple[str, int] | None = None) -> None:
         """Handels a Uadp Message"""
         if isinstance(msg.Payload, UadpDiscoveryProbe):
-            self._handle_discovery_probe(msg.Payload, addr)
+            self._handle_discovery_probe(msg.Payload)
             return
         for r in self._reader_groups:
             try:
@@ -691,11 +691,11 @@ class PubSubConnection(PubSubInformationModel):
             except Exception:
                 logger.exception("ReaderGroup %s failed to handle a UADP message", r.get_name())
 
-    def _handle_discovery_probe(self, probe: UadpDiscoveryProbe, addr: tuple[str, int] | None) -> None:
+    def _handle_discovery_probe(self, probe: UadpDiscoveryProbe) -> None:
         """Answers discovery probes the connection is able to serve (Part 14
         §7.2.4.6.12.4); other probes are ignored until the matching announcement
         types are implemented."""
-        if addr is None or self._protocol is None:
+        if self._protocol is None:
             return
         if int(probe.ProbeType) != 1 or int(probe.InformationType or 0) != 5:
             logger.debug(
@@ -710,13 +710,13 @@ class PubSubConnection(PubSubInformationModel):
             int(probe.InformationType or 0),
             int(probe.WriterGroupId),
         )
-        now = asyncio.get_event_loop().time()
+        now = asyncio.get_running_loop().time()
         last = self._probe_responses.get(key)
         if last is not None and now - last < _PROBE_RESPONSE_MIN_INTERVAL:
             return
         self._probe_responses[key] = now
         self._send_discovery_announcement(
-            addr,
+            self._network_settings.discovery_address(),
             include_writer_groups=probe.IncludeWriterGroups,
             include_data_set_writers=probe.IncludeDataSetWriters,
         )

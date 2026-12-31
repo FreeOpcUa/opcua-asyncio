@@ -2730,11 +2730,20 @@ def test_discovery_announcement_connection_config_wire_format() -> None:
 
 
 def test_discovery_announcement_reserved_type_is_rejected() -> None:
-    # Part 14 Table 168: announcement types 0 and values above 6 are reserved.
+    # Part 14 Table 168: announcement types 0 and values above 7 are reserved.
     with pytest.raises(UaError):
         UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0x08, 0x00, 0x00, 0x00])))
     with pytest.raises(UaError):
         UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0x08, 0x08, 0x00, 0x00])))
+
+
+def test_discovery_announcement_type_action_metadata_is_accepted() -> None:
+    # Part 14 Table 168: announcement type 7 is the ActionMetaData announce
+    # message (§7.2.4.6.11); its payload beyond the header is not parsed yet.
+    msg = UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0x08, 0x07, 0x2A, 0x00])))
+    assert isinstance(msg.Payload, UadpDiscoveryAnnouncement)
+    assert msg.Payload.AnnouncementType == Byte(7)
+    assert msg.Payload.SequenceNumber == UInt16(42)
 
 
 def test_udp_settings_discovery_settings_roundtrip() -> None:
@@ -2789,7 +2798,7 @@ async def test_uadp_connection_announces_on_start_and_stops_on_stop() -> None:
         def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
             queue.put_nowait(UadpNetworkMessage.from_binary(Buffer(data)))
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     listener_transport, _ = await loop.create_datagram_endpoint(lambda: Listener(), local_addr=("127.0.0.1", 0))
     try:
         port = int(listener_transport.get_extra_info("sockname")[1])
@@ -2865,12 +2874,13 @@ def test_discovery_probe_reserved_types_rejected() -> None:
 
 async def test_uadp_connection_answers_connection_config_probe() -> None:
     """A Publisher information probe (Part 14 §7.2.4.6.12.4 InformationType 5)
-    is answered with a connection configuration announcement (type 4) to the
-    probe source; duplicate probes within 500 ms are discarded (§7.2.4.6.12.2)."""
+    is answered with a connection configuration announcement (type 4) sent to
+    the discovery address (§7.2.4.6.2), not to the probe source; duplicate
+    probes within 500 ms are discarded (§7.2.4.6.12.2)."""
     con = PubSubConnection.udp_uadp(
         "Answerer",
         UInt16(7),
-        UdpSettings(Url="opc.udp://127.0.0.1:4841"),
+        UdpSettings(Url="opc.udp://127.0.0.1:4841", DiscoveryAddr=("127.0.0.1", 4999)),
         writer_groups=[WriterGroup.new_uadp(String("WG"), UInt16(1))],
     )
     protocol = Mock()
@@ -2888,7 +2898,7 @@ async def test_uadp_connection_answers_connection_config_probe() -> None:
 
     protocol.send_uadp_to.assert_called_once()
     addr, msg = protocol.send_uadp_to.call_args[0]
-    assert addr == ("127.0.0.1", 5555)
+    assert addr == ("127.0.0.1", 4999)
     assert isinstance(msg.Payload, UadpDiscoveryAnnouncement)
     assert msg.Payload.AnnouncementType == Byte(4)
     assert msg.Payload.SequenceNumber == UInt16(0)
@@ -2998,64 +3008,104 @@ async def test_uadp_connection_ignores_probes_it_cannot_answer() -> None:
 
 
 async def test_uadp_connection_answers_probe_over_udp() -> None:
-    """A probe datagram arriving at a running connection is answered with a
-    type 4 announcement sent back to the probe source."""
-    queue: asyncio.Queue[UadpNetworkMessage] = asyncio.Queue()
-
-    class ProbeSender(asyncio.DatagramProtocol):
-        def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
-            queue.put_nowait(UadpNetworkMessage.from_binary(Buffer(data)))
-
-    loop = asyncio.get_event_loop()
-    sender_transport, _ = await loop.create_datagram_endpoint(lambda: ProbeSender(), local_addr=("127.0.0.1", 0))
+    """A probe datagram arriving at a running connection's data address is
+    answered even with DiscoveryRate 0 (Part 14 §6.4.1.2.3: rate 0 answers
+    probes only); the answer goes to the connection's discovery address
+    (§7.2.4.6.2)."""
+    loop = asyncio.get_running_loop()
+    discovery_port = _free_udp_port()
+    con = PubSubConnection.udp_uadp(
+        "Probed",
+        UInt16(7),
+        UdpSettings(Url="opc.udp://127.0.0.1:0", DiscoveryAddr=("127.0.0.1", discovery_port)),
+    )
+    pubsub.PubSub.new(connections=[con])
+    await con.start()
+    sender_transport, _ = await loop.create_datagram_endpoint(
+        lambda: asyncio.DatagramProtocol(), local_addr=("127.0.0.1", 0)
+    )
     try:
-        con = PubSubConnection.udp_uadp("Probed", UInt16(7), UdpSettings(Url="opc.udp://127.0.0.1:0"))
-        pubsub.PubSub.new(connections=[con])
-        await con.start()
-        try:
-            port = int(con._transport.get_extra_info("sockname")[1])
-            probe = UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(1), InformationType=Byte(5)))
-            sender_transport.sendto(probe.to_binary(), ("127.0.0.1", port))
-            msg = await asyncio.wait_for(queue.get(), 5)
-        finally:
-            await con.stop()
+        assert con._discovery_transport is not None
+        protocol = Mock()
+        protocol.get_publisher_id.return_value = UInt16(7)
+        answered: asyncio.Future[tuple[tuple[str, int], UadpNetworkMessage]] = loop.create_future()
+
+        def record(addr: tuple[str, int], msg: UadpNetworkMessage) -> None:
+            if not answered.done():
+                answered.set_result((addr, msg))
+
+        protocol.send_uadp_to.side_effect = record
+        con._protocol = protocol
+        port = int(con._transport.get_extra_info("sockname")[1])
+        probe = UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(1), InformationType=Byte(5)))
+        sender_transport.sendto(probe.to_binary(), ("127.0.0.1", port))
+        addr, msg = await asyncio.wait_for(answered, 5)
+        assert addr == ("127.0.0.1", discovery_port)
         assert isinstance(msg.Payload, UadpDiscoveryAnnouncement)
         assert msg.Payload.AnnouncementType == Byte(4)
-        assert msg.Payload.SequenceNumber == UInt16(0)
         assert msg.Payload.Connections[0].Name == String("Probed")
     finally:
         sender_transport.close()
+        await con.stop()
 
 
 async def test_uadp_connection_answers_probe_on_discovery_address() -> None:
     """A probe sent to the connection's discovery address (not its data address)
-    is answered, because the connection listens on the discovery address too
-    (Part 14 §7.3.2.1, §9.3.1.1)."""
-    queue: asyncio.Queue[UadpNetworkMessage] = asyncio.Queue()
-
-    class ProbeSender(asyncio.DatagramProtocol):
-        def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
-            queue.put_nowait(UadpNetworkMessage.from_binary(Buffer(data)))
-
-    loop = asyncio.get_event_loop()
-    sender_transport, _ = await loop.create_datagram_endpoint(lambda: ProbeSender(), local_addr=("127.0.0.1", 0))
+    is answered, because the connection listens on the discovery address even
+    with DiscoveryRate 0 (Part 14 §6.4.1.2.3, §7.3.2.1, §9.3.1.1); the answer
+    goes to the discovery address (§7.2.4.6.2)."""
+    loop = asyncio.get_running_loop()
+    discovery_port = _free_udp_port()
+    con = PubSubConnection.udp_uadp(
+        "DiscProbed",
+        UInt16(7),
+        UdpSettings(Url="opc.udp://127.0.0.1:0", DiscoveryAddr=("127.0.0.1", discovery_port)),
+    )
+    pubsub.PubSub.new(connections=[con])
+    await con.start()
+    sender_transport, _ = await loop.create_datagram_endpoint(
+        lambda: asyncio.DatagramProtocol(), local_addr=("127.0.0.1", 0)
+    )
     try:
-        discovery_port = _free_udp_port()
-        con = PubSubConnection.udp_uadp(
-            "DiscProbed",
-            UInt16(7),
-            UdpSettings(Url="opc.udp://127.0.0.1:0", DiscoveryRate=3600, DiscoveryAddr=("127.0.0.1", discovery_port)),
-        )
-        pubsub.PubSub.new(connections=[con])
-        await con.start()
-        try:
-            probe = UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(1), InformationType=Byte(5)))
-            sender_transport.sendto(probe.to_binary(), ("127.0.0.1", discovery_port))
-            msg = await asyncio.wait_for(queue.get(), 5)
-        finally:
-            await con.stop()
+        assert con._discovery_transport is not None
+        protocol = Mock()
+        protocol.get_publisher_id.return_value = UInt16(7)
+        answered: asyncio.Future[tuple[tuple[str, int], UadpNetworkMessage]] = loop.create_future()
+
+        def record(addr: tuple[str, int], msg: UadpNetworkMessage) -> None:
+            if not answered.done():
+                answered.set_result((addr, msg))
+
+        protocol.send_uadp_to.side_effect = record
+        con._protocol = protocol
+        probe = UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(1), InformationType=Byte(5)))
+        sender_transport.sendto(probe.to_binary(), ("127.0.0.1", discovery_port))
+        addr, msg = await asyncio.wait_for(answered, 5)
+        assert addr == ("127.0.0.1", discovery_port)
         assert isinstance(msg.Payload, UadpDiscoveryAnnouncement)
         assert msg.Payload.AnnouncementType == Byte(4)
         assert msg.Payload.Connections[0].Name == String("DiscProbed")
     finally:
         sender_transport.close()
+        await con.stop()
+
+
+async def test_uadp_connection_discovery_listener_binds_discovery_address() -> None:
+    """The discovery listener binds to the discovery address itself and not the
+    wildcard address: a second wildcard socket on the same port would receive
+    the connection's unicast datagrams instead of the data socket (Linux
+    delivers them to the most recently bound socket when both have
+    SO_REUSEADDR set)."""
+    discovery_port = _free_udp_port()
+    con = PubSubConnection.udp_uadp(
+        "BindChecker",
+        UInt16(7),
+        UdpSettings(Url="opc.udp://127.0.0.1:0", DiscoveryAddr=("127.0.0.1", discovery_port)),
+    )
+    pubsub.PubSub.new(connections=[con])
+    await con.start()
+    try:
+        assert con._discovery_transport is not None
+        assert con._discovery_transport.get_extra_info("sockname") == ("127.0.0.1", discovery_port)
+    finally:
+        await con.stop()

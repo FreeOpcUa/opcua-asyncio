@@ -147,6 +147,7 @@ class UdpSettings:
 
     def create_socket(
         self,
+        local_host: str | None = None,
     ) -> tuple[socket.socket, tuple[str, int] | tuple[str, int, int, int] | tuple[int, bytes], tuple[str, int]]:
         host, port = self._listening_adapter()
         interface = _validate_interface(host)
@@ -192,6 +193,8 @@ class UdpSettings:
                     local = ("::", port) if interface is None else (interface, port)
             else:
                 raise NotImplementedError(f"Unsupported socket family {family}")
+            if local_host is not None:
+                local = (local_host, port)
             sock.bind(local)
         except OSError as exc:
             sock.close()
