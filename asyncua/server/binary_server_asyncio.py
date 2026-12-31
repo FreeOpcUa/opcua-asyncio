@@ -44,6 +44,8 @@ class OPCUAProtocol(asyncio.Protocol):
         self.limits = limits
         self._task: asyncio.Task[Any] | None = None
         self._activation_watchdog_task: asyncio.Task[Any] | None = None
+        self._writable = asyncio.Event()
+        self._writable.set()
 
     def __str__(self) -> str:
         return f"OPCUAProtocol({self.peer_name}, {self.processor.session})"  # type: ignore[union-attr]
@@ -110,6 +112,16 @@ class OPCUAProtocol(asyncio.Protocol):
         except Exception:
             _logger.exception("activation watchdog crashed")
 
+    def pause_writing(self) -> None:
+        self._writable.clear()
+        if self.transport is not None:
+            self.transport.pause_reading()
+
+    def resume_writing(self) -> None:
+        self._writable.set()
+        if self.transport is not None:
+            self.transport.resume_reading()
+
     def data_received(self, data: bytes) -> None:
         self._buffer += data
         # try to parse the incoming data
@@ -125,6 +137,13 @@ class OPCUAProtocol(asyncio.Protocol):
                 if header.header_size + header.body_size <= header.header_size:
                     # malformed header prevent invalid access of your buffer
                     _logger.error("Got malformed header %s", header)
+                    if self.transport is not None:
+                        self.transport.close()
+                    return
+                if header.packet_size > self.limits.max_recv_buffer:
+                    _logger.error(
+                        "Message size: %s is > chunk max size: %s", header.packet_size, self.limits.max_recv_buffer
+                    )
                     if self.transport is not None:
                         self.transport.close()
                     return
@@ -155,6 +174,7 @@ class OPCUAProtocol(asyncio.Protocol):
         Take message from the queue and try to process it.
         """
         while True:
+            await self._writable.wait()
             header, buf = await self.messages.get()
             if header is None and buf is None:
                 # Connection was closed, end task

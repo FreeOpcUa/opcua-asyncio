@@ -481,10 +481,18 @@ def test_string_to_variant_localized_text_with_none2():
         ua.LocalizedText("None", "en-US"),
         ua.LocalizedText(),
         ua.LocalizedText("it's mine", "en-US"),
+        ua.LocalizedText("first line\nsecond line", "en-US"),
+        ua.LocalizedText("C:\\temp\\new", "en-US"),
+        ua.LocalizedText('it\'s "mine"', "en-US"),
     ],
 )
 def test_string_to_val_localized_text_roundtrip(obj):
     assert obj == string_to_val(val_to_string(obj), ua.VariantType.LocalizedText)
+
+
+def test_string_to_val_localized_text_with_unescaped_quote() -> None:
+    obj = string_to_val("LocalizedText(Locale='en-US', Text='it's mine')", ua.VariantType.LocalizedText)
+    assert obj == ua.LocalizedText("it's mine", "en-US")
 
 
 def test_string_to_val_xml_element():
@@ -1196,6 +1204,43 @@ def test_where_clause_follows_the_whole_browse_path(operand):
     ev = BaseEvent()
     ev.add_property("LimitState/CurrentState/Id", high, ua.VariantType.NodeId)
     assert wce.eval(ev)
+
+
+def test_event_fields_of_invalid_select_clauses_are_null():
+    ev = BaseEvent()
+    ev.Severity = 500
+    select_clauses = [
+        ua.SimpleAttributeOperand(AttributeId=9999),
+        ua.SimpleAttributeOperand(BrowsePath=[ua.QualifiedName("add_property")], AttributeId=ua.AttributeIds.Value),
+        ua.SimpleAttributeOperand(BrowsePath=[ua.QualifiedName("Severity")], AttributeId=ua.AttributeIds.Value),
+    ]
+    assert ev.to_event_fields(select_clauses) == [
+        ua.Variant(None),
+        ua.Variant(None),
+        ua.Variant(500, ua.VariantType.UInt16),
+    ]
+
+
+def test_where_clause_evaluates_each_element_once():
+    reads = []
+
+    class CountingEvent(BaseEvent):
+        @property
+        def Counted(self) -> int:
+            reads.append(1)
+            return 1
+
+    depth = 16
+    elements = [
+        ua.ContentFilterElement(ua.FilterOperator.And, [ua.ElementOperand(i + 1), ua.ElementOperand(i + 1)])
+        for i in range(depth)
+    ]
+    counted = ua.SimpleAttributeOperand(BrowsePath=[ua.QualifiedName("Counted")])
+    literal = ua.LiteralOperand(Value=ua.Variant(1, ua.VariantType.Int32))
+    elements.append(ua.ContentFilterElement(ua.FilterOperator.Equals, [counted, literal]))
+    wce = WhereClauseEvaluator(logging.getLogger(__name__), None, ua.ContentFilter(elements))
+    assert wce.eval(CountingEvent())
+    assert len(reads) == 1
 
 
 class MyEnum(_MaskEnum):

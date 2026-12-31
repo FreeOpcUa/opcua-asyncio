@@ -794,6 +794,8 @@ class MethodService:
             arguments_error = self._input_arguments_error(node, method.InputArguments)
             if node.call is None:
                 res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNothingToDo)
+            elif not self._is_executable(node):
+                res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNotExecutable)
             elif arguments_error is not None:
                 res = arguments_error
             else:
@@ -816,6 +818,13 @@ class MethodService:
                     while len(res.InputArgumentResults) < len(method.InputArguments):
                         res.InputArgumentResults.append(ua.StatusCode())
         return res
+
+    def _is_executable(self, method: NodeData) -> bool:
+        for attribute_id in (ua.AttributeIds.Executable, ua.AttributeIds.UserExecutable):
+            value = self._aspace.read_attribute_value(method.nodeid, attribute_id).Value
+            if value is not None and value.Value is False:
+                return False
+        return True
 
     def _declared_input_arguments(self, method: NodeData) -> list[ua.Argument] | None:
         return self._declared_arguments(method, "InputArguments")

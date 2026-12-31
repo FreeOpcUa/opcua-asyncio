@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import fields, is_dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -32,7 +33,7 @@ from asyncua.ua.uatypes import (
 )
 
 from ..ua.uaerrors import UaError
-from .ua_utils import string_to_val
+from .ua_utils import get_structure_fields, string_to_val
 from .xmlparser import ExtObj, NodeData, XMLParser, ua_type_to_python
 
 if TYPE_CHECKING:
@@ -52,6 +53,10 @@ def _require(value: object, expected: type[_T]) -> _T:
     if not isinstance(value, expected):
         raise TypeError(f"Expected {expected.__name__} in XML node data, got {value!r}")
     return value
+
+
+def _map_nested(values: list[Any], convert: Callable[[Any], Any]) -> list[Any]:
+    return [_map_nested(value, convert) if isinstance(value, list) else convert(value) for value in values]
 
 
 def _parse_version(version_string: str) -> list[int]:
@@ -640,6 +645,25 @@ class XmlImporter:
         else:
             raise RuntimeError(f"Could not handle type {atttype} of type {type(atttype)}")
 
+    async def _make_ext_objs(self, objs: list[Any]) -> list[Any]:
+        return [
+            await self._make_ext_objs(obj) if isinstance(obj, list) else await self._make_ext_obj(obj) for obj in objs
+        ]
+
+    def _get_item_converter(self, vtype: str) -> Callable[[Any], Any] | None:
+        converters: dict[str, Callable[[Any], Any]] = {
+            "Guid": uuid.UUID,
+            "LocalizedText": lambda item: ua.LocalizedText(Text=item["Text"], Locale=item["Locale"]),
+            "NodeId": lambda item: self._migrate_value_ns(ua.NodeId.from_string(item)),
+            "ExpandedNodeId": self._migrate_value_ns,
+            "QualifiedName": self._migrate_value_ns,
+        }
+        if vtype in converters:
+            return converters[vtype]
+        if hasattr(Primitives, vtype) or vtype in ("XmlElement", "StatusCode"):
+            return None
+        return getattr(ua, vtype)
+
     async def _add_variable_value(self, obj: NodeData) -> ua.Variant:
         """
         Returns the value for a Variable based on the objects value type.
@@ -647,30 +671,12 @@ class XmlImporter:
         _logger.debug("Setting value with type %s and value %s", obj.valuetype, obj.value)
         valuetype = _require(obj.valuetype, str)
         if valuetype == "ListOfExtensionObject":
-            values = []
-            for ext in obj.value:
-                extobj = await self._make_ext_obj(ext)
-                values.append(extobj)
-            return ua.Variant(values, ua.VariantType.ExtensionObject)
-        if valuetype == "ListOfGuid":
-            return ua.Variant([uuid.UUID(guid) for guid in obj.value], getattr(ua.VariantType, valuetype[6:]))
+            return ua.Variant(await self._make_ext_objs(obj.value), ua.VariantType.ExtensionObject)
         if valuetype.startswith("ListOf"):
             vtype = valuetype[6:]
-            if hasattr(Primitives, vtype):
-                return ua.Variant(obj.value, getattr(ua.VariantType, vtype))
-            if vtype == "LocalizedText":
-                return ua.Variant.from_python(
-                    [ua.LocalizedText(Text=item["Text"], Locale=item["Locale"]) for item in obj.value]
-                )
-            if vtype == "NodeId":
-                return ua.Variant(
-                    [self._migrate_value_ns(ua.NodeId.from_string(v)) for v in obj.value], ua.VariantType.NodeId
-                )
-            if vtype in ["ExpandedNodeId", "QualifiedName"]:
-                return ua.Variant.from_python([self._migrate_value_ns(v) for v in obj.value])
-            if vtype in ["XmlElement", "StatusCode"]:
-                return ua.Variant.from_python(obj.value)
-            return ua.Variant.from_python([getattr(ua, vtype)(v) for v in obj.value])
+            convert = self._get_item_converter(vtype)
+            values = obj.value if convert is None else _map_nested(obj.value, convert)
+            return ua.Variant(values, getattr(ua.VariantType, vtype))
         if valuetype == "ExtensionObject":
             extobj = await self._make_ext_obj(obj.value)
             return ua.Variant(extobj, getattr(ua.VariantType, valuetype))
@@ -766,7 +772,7 @@ class XmlImporter:
                 attrs.DataTypeDefinition = self._get_edef(obj)
                 is_enum = True
             elif obj.parent == self.session.nodes.base_structure_type.nodeid:
-                attrs.DataTypeDefinition = self._get_sdef(obj)
+                attrs.DataTypeDefinition = await self._get_sdef(obj)
                 is_struct = True
             else:
                 parent_node = self.session.get_node(_require(obj.parent, ua.NodeId))
@@ -777,7 +783,7 @@ class XmlImporter:
                     is_enum = True
                     is_option_set = True
                 elif self.session.nodes.base_structure_type in path:
-                    attrs.DataTypeDefinition = self._get_sdef(obj)
+                    attrs.DataTypeDefinition = await self._get_sdef(obj)
                     is_struct = True
                 elif (uinteger := self.session.get_node(ua.NodeIds.UInteger)) in path:
                     attrs.DataTypeDefinition = self._get_edef(obj)
@@ -834,7 +840,7 @@ class XmlImporter:
             edef.Fields.append(f)
         return edef
 
-    def _get_sdef(self, obj: NodeData) -> ua.StructureDefinition:
+    async def _get_sdef(self, obj: NodeData) -> ua.StructureDefinition:
         sdef = ua.StructureDefinition()
         if obj.parent:
             sdef.BaseDataType = _require(obj.parent, ua.NodeId)
@@ -845,7 +851,6 @@ class XmlImporter:
         ]
         if encodings:
             sdef.DefaultEncodingId = next((enc for enc in encodings if enc in self._binary_encodings), encodings[0])
-        optional = False
         for field in obj.definitions:
             f = ua.StructureField()
             f.Name = field.name
@@ -853,17 +858,19 @@ class XmlImporter:
             f.ValueRank = field.valuerank
             f.IsOptional = field.optional
             f.MaxStringLength = field.max_str_len
-            if f.IsOptional:
-                optional = True
             if field.arraydim is None:
                 f.ArrayDimensions = field.arraydim
             else:
                 f.ArrayDimensions = [int(i) for i in field.arraydim.split(",")]
             f.Description = ua.LocalizedText(Text=field.desc)
             sdef.Fields.append(f)
+        if obj.parent:
+            listed = {f.Name for f in sdef.Fields}
+            inherited = await get_structure_fields(self.session.get_node(sdef.BaseDataType))
+            sdef.Fields = [f for f in inherited if f.Name not in listed] + sdef.Fields
         if obj.struct_type == "IsUnion":
             sdef.StructureType = ua.StructureType.Union
-        elif optional or obj.struct_type == "IsOptional":
+        elif obj.struct_type == "IsOptional" or any(f.IsOptional for f in sdef.Fields):
             sdef.StructureType = ua.StructureType.StructureWithOptionalFields
         else:
             sdef.StructureType = ua.StructureType.Structure

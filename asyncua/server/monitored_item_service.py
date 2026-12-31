@@ -397,10 +397,12 @@ class WhereClauseEvaluator:
         self.logger = logger
         self.elements = whereclause.Elements
         self._aspace = aspace
+        self._element_results: dict[int, Any] = {}
 
     def eval(self, event: Event) -> bool:
         if not self.elements:
             return True
+        self._element_results = {}
         try:
             res = self._eval_el(0, event)
         except Exception as ex:
@@ -411,6 +413,11 @@ class WhereClauseEvaluator:
         return bool(res)
 
     def _eval_el(self, index: int, event: Event) -> Any:
+        if index not in self._element_results:
+            self._element_results[index] = self._compute_el(index, event)
+        return self._element_results[index]
+
+    def _compute_el(self, index: int, event: Event) -> Any:
         el = self.elements[index]
         ops = el.FilterOperands
         if el.FilterOperator == ua.FilterOperator.Equals:

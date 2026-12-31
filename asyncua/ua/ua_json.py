@@ -531,8 +531,8 @@ class JsonEncoder:
             return name.Name
         uri = self._namespace_uri(name.NamespaceIndex)
         if uri is not None:
-            return f"nsu={_encode_uri(uri)};{name.Name}"
-        return f"{name.NamespaceIndex}:{name.Name}"
+            return f"nsu={_encode_uri(uri)};{name.Name or ''}"
+        return f"{name.NamespaceIndex}:{name.Name or ''}"
 
     def encode_localized_text(self, text: LocalizedText) -> Any:
         if self.ctx.encoding is JsonEncoding.NON_REVERSIBLE:
@@ -817,7 +817,7 @@ class JsonDecoder:
 
     def decode_builtin(self, vt: VariantType, obj: Any) -> Any:
         if obj is None:
-            return None
+            return _null_value(vt)
         _scalar = (
             vt is VariantType.Boolean
             or vt in _INTEGER_TYPES
@@ -1149,6 +1149,16 @@ class JsonDecoder:
         if isinstance(value_type, type) and dataclasses.is_dataclass(value_type):
             return self.decode_structure(value_type, obj)
         raise UaError(f"Cannot JSON decode union field type {value_type}")
+
+
+def _null_value(vt: VariantType) -> Any:
+    if vt is VariantType.QualifiedName:
+        return QualifiedName()
+    if vt is VariantType.XmlElement:
+        from .uaprotocol_hand import XmlElement
+
+        return XmlElement()
+    return None
 
 
 def _status_symbol(status: StatusCode) -> str | None:

@@ -91,23 +91,17 @@ class Event:
         return fields
 
     def to_event_fields(self, select_clauses: list[ua.SimpleAttributeOperand]) -> list[ua.Variant]:
-        fields: list[ua.Variant] = []
-        for sattr in select_clauses:
-            if len(sattr.BrowsePath) == 0:
-                name = ua.AttributeIds(sattr.AttributeId).name
-            else:
-                name = self.browse_path_to_attribute_name(sattr.BrowsePath)
-            try:
-                val = getattr(self, name)
-            except AttributeError:
-                field = ua.Variant(None)
-            else:
-                if val is None:
-                    field = ua.Variant(None)
-                else:
-                    field = ua.Variant(copy.deepcopy(val), self.data_types[name])
-            fields.append(field)
-        return fields
+        return [self._event_field(sattr) for sattr in select_clauses]
+
+    def _event_field(self, sattr: ua.SimpleAttributeOperand) -> ua.Variant:
+        try:
+            name = self.select_clause_name(sattr)
+        except ValueError:
+            return ua.Variant(None)
+        val = getattr(self, name, None)
+        if val is None or name not in self.data_types:
+            return ua.Variant(None)
+        return ua.Variant(copy.deepcopy(val), self.data_types[name])
 
     @staticmethod
     def from_event_fields(select_clauses: list[ua.SimpleAttributeOperand], fields: list[ua.Variant]) -> "Event":
