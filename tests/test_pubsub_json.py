@@ -2760,26 +2760,37 @@ async def test_action_request_rejects_non_finite_timeout() -> None:
     requestor_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Requestor")
     requestor = pubsub.MqttActionRequestor(requestor_transport, "Requestor", _action_metadata())
     await requestor_transport.start()
+    published_after_start = len(broker.published)
+    subscriptions_after_start = len(broker.subscriptions)
+
+    def action_request() -> JsonActionRequestMsg:
+        return JsonActionRequestMsg(
+            DataSetWriterId=2,
+            ActionTargetId=3,
+            RequestId=0,
+            ActionState=ua.ActionState.Executing,
+            Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
+        )
+
     try:
         for bad_timeout in [float("inf"), float("nan")]:
             with pytest.raises(ValueError, match="positive and finite"):
                 await asyncio.wait_for(
-                    requestor.request(
-                        "Responder",
-                        "Actions",
-                        JsonActionRequestMsg(
-                            DataSetWriterId=2,
-                            ActionTargetId=3,
-                            RequestId=0,
-                            ActionState=ua.ActionState.Executing,
-                            Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
-                        ),
-                        timeout=bad_timeout,
-                    ),
+                    requestor.request("Responder", "Actions", action_request(), timeout=bad_timeout),
                     timeout=2,
                 )
             with pytest.raises(ValueError, match="positive and finite"):
                 await asyncio.wait_for(requestor.discover("Responder", bad_timeout), timeout=2)
+        with pytest.raises(ValueError, match="positive and finite"):
+            await asyncio.wait_for(
+                requestor.request("Responder", "Actions", action_request(), timeout=1e306),
+                timeout=2,
+            )
+        for bad_timeout in [float("inf"), float("nan")]:
+            with pytest.raises(ValueError, match="positive and finite"):
+                await asyncio.wait_for(requestor.discover_metadata("Responder", "Actions", bad_timeout), timeout=2)
+        assert len(broker.published) == published_after_start
+        assert len(broker.subscriptions) == subscriptions_after_start
     finally:
         await requestor_transport.stop()
 

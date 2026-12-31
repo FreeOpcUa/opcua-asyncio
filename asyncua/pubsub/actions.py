@@ -265,11 +265,11 @@ class MqttActionRequestor:
         self, responder_id: str, writer_group_name: str, timeout: float
     ) -> JsonActionMetaDataMsg:
         """Waits for the retained ActionMetaData of a discovered responder and caches it"""
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("Action discovery timeout must be positive and finite")
         connection = self._responder_connections.get(responder_id)
         if connection is None:
             raise UaError(f"Responder {responder_id} was not discovered")
-        if not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError("Action discovery timeout must be positive and finite")
         group = next((group for group in connection.WriterGroups if group.Name == writer_group_name), None)
         if group is None:
             raise UaError(f"WriterGroup {writer_group_name} was not announced by responder {responder_id}")
@@ -324,7 +324,7 @@ class MqttActionRequestor:
         timeout: float,
         response_address: str | None = None,
     ) -> JsonActionResponseMsg:
-        if not math.isfinite(timeout) or timeout <= 0:
+        if not math.isfinite(timeout) or timeout <= 0 or not math.isfinite(timeout * 1000):
             raise ValueError("Action timeout must be positive and finite")
         metadata = self._metadata
         if metadata is None:
