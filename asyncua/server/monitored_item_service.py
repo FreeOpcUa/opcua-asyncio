@@ -24,6 +24,8 @@ if TYPE_CHECKING:
     from .internal_subscription import InternalSubscription
 
 
+_HAS_PROPERTY = ua.NodeId(ua.ObjectIds.HasProperty)
+_EU_RANGE = ua.QualifiedName("EURange", 0)
 _IMMUTABLE_TYPES = frozenset({bool, int, float, str, bytes, datetime, uuid.UUID})
 
 
@@ -147,6 +149,10 @@ class MonitoredItemService:
         if mdata is None:
             result.StatusCode = ua.StatusCode(ua.StatusCodes.BadMonitoredItemIdInvalid)
             return result
+        refusal = self._percent_deadband_refusal(params.RequestedParameters.Filter, mdata.read_value_id)
+        if refusal is not None:
+            result.StatusCode = ua.StatusCode(refusal)
+            return result
         result.RevisedSamplingInterval = params.RequestedParameters.SamplingInterval
         result.RevisedQueueSize = self._revise_queue_size(params.RequestedParameters.QueueSize)
         if params.RequestedParameters.Filter is not None:
@@ -218,6 +224,8 @@ class MonitoredItemService:
 
         result, mdata = self._make_monitored_item_common(params)
         denial = read_denial(params.ItemToMonitor) if read_denial is not None else None
+        if denial is None and params.ItemToMonitor.NodeId in self.aspace:
+            denial = self._percent_deadband_refusal(mdata.filter, params.ItemToMonitor)
         if denial is not None:
             result.StatusCode = ua.StatusCode(denial)
             return result
@@ -341,7 +349,7 @@ class MonitoredItemService:
             if mdata.filter:
                 deadband_flag_pass = self._is_data_changed(
                     mdata.mvalue, mdata.filter.Trigger
-                ) and self._is_deadband_exceeded(mdata.mvalue, mdata.filter)
+                ) and self._is_deadband_exceeded(mdata)
             else:
                 deadband_flag_pass = self._is_data_changed(mdata.mvalue, ua.DataChangeTrigger.StatusValue)
 
@@ -352,21 +360,44 @@ class MonitoredItemService:
                 await self.isub.enqueue_datachange_event(mid, event, mdata.queue_size)
                 mdata.mvalue.mark_current_as_reported()
 
-    def _is_deadband_exceeded(self, values: MonitoredItemValues, flt: ua.DataChangeFilter) -> bool:
-        cur = values.get_current_datavalue()
-        old = values.get_old_datavalue()
+    def _is_deadband_exceeded(self, mdata: MonitoredItemData) -> bool:
+        flt: ua.DataChangeFilter = mdata.filter
+        cur = mdata.mvalue.get_current_datavalue()
+        old = mdata.mvalue.get_old_datavalue()
         if flt.DeadbandType == ua.DeadbandType.None_ or old is None:
             return True
         if cur is None or cur.Value is None or old.Value is None or cur.StatusCode != old.StatusCode:
             return True
-        if flt.DeadbandType == ua.DeadbandType.Absolute and _absolute_deadband_exceeded(
-            old.Value.Value, cur.Value.Value, flt.DeadbandValue
-        ):
-            return True
+        if flt.DeadbandType == ua.DeadbandType.Absolute:
+            return _absolute_deadband_exceeded(old.Value.Value, cur.Value.Value, flt.DeadbandValue)
         if flt.DeadbandType == ua.DeadbandType.Percent:
-            self.logger.warning("DeadbandType Percent is not implemented !")
-            return True
+            eu_range = self._read_eu_range(mdata.read_value_id)
+            if eu_range is None:
+                # The range was there when the item was made
+                return True
+            deadband = flt.DeadbandValue / 100.0 * (eu_range.High - eu_range.Low)
+            return _absolute_deadband_exceeded(old.Value.Value, cur.Value.Value, deadband)
         return False
+
+    def _percent_deadband_refusal(self, mfilter: Any, read_value_id: ua.ReadValueId | None) -> int | None:
+        if getattr(mfilter, "DeadbandType", None) != ua.DeadbandType.Percent:
+            return None
+        if not 0.0 <= mfilter.DeadbandValue <= 100.0:
+            return ua.StatusCodes.BadDeadbandFilterInvalid
+        if self._read_eu_range(read_value_id) is None:
+            return ua.StatusCodes.BadMonitoredItemFilterUnsupported
+        return None
+
+    def _read_eu_range(self, read_value_id: ua.ReadValueId | None) -> ua.Range | None:
+        node = self.aspace.get(read_value_id.NodeId) if read_value_id is not None else None
+        if node is None:
+            return None
+        for ref in node.references:
+            if ref.IsForward and ref.ReferenceTypeId == _HAS_PROPERTY and ref.BrowseName == _EU_RANGE:
+                dv = self.aspace.read_attribute_value(ref.NodeId, ua.AttributeIds.Value)
+                if dv.Value is not None and isinstance(dv.Value.Value, ua.Range):
+                    return dv.Value.Value
+        return None
 
     async def trigger_event(self, event: Event, mid: int | None = None) -> bool:
         if event.emitting_node not in self._monitored_events:
