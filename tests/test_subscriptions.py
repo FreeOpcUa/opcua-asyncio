@@ -1506,6 +1506,33 @@ async def test_timeout_publish(opc, mocker):
         await opc.opc.delete_nodes([var])
 
 
+@pytest.mark.parametrize("delete_subscriptions", [True, False])
+@pytest.mark.parametrize("opc", ["client"], indirect=True)
+async def test_close_session_answers_pending_publish(opc, mocker, delete_subscriptions):
+    client = Client(opc.opc.server_url.geturl())
+    await client.connect()
+    try:
+        mocker.patch.object(client.uaclient.session, "ensure_publish_loop", lambda: None)
+        await client.create_subscription(10000, MySubHandler())
+        protocol = client.uaclient.protocol
+        assert protocol is not None
+        await wait_for(protocol._send_request(ua.PublishRequest(), 0), 5)
+        pending = protocol._send_request(ua.PublishRequest(), 0)
+
+        await client.uaclient.session.close_session(delete_subscriptions)
+
+        assert pending.done()
+        data = pending.result()
+        assert nodeid_from_binary(data).Identifier == ua.ObjectIds.ServiceFault_Encoding_DefaultBinary
+        header = struct_from_binary(ua.ResponseHeader, data)
+        assert header.ServiceResult.value == ua.StatusCodes.BadSessionClosed
+    finally:
+        await client.disconnect()
+        service = opc.server.iserver.subscription_service
+        for sub in list(service.subscriptions.values()):
+            await service.delete_subscriptions([sub.data.SubscriptionId], sub.session_id)
+
+
 @pytest.mark.parametrize("opc", ["client"], indirect=True)
 async def test_subscription_lifetime_count_is_clamped(opc):
     """Server must cap RequestedLifetimeCount so an orphaned subscription cannot live forever."""
