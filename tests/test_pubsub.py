@@ -16,7 +16,7 @@ from asyncua.common.node import Node
 from asyncua.common.utils import Buffer
 from asyncua.pubsub.connection import PubSubConnection
 from asyncua.pubsub.dataset import DataSetMeta, PublishedDataSet
-from asyncua.pubsub.reader import DataSetReader, ReaderGroup
+from asyncua.pubsub.reader import _CHUNK_TOTAL_SIZE_LIMIT, DataSetReader, ReaderGroup
 from asyncua.pubsub.uadp import (
     DeltaVariant,
     MessageDataSetFlags,
@@ -3254,8 +3254,10 @@ def test_uadp_writer_splits_dataset_messages_across_network_messages() -> None:
 
 
 def test_uadp_chunk_network_message_wire_format() -> None:
-    """Hand-built wire vector for a chunked NetworkMessage (Part 14 Table 159):
-    the chunk payload is MessageSequenceNumber, ChunkOffset, TotalSize, ChunkData."""
+    """Hand-built wire vector for a chunked NetworkMessage (Part 14 Table 158,
+    Table 159): the payload header is a single DataSetWriterId without the
+    Count byte of the DataSetMessage payload header (Table 156); the chunk
+    payload is MessageSequenceNumber, ChunkOffset, TotalSize, ChunkData."""
     msg = UadpNetworkMessage(
         Header=UadpHeader(PublisherId=UInt16(7)),
         DataSetPayloadHeader=[UInt16(3)],
@@ -3267,6 +3269,7 @@ def test_uadp_chunk_network_message_wire_format() -> None:
         ),
     )
     data = msg.to_binary()
+    assert data == bytes.fromhex("d1 81 01 07 00 03 00 02 00 04 00 00 00 10 00 00 00 aa bb".replace(" ", ""))
     parsed = UadpNetworkMessage.from_binary(Buffer(data))
     assert isinstance(parsed.Payload, UadpChunk)
     assert parsed.Payload.MessageSequenceNo == UInt16(2)
@@ -3334,3 +3337,91 @@ async def test_uadp_reader_reassembles_chunked_dataset_messages() -> None:
     assert len(Recorder.values) == 2  # no new dispatch, payload still incomplete
     await group.handle_msg(chunk_msg(split, payload[split:], len(payload), sequence=1))
     assert [f.Value.Value.Value for f in Recorder.values] == [Int32(0), Int32(1)]
+
+
+def _chunk_group(subscribed_writer_id: int = 1) -> tuple[ReaderGroup, list[pubsub.DataSetValue]]:
+    received: list[pubsub.DataSetValue] = []
+
+    class Recorder:
+        async def on_dataset_received(self, meta, fields):
+            received.extend(fields)
+
+        async def on_state_change(self, meta, state):
+            pass
+
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(7)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(subscribed_writer_id),
+        meta=DataSetMeta.Create(String("Chunk bounds")),
+        subscribed=Recorder(),
+        enabled=True,
+    )
+    group = ReaderGroup.new(name="Chunk bounds group", reader=[reader])
+    return group, received
+
+
+def _bounds_chunk_msg(
+    offset: int, data: bytes, total: int, writer_id: int = 1, sequence: int = 0
+) -> UadpNetworkMessage:
+    return UadpNetworkMessage(
+        Header=UadpHeader(PublisherId=UInt16(7)),
+        GroupHeader=UadpGroupHeader(WriterGroupId=UInt16(1)),
+        DataSetPayloadHeader=[UInt16(writer_id)],
+        Payload=UadpChunk(
+            MessageSequenceNo=UInt16(sequence),
+            ChunkOffset=UInt32(offset),
+            TotalSize=UInt32(total),
+            ChunkData=data,
+        ),
+    )
+
+
+async def test_uadp_reader_ignores_chunks_of_unsubscribed_dataset_writer() -> None:
+    group, _ = _chunk_group()
+    await group.handle_msg(_bounds_chunk_msg(0, b"\x01\x02", 10, writer_id=2))
+    assert group._chunk_buffers == {}
+
+
+async def test_uadp_reader_discards_chunk_with_invalid_total_size() -> None:
+    group, _ = _chunk_group()
+    await group.handle_msg(_bounds_chunk_msg(0, b"\x01\x02", 0))
+    await group.handle_msg(_bounds_chunk_msg(0, b"\x01\x02", _CHUNK_TOTAL_SIZE_LIMIT + 1))
+    assert group._chunk_buffers == {}
+
+
+async def test_uadp_reader_discards_chunk_beyond_announced_total_size() -> None:
+    group, _ = _chunk_group()
+    await group.handle_msg(_bounds_chunk_msg(8, b"\x01\x02\x03\x04", 10))
+    assert group._chunk_buffers == {}
+
+
+async def test_uadp_reader_restarts_reassembly_when_total_size_changes() -> None:
+    group, _ = _chunk_group()
+    await group.handle_msg(_bounds_chunk_msg(0, b"\x01\x02", 10))
+    await group.handle_msg(_bounds_chunk_msg(2, b"\x03\x04", 12))
+    pending = next(iter(group._chunk_buffers.values()))
+    assert pending.total_size == 12
+    assert pending.parts == {2: b"\x03\x04"}
+
+
+async def test_uadp_reader_bounds_pending_chunk_sets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("asyncua.pubsub.reader._CHUNK_PENDING_LIMIT", 2)
+    group, _ = _chunk_group(0)
+    for writer_id in range(1, 6):
+        await group.handle_msg(_bounds_chunk_msg(0, b"\x01\x02", 10, writer_id=writer_id))
+    assert len(group._chunk_buffers) == 2
+    assert max(group._chunk_buffers, key=lambda key: key[2])[2] == UInt16(5)
+
+
+async def test_uadp_reader_drops_incomplete_chunk_set_after_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("asyncua.pubsub.reader._CHUNK_TIMEOUT", 30.0)
+    clock = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    group, _ = _chunk_group()
+    await group.handle_msg(_bounds_chunk_msg(0, b"\x01\x02", 10))
+    assert len(group._chunk_buffers) == 1
+    clock[0] += 31.0
+    await group.handle_msg(_bounds_chunk_msg(2, b"\x03\x04", 10))
+    pending = next(iter(group._chunk_buffers.values()))
+    assert pending.parts == {2: b"\x03\x04"}

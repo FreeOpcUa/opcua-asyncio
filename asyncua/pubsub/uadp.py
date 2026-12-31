@@ -686,7 +686,10 @@ class UadpNetworkMessage:
         b.append(self.Header.to_binary(flags))
         if self.GroupHeader is not None:
             b.append(self.GroupHeader.to_bytes())
-        if self.DataSetPayloadHeader:
+        if isinstance(self.Payload, UadpChunk):
+            if self.DataSetPayloadHeader:
+                b.append(Primitives.UInt16.pack(self.DataSetPayloadHeader[0]))
+        elif self.DataSetPayloadHeader:
             b.append(Primitives.Byte.pack(len(self.DataSetPayloadHeader)))
             for ds in self.DataSetPayloadHeader:
                 b.append(Primitives.UInt16.pack(ds))
@@ -744,8 +747,11 @@ class UadpNetworkMessage:
         if MessageHeaderFlags.GROUP_HEADER in flags:
             msg.GroupHeader = UadpGroupHeader.from_binary(data)
         if MessageHeaderFlags.PAYLOAD_HEADER in flags:
-            sz = Primitives.Byte.unpack(data)
-            msg.DataSetPayloadHeader = [Primitives.UInt16.unpack(data) for _ in range(sz)]
+            if MessageHeaderFlags.CHUNK in flags:
+                msg.DataSetPayloadHeader = [Primitives.UInt16.unpack(data)]
+            else:
+                sz = Primitives.Byte.unpack(data)
+                msg.DataSetPayloadHeader = [Primitives.UInt16.unpack(data) for _ in range(sz)]
         if MessageHeaderFlags.TIMESTAMP in flags:
             d = Primitives.DateTime.unpack(data)
             msg.Timestamp = DateTime(
