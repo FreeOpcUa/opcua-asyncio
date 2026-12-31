@@ -343,33 +343,36 @@ class MqttActionRequestor:
         response_holder: list[JsonActionResponseMsg] = []
 
         async def receive(message: MqttMessage) -> None:
-            decoded = self._transport.decode(message)
-            if not isinstance(decoded, JsonActionNetworkMsg):
-                return
-            if (
-                decoded.PublisherId != responder_id
-                or decoded.CorrelationData != correlation
-                or decoded.RequestorId != self._requestor_id
-            ):
-                return
-            for response in decoded.Messages:
-                if (
-                    isinstance(response, JsonActionResponseMsg)
-                    and response.RequestId == request.RequestId
-                    and response.ActionTargetId == request.ActionTargetId
-                ):
-                    response.fields = {
-                        str(field.Name): field for field in metadata.Response.Fields if field.Name is not None
-                    }
-                    response.Payload = decode_action_payload(
-                        response.Payload,
-                        response.fields,
-                        self._content_mask,
-                        tuple(metadata.Response.Namespaces),
-                    )
-                    response_holder.append(response)
-                    response_event.set()
+            try:
+                decoded = self._transport.decode(message)
+                if not isinstance(decoded, JsonActionNetworkMsg):
                     return
+                if (
+                    decoded.PublisherId != responder_id
+                    or decoded.CorrelationData != correlation
+                    or decoded.RequestorId != self._requestor_id
+                ):
+                    return
+                for response in decoded.Messages:
+                    if (
+                        isinstance(response, JsonActionResponseMsg)
+                        and response.RequestId == request.RequestId
+                        and response.ActionTargetId == request.ActionTargetId
+                    ):
+                        response.fields = {
+                            str(field.Name): field for field in metadata.Response.Fields if field.Name is not None
+                        }
+                        response.Payload = decode_action_payload(
+                            response.Payload,
+                            response.fields,
+                            self._content_mask,
+                            tuple(metadata.Response.Namespaces),
+                        )
+                        response_holder.append(response)
+                        response_event.set()
+                        return
+            except Exception:
+                logger.exception("Cannot handle Action response on topic %s", message.topic)
 
         requested_qos = self._transport.settings.qos
         granted_qos = await self._transport.subscribe(topic, requested_qos, receive)

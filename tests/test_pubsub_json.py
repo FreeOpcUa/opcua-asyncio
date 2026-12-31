@@ -2688,6 +2688,72 @@ async def test_action_timeout_hint_expires_without_response() -> None:
         await responder_transport.stop()
 
 
+async def test_action_requestor_drops_malformed_response() -> None:
+    broker = FakeBroker()
+    settings = MqttSettings(prefix="plant")
+    requestor_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Requestor")
+    requestor = pubsub.MqttActionRequestor(
+        requestor_transport, "Requestor", _action_metadata(), DS.FieldEncoding1 | DS.FieldEncoding2
+    )
+
+    await requestor_transport.start()
+    try:
+        request_task = asyncio.create_task(
+            requestor.request(
+                "Responder",
+                "Actions",
+                JsonActionRequestMsg(
+                    DataSetWriterId=2,
+                    ActionTargetId=3,
+                    RequestId=0,
+                    ActionState=ua.ActionState.Executing,
+                    Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
+                ),
+                timeout=0.5,
+            )
+        )
+        request_topic = "plant/json/action-request/Responder/Actions"
+        deadline = asyncio.get_running_loop().time() + 2
+        request_message: MqttMessage | None = None
+        while request_message is None and asyncio.get_running_loop().time() < deadline:
+            request_message = next((message for message in broker.published if message.topic == request_topic), None)
+            if request_message is None:
+                await asyncio.sleep(0.01)
+        assert request_message is not None
+        sent = json.loads(request_message.payload)
+        malformed_response = {
+            "MessageId": "malformed",
+            "MessageType": "ua-action-response",
+            "PublisherId": "Responder",
+            "Timestamp": sent["Timestamp"],
+            "RequestorId": "Requestor",
+            "CorrelationData": sent["CorrelationData"],
+            "Message": [
+                {
+                    "MessageType": "ua-action-response",
+                    "DataSetWriterId": 2,
+                    "ActionTargetId": 3,
+                    "RequestId": sent["Message"][0]["RequestId"],
+                    "ActionState": int(ua.ActionState.Done),
+                    "Payload": {"Result": "not-a-number"},
+                    "Status": {},
+                }
+            ],
+        }
+        await broker.deliver(
+            MqttMessage(
+                "plant/json/action-response/Responder/Actions",
+                to_bytes(malformed_response),
+                content_type=CONTENT_TYPE_JSON,
+                user_properties={"UAMessageType": "ua-action-response"},
+            )
+        )
+        with pytest.raises(TimeoutError):
+            await request_task
+    finally:
+        await requestor_transport.stop()
+
+
 async def test_action_responder_rejects_invalid_requests() -> None:
     broker = FakeBroker()
     settings = MqttSettings(prefix="plant")
