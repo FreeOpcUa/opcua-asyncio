@@ -422,6 +422,16 @@ async def test_translate_browsepaths_returns_all_matches(server, client: Client)
     await server.delete_nodes([folder, o, o2, v, v2])
 
 
+@pytest.mark.parametrize("missing", [None, ""])
+async def test_translate_browsepaths_rejects_missing_target_names(server, client, missing):
+    paths = [
+        ua.RelativePath.from_browse_names([ua.QualifiedName(name) for name in names])
+        for names in ([missing], ["Server", missing], [missing, "ServerStatus"])
+    ]
+    results = await client.translate_browsepaths(ua.NodeId(ua.ObjectIds.ObjectsFolder), paths)
+    assert [result.StatusCode.value for result in results] == [ua.StatusCodes.BadBrowseNameInvalid] * 3
+
+
 async def test_strip_credentials_in_url():
     """Check that the credentials are correctly stripped in the server url"""
 
