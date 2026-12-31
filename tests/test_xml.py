@@ -218,6 +218,35 @@ async def test_xml_vars(opc, tmpdir):
     assert [1, 0] == (await a3.read_attribute(ua.AttributeIds.ArrayDimensions)).Value.Value
 
 
+@pytest.mark.parametrize(
+    ("variant_type", "values"),
+    [
+        (ua.VariantType.String, ["a", None, "b"]),
+        (ua.VariantType.ByteString, [None, b"a", None]),
+        (ua.VariantType.ByteString, [[None, b"a"], [b"b", b"c"]]),
+    ],
+)
+async def test_xml_export_keeps_null_array_items(
+    opc: Any, tmp_path: pathlib.Path, variant_type: ua.VariantType, values: list[Any]
+) -> None:
+    await opc.opc.register_namespace("http://examples.freeopcua.github.io/nullitems")
+    node = await opc.opc.nodes.objects.add_variable(2, "xml_null_items", values, variant_type)
+    await opc.opc.export_xml([node], tmp_path / "null_items.xml", export_values=True)
+    await opc.opc.delete_nodes([node])
+    await opc.opc.import_xml(tmp_path / "null_items.xml")
+    imported = await node.read_value()
+    await opc.opc.delete_nodes([node])
+    assert imported == values
+
+
+async def test_xml_export_null_xml_element(opc: Any, tmp_path: pathlib.Path) -> None:
+    await opc.opc.register_namespace("http://examples.freeopcua.github.io/nullitems")
+    node = await opc.opc.nodes.objects.add_variable(2, "xml_null_element", ua.XmlElement(None))
+    await opc.opc.export_xml([node], tmp_path / "null_element.xml", export_values=True)
+    await opc.opc.delete_nodes([node])
+    assert "<uax:XmlElement />" in (tmp_path / "null_element.xml").read_text()
+
+
 _ARRAY_ITEMS = [
     (ua.VariantType.Int32, [1, 2]),
     (ua.VariantType.String, ["a", "b"]),

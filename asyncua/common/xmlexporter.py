@@ -527,9 +527,7 @@ class XmlExporter:
         elif dtype == ua.NodeId(ua.ObjectIds.Boolean):
             el.text = "true" if val else "false"
         elif dtype == ua.NodeId(ua.ObjectIds.XmlElement):
-            if val.Value is None:
-                val = ""
-            el.text = val.Value
+            el.text = val.Value or ""
         elif dtype == ua.NodeId(ua.ObjectIds.ByteString):
             data = base64.b64encode(val)
             el.text = data.decode("utf-8")
@@ -571,6 +569,9 @@ class XmlExporter:
         if isinstance(val, list | tuple):
             list_el = Et.SubElement(el, "uax:ListOf" + variant_type.name)
             for nval in val:
+                if nval is None and variant_type != ua.VariantType.ExtensionObject:
+                    Et.SubElement(list_el, "uax:" + variant_type.name)
+                    continue
                 await self._variant_value_to_etree(list_el, type_name, dtype, variant_type, nval)
         else:
             await self._value_to_etree(el, type_name, dtype, val)
