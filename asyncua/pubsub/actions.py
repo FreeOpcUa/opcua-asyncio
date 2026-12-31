@@ -235,8 +235,8 @@ class MqttActionRequestor:
 
     async def discover(self, responder_id: str, timeout: float) -> PubSubConnectionDataType:
         """Waits for the retained ActionResponder message and caches the announced connection"""
-        if timeout <= 0:
-            raise ValueError("Action discovery timeout must be positive")
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("Action discovery timeout must be positive and finite")
         topic = action_responder_topic(self._transport.settings, responder_id)
         connection_event = asyncio.Event()
         connections: list[PubSubConnectionDataType] = []
@@ -268,8 +268,8 @@ class MqttActionRequestor:
         connection = self._responder_connections.get(responder_id)
         if connection is None:
             raise UaError(f"Responder {responder_id} was not discovered")
-        if timeout <= 0:
-            raise ValueError("Action discovery timeout must be positive")
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("Action discovery timeout must be positive and finite")
         group = next((group for group in connection.WriterGroups if group.Name == writer_group_name), None)
         if group is None:
             raise UaError(f"WriterGroup {writer_group_name} was not announced by responder {responder_id}")
@@ -324,8 +324,8 @@ class MqttActionRequestor:
         timeout: float,
         response_address: str | None = None,
     ) -> JsonActionResponseMsg:
-        if timeout <= 0:
-            raise ValueError("Action timeout must be positive")
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("Action timeout must be positive and finite")
         metadata = self._metadata
         if metadata is None:
             metadata = self._discovered_metadata.get((responder_id, writer_group_name))

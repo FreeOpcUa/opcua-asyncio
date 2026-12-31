@@ -2754,6 +2754,36 @@ async def test_action_requestor_drops_malformed_response() -> None:
         await requestor_transport.stop()
 
 
+async def test_action_request_rejects_non_finite_timeout() -> None:
+    broker = FakeBroker()
+    settings = MqttSettings(prefix="plant")
+    requestor_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Requestor")
+    requestor = pubsub.MqttActionRequestor(requestor_transport, "Requestor", _action_metadata())
+    await requestor_transport.start()
+    try:
+        for bad_timeout in [float("inf"), float("nan")]:
+            with pytest.raises(ValueError, match="positive and finite"):
+                await asyncio.wait_for(
+                    requestor.request(
+                        "Responder",
+                        "Actions",
+                        JsonActionRequestMsg(
+                            DataSetWriterId=2,
+                            ActionTargetId=3,
+                            RequestId=0,
+                            ActionState=ua.ActionState.Executing,
+                            Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
+                        ),
+                        timeout=bad_timeout,
+                    ),
+                    timeout=2,
+                )
+            with pytest.raises(ValueError, match="positive and finite"):
+                await asyncio.wait_for(requestor.discover("Responder", bad_timeout), timeout=2)
+    finally:
+        await requestor_transport.stop()
+
+
 async def test_action_responder_rejects_invalid_requests() -> None:
     broker = FakeBroker()
     settings = MqttSettings(prefix="plant")
@@ -2860,7 +2890,7 @@ async def test_action_responder_drops_invalid_timeout_hint() -> None:
     await responder_transport.start()
     await responder.start()
     try:
-        for timeout_hint in [float("nan"), float("inf")]:
+        for timeout_hint in [float("nan"), float("inf"), 0.0, -1.0]:
             await broker.deliver(
                 MqttMessage(
                     "plant/json/action-request/Responder/Actions",
