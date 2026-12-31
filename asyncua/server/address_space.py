@@ -384,9 +384,7 @@ class ViewService:
             # OPC UA Part 4, 5.8.4: BadNothingToDo when relativePath is empty
             res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNothingToDo)
             return res
-        if not path.RelativePath.Elements[-1].TargetName:
-            # OPC UA Part 4: Services, 5.8.4 TranslateBrowsePathsToNodeIds
-            # it's unclear if this the check should also handle empty strings
+        if any(not element.TargetName or not element.TargetName.Name for element in path.RelativePath.Elements):
             res.StatusCode = ua.StatusCode(ua.StatusCodes.BadBrowseNameInvalid)
             return res
         if path.StartingNode not in self._aspace:
