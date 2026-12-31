@@ -105,11 +105,13 @@ async def test_publish_acknowledges_only_owned_subscriptions(srv: Server) -> Non
         service = srv.iserver.subscription_service
         owner_session_id = service.subscriptions[sub.subscription_id].session_id
         acks = [ua.SubscriptionAcknowledgement(SubscriptionId=sub.subscription_id, SequenceNumber=1)]
+        foreign_sub = await _subscribe(srv)
 
         _, foreign_results = service.publish(acks, srv.iserver.isession.session_id)
         assert foreign_results[0].value == ua.StatusCodes.BadSubscriptionIdInvalid
         _, owner_results = service.publish(acks, owner_session_id)
         assert owner_results[0].is_good()
+        await foreign_sub.delete()
         await sub.delete()
     finally:
         await owner.disconnect()

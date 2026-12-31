@@ -119,6 +119,9 @@ class SubscriptionService:
             raise utils.ServiceError(ua.StatusCodes.BadSubscriptionIdInvalid)
         return sub
 
+    def has_subscriptions(self, session_id: ua.NodeId) -> bool:
+        return any(sub.session_id == session_id for sub in self.subscriptions.values())
+
     def modify_subscription(
         self, params: ua.ModifySubscriptionParameters, session_id: ua.NodeId
     ) -> ua.ModifySubscriptionResult:
@@ -159,7 +162,7 @@ class SubscriptionService:
         self, acks: Iterable[ua.SubscriptionAcknowledgement], session_id: ua.NodeId
     ) -> tuple[int, list[ua.StatusCode]]:
         self.logger.info("publish request with acks %s", acks)
-        if not self.subscriptions:
+        if not self.has_subscriptions(session_id):
             raise utils.ServiceError(ua.StatusCodes.BadNoSubscription)
         results: list[ua.StatusCode] = []
         for ack in acks:
