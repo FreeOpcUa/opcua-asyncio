@@ -13,6 +13,13 @@ backward compatibility, and maintainability.
    unnecessary abstractions, and new dependencies.
 5. **Verify:** Run relevant tests, linting, formatting, and type checks.
    Review the final diff for unintended changes.
+6. **Simplify:** Check whether a simpler solution exists, such as less code or reuse of existing code. Use it.
+
+Fix problems at their source. Do not add a hack or workaround for a bug in other code.
+If the fix is out of scope, report it instead.
+
+When reviewing a pull request, check for a simpler solution and for workarounds of problems that should be fixed
+at the source.
 
 Never weaken tests or suppress errors merely to make checks pass.
 
