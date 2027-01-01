@@ -622,6 +622,7 @@ class WriterGroup(PubSubInformationModel):
         self._status = PubSubState.Disabled
         self._ps: IPubSub | None = None
         self._sequence_number = 0  # UInt16
+        self._chunk_seq_no: dict[UInt16, int] = {}
 
     @classmethod
     def new_uadp(
@@ -857,8 +858,10 @@ class WriterGroup(PubSubInformationModel):
         promoted_fields: bool,
     ) -> list[UadpNetworkMessage]:
         """Pack DataSetMessages into NetworkMessages respecting
-        MaxNetworkMessageSize (Part 14 6.2.5.5). A DataSetMessage that does not
-        fit into an empty NetworkMessage is split into chunks (7.2.4.4.4)."""
+        MaxNetworkMessageSize (Part 14 6.2.5.5). Each DataSetMessage is encoded
+        once and packed by size; the NetworkMessage header overhead is measured
+        once. A DataSetMessage that does not fit into an empty NetworkMessage is
+        split into chunks (7.2.4.4.4)."""
         has_payload_header = UadpNetworkMessageContentMask.PayloadHeader in msg_cfg.NetworkMessageContentMask
         max_size = int(self._cfg.MaxNetworkMessageSize or 0)
         if promoted_fields:
@@ -870,30 +873,49 @@ class WriterGroup(PubSubInformationModel):
         msgs: list[UadpNetworkMessage] = []
         msg: UadpNetworkMessage | None = None
         payload: list[UadpDataSetMessage] = []
+        data_size = 0
+        base: int | None = None
         number = msg_no
         for writer_id, ds_msg in payloads:
+            data = ds_msg.message_to_binary()
             while True:
                 if msg is None:
                     msg, _, _ = self._init_msg(sender, msg_cfg, number)
                     msg.Payload = payload
+                    if base is None and max_size > 0:
+                        if has_payload_header:
+                            msg.DataSetPayloadHeader = [UInt16(0)]
+                        base = len(msg.to_binary()) - (3 if has_payload_header else 0)
+                        msg.DataSetPayloadHeader.clear()
                 if has_payload_header:
                     msg.DataSetPayloadHeader.append(writer_id)
                 payload.append(ds_msg)
-                if max_size <= 0 or len(msg.to_binary()) <= max_size:
+                data_size += len(data)
+                if max_size <= 0:
+                    break
+                assert base is not None
+                size = base + data_size
+                if has_payload_header:
+                    count = len(payload)
+                    size += 1 + 2 * count + (2 * (count - 1) if count > 1 else 0)
+                if size <= max_size:
                     break
                 payload.pop()
                 if has_payload_header:
                     msg.DataSetPayloadHeader.pop()
+                data_size -= len(data)
                 if payload:
                     msgs.append(msg)
                     msg = None
                     payload = []
+                    data_size = 0
                     number = (number % 0xFFFF) + 1
                     continue
                 chunked = self._chunk_dataset_message(sender, msg_cfg, number, writer_id, ds_msg)
                 msgs.extend(chunked)
                 msg = None
                 payload = []
+                data_size = 0
                 number = (number + len(chunked) - 1) % 0xFFFF + 1
                 break
         if msg is not None:
@@ -909,24 +931,46 @@ class WriterGroup(PubSubInformationModel):
         ds_msg: UadpDataSetMessage,
     ) -> list[UadpNetworkMessage]:
         """Split a DataSetMessage into chunk NetworkMessages (Part 14 7.2.4.4.4,
-        Tables 158/159). All chunks except the last one have the same size."""
+        Tables 158/159). All chunks except the last one have the same size.
+        Every chunk references the DataSetWriter in its payload header (Table
+        158), even when the group does not send payload headers. Chunks of a
+        publish are numbered per DataSetWriter so a subscriber can tell them
+        apart when the DataSetMessage carries no sequence number. The first
+        chunk is encoded once with the full payload: if the whole chunked
+        message fits into MaxNetworkMessageSize it is the only chunk, otherwise
+        its encoded size minus the payload size gives the chunk overhead."""
         data = ds_msg.message_to_binary()
-        sequence = ds_msg.Header.SequenceNo if ds_msg.Header.SequenceNo is not None else UInt16(0)
+        sequence = ds_msg.Header.SequenceNo
+        if sequence is None:
+            seq = self._chunk_seq_no.get(writer_id, 0)
+            self._chunk_seq_no[writer_id] = (seq + 1) % 0x10000
+            sequence = UInt16(seq)
         max_size = int(self._cfg.MaxNetworkMessageSize or 0)
-        probe, _, has_payload_header = self._init_msg(sender, msg_cfg, msg_no)
-        if has_payload_header:
-            probe.DataSetPayloadHeader = [writer_id]
-        probe.Payload = UadpChunk(
-            MessageSequenceNo=sequence, ChunkOffset=UInt32(0), TotalSize=UInt32(len(data)), ChunkData=Bytes(b"")
+        chunk_msg, _, _ = self._init_msg(sender, msg_cfg, msg_no)
+        chunk_msg.DataSetPayloadHeader = [writer_id]
+        chunk_msg.Payload = UadpChunk(
+            MessageSequenceNo=sequence,
+            ChunkOffset=UInt32(0),
+            TotalSize=UInt32(len(data)),
+            ChunkData=Bytes(data),
         )
-        chunk_size = max_size - len(probe.to_binary()) if max_size > 0 else len(data)
+        encoded_size = len(chunk_msg.to_binary())
+        if max_size <= 0 or encoded_size <= max_size:
+            return [chunk_msg]
+        chunk_size = max_size - (encoded_size - len(data))
         if chunk_size <= 0:
             raise UaError(f"MaxNetworkMessageSize {max_size} is too small to send UADP chunks")
-        msgs: list[UadpNetworkMessage] = []
-        for offset in range(0, len(data), chunk_size):
+        msgs: list[UadpNetworkMessage] = [chunk_msg]
+        chunk_msg.Payload = UadpChunk(
+            MessageSequenceNo=sequence,
+            ChunkOffset=UInt32(0),
+            TotalSize=UInt32(len(data)),
+            ChunkData=Bytes(data[:chunk_size]),
+        )
+        msg_no = (msg_no % 0xFFFF) + 1
+        for offset in range(chunk_size, len(data), chunk_size):
             chunk_msg, _, _ = self._init_msg(sender, msg_cfg, msg_no)
-            if has_payload_header:
-                chunk_msg.DataSetPayloadHeader = [writer_id]
+            chunk_msg.DataSetPayloadHeader = [writer_id]
             chunk_msg.Payload = UadpChunk(
                 MessageSequenceNo=sequence,
                 ChunkOffset=UInt32(offset),

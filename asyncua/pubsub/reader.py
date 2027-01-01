@@ -744,6 +744,7 @@ class ReaderGroup(PubSubInformationModel):
 
     async def stop(self) -> None:
         await self._set_state(PubSubState.Disabled)
+        self._chunk_buffers.clear()
         for reader in self._reader:
             await reader.stop()
 
