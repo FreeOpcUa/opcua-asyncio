@@ -286,7 +286,6 @@ def _protocol_enum_class(nodeid: NodeId) -> type[IntEnum] | None:
 class JsonEncoder:
     def __init__(self, context: JsonContext | None = None) -> None:
         self.ctx = context or JsonContext()
-        self._expected_type: NodeId | None = None
 
     def encode_variant(self, variant: Variant) -> Any:
         ctx = self.ctx
@@ -312,7 +311,11 @@ class JsonEncoder:
         return result
 
     def _encode_variant_body(
-        self, variant: Variant, flatten: bool = False, enum_cls: type[IntEnum] | None = None
+        self,
+        variant: Variant,
+        flatten: bool = False,
+        enum_cls: type[IntEnum] | None = None,
+        expected_type: NodeId | None = None,
     ) -> Any:
         vt = variant.VariantType
         assert isinstance(vt, VariantType)
@@ -322,8 +325,8 @@ class JsonEncoder:
                 value = _flatten(value)
             if value is None:
                 return []
-            return [self.encode_builtin(vt, item, enum_cls) for item in value]
-        return self.encode_builtin(vt, value, enum_cls)
+            return [self.encode_builtin(vt, item, enum_cls, expected_type) for item in value]
+        return self.encode_builtin(vt, value, enum_cls, expected_type)
 
     def _encode_nested_builtin(self, vt: VariantType, value: list[Any], dims: list[int]) -> list[Any]:
         if len(dims) <= 1:
@@ -348,12 +351,10 @@ class JsonEncoder:
             if isinstance(vt, VariantType) and vt is not VariantType.Null:
                 return self.encode_variant(variant), None
             return None, None
-        previous = self._expected_type
-        self._expected_type = field.DataType if field.BuiltInType == int(VariantType.ExtensionObject) else None
-        try:
-            body = self._encode_variant_body(variant, flatten=True, enum_cls=self._field_enum_class(field))
-        finally:
-            self._expected_type = previous
+        expected_type = field.DataType if field.BuiltInType == int(VariantType.ExtensionObject) else None
+        body = self._encode_variant_body(
+            variant, flatten=True, enum_cls=self._field_enum_class(field), expected_type=expected_type
+        )
         abstract_type = field.BuiltInType in (0, int(VariantType.Variant)) or field.BuiltInType != int(vt)
         multi = bool(variant.Dimensions and len(variant.Dimensions) > 1)
         any_rank = field.ValueRank in (-2, 0)
@@ -428,7 +429,9 @@ class JsonEncoder:
                     result["Symbol"] = symbol
         return result
 
-    def encode_builtin(self, vt: VariantType, value: Any, enum_cls: type[IntEnum] | None = None) -> Any:
+    def encode_builtin(
+        self, vt: VariantType, value: Any, enum_cls: type[IntEnum] | None = None, expected_type: NodeId | None = None
+    ) -> Any:
         if value is None:
             return None
         if vt is VariantType.Boolean:
@@ -462,7 +465,7 @@ class JsonEncoder:
         if vt is VariantType.LocalizedText:
             return self.encode_localized_text(value)
         if vt is VariantType.ExtensionObject:
-            return self.encode_extension_object(value)
+            return self.encode_extension_object(value, expected_type)
         if vt is VariantType.DataValue:
             return self.encode_datavalue(value)
         if vt is VariantType.Variant:
@@ -554,7 +557,7 @@ class JsonEncoder:
             result["Text"] = text.Text
         return result
 
-    def encode_extension_object(self, value: Any) -> Any:
+    def encode_extension_object(self, value: Any, expected_type: NodeId | None = None) -> Any:
         if isinstance(value, ExtensionObject):
             if value.Body is None:
                 return None if self.ctx.is_compact else {}
@@ -569,7 +572,6 @@ class JsonEncoder:
                 "UaEncoding": 1,
                 "UaBody": base64.b64encode(bytes(value.Body)).decode("ascii"),
             }
-        expected_type = self._expected_type
         body = self.encode_structure(value)
         data_type = getattr(value, "data_type", None)
         if self.ctx.encoding is JsonEncoding.NON_REVERSIBLE:
@@ -581,17 +583,11 @@ class JsonEncoder:
         return body
 
     def _encode_allow_subtype(self, base: type, value: Any) -> Any:
-        previous = self._expected_type
-        self._expected_type = getattr(base, "data_type", None)
-        try:
-            return self.encode_extension_object(value)
-        finally:
-            self._expected_type = previous
+        return self.encode_extension_object(value, getattr(base, "data_type", None))
 
     def encode_structure(self, obj: Any) -> dict[str, Any]:
         from .uatypes import UaUnion
 
-        self._expected_type = None
         if isinstance(obj, UaUnion):
             return self._encode_union(obj)
         fields = dataclasses.fields(obj)

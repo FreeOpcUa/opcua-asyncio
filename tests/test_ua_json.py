@@ -473,3 +473,41 @@ def test_allow_subtype_field_nested_extension_object_keeps_its_subtype() -> None
     assert isinstance(nested, ua.Range)
     assert nested.Low == 0.5
     assert nested.High == 1.5
+
+
+def test_extension_object_array_field_encodes_uniformly_without_subtype_id() -> None:
+    meta = ua.FieldMetaData(
+        Name="r",
+        BuiltInType=int(ua.VariantType.ExtensionObject),
+        DataType=ua.NodeId(ua.ObjectIds.Range),
+        ValueRank=-1,
+    )
+    variant = ua.Variant(
+        [ua.Range(Low=0.5, High=1.5), ua.Range(Low=1.0, High=2.0), ua.Range(Low=2.0, High=3.0)],
+        ua.VariantType.ExtensionObject,
+    )
+    expected = [{"Low": 0.5, "High": 1.5}, {"Low": 1.0, "High": 2.0}, {"Low": 2.0, "High": 3.0}]
+
+    for encoding in (JsonEncoding.COMPACT, JsonEncoding.VERBOSE):
+        encoded = _encoder(encoding).encode_field_variant(variant, meta)
+        assert encoded == expected
+        decoded = _decoder(encoding).decode_field_value(encoded, ua.VariantType.ExtensionObject, meta.DataType, -1)
+        assert list(decoded.Value) == [
+            ua.Range(Low=0.5, High=1.5),
+            ua.Range(Low=1.0, High=2.0),
+            ua.Range(Low=2.0, High=3.0),
+        ]
+
+
+def test_allow_subtype_list_field_keeps_item_subtypes() -> None:
+    transport = ua.DatagramConnectionTransport2DataType(
+        DatagramQos=[ua.ReceiveQosPriorityDataType(PriorityLabel="high")],
+    )
+
+    encoded = _encoder().encode_structure(transport)
+    qos_id = ua.NodeId(ua.ObjectIds.ReceiveQosPriorityDataType).to_string()
+    assert encoded["DatagramQos"][0]["UaTypeId"] == qos_id
+
+    decoded = _decoder().decode_structure(ua.DatagramConnectionTransport2DataType, encoded)
+    assert isinstance(decoded.DatagramQos[0], ua.ReceiveQosPriorityDataType)
+    assert decoded.DatagramQos[0].PriorityLabel == "high"
