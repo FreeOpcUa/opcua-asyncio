@@ -577,19 +577,15 @@ class ReaderGroup(PubSubInformationModel):
         if self._node is not None and self._server is not None:
             await reader._init_information_model(self._node, self._server)
 
-    async def _handle_payload(self, reader: DataSetReader, msg: UadpNetworkMessage, index: int) -> bool:
-        payload_list = msg.Payload
-        if not isinstance(payload_list, list):
-            return False
-        payload = payload_list[index]
+    async def _handle_payload(
+        self, reader: DataSetReader, payload: UadpDataSetMessage, publisher_id: str | None, writer_id: int | None
+    ) -> bool:
         if isinstance(payload, UadpDataSetSkipped):
             return False
         if isinstance(payload, UadpDataSetKeepAlive):
             if reader.timeout_ev is not None:
                 reader.timeout_ev.set()
             return True
-        writer_id = msg.DataSetPayloadHeader[index] if msg.DataSetPayloadHeader else None
-        publisher_id = str(msg.Header.PublisherId) if msg.Header.PublisherId is not None else None
         if not reader._accept_sequence(publisher_id, writer_id, payload.Header.SequenceNo, _SEQ_MODULUS_UADP):
             return False
         try:
@@ -607,20 +603,22 @@ class ReaderGroup(PubSubInformationModel):
             writer_group_id = msg.GroupHeader.WriterGroupId
         else:
             writer_group_id = None
-        if not isinstance(msg.Payload, list):
+        payload = msg.Payload
+        if not isinstance(payload, list):
             logger.debug(
                 "Skipping UadpNetworkMessage with %s payload for reader group %s",
-                type(msg.Payload).__name__,
+                type(payload).__name__,
                 self._cfg.Name,
             )
             return
+        publisher_id = str(msg.Header.PublisherId) if msg.Header.PublisherId is not None else None
         if msg.DataSetPayloadHeader:
             ds_writer_ids = msg.DataSetPayloadHeader
-            if len(ds_writer_ids) > len(msg.Payload):
+            if len(ds_writer_ids) > len(payload):
                 logger.warning(
                     "UadpNetworkMessage declares more DataSetWriterIds (%d) than DataSetMessages (%d), skipping",
                     len(ds_writer_ids),
-                    len(msg.Payload),
+                    len(payload),
                 )
                 return
         else:
@@ -629,7 +627,7 @@ class ReaderGroup(PubSubInformationModel):
             # you must deal out DataSetMessages to readers (filtered PublisherId & WriterGroupId)
             # by their DataSetOffset.
             # FIXME: For now, wildcard readers get everything.
-            ds_writer_ids = [UInt16(0)] * len(msg.Payload)
+            ds_writer_ids = [UInt16(0)] * len(payload)
         found_reader = False
         for reader in self._reader:
             # Check if the message is for this reader
@@ -637,14 +635,10 @@ class ReaderGroup(PubSubInformationModel):
             if reader._cfg.Enabled:
                 if reader._cfg.PublisherId == pubid:
                     if reader._cfg.WriterGroupId == 0 or reader._cfg.WriterGroupId == writer_group_id:
-                        if reader._cfg.DataSetWriterId != 0:
-                            for i, ds_w_id in enumerate(ds_writer_ids):
-                                if ds_w_id == reader._cfg.DataSetWriterId:
-                                    if await self._handle_payload(reader, msg, i):
-                                        found_reader = True
-                        else:
-                            for i, _ in enumerate(ds_writer_ids):
-                                if await self._handle_payload(reader, msg, i):
+                        for i, ds_w_id in enumerate(ds_writer_ids):
+                            if reader._cfg.DataSetWriterId in (0, ds_w_id):
+                                writer_id = ds_w_id if msg.DataSetPayloadHeader else None
+                                if await self._handle_payload(reader, payload[i], publisher_id, writer_id):
                                     found_reader = True
         if not found_reader:
             logger.info("Got Message with no matching reader: %s %s!", msg.Header.PublisherId, msg)
