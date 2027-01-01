@@ -33,6 +33,8 @@ from .uadp import UadpNetworkMessage
 
 logger = logging.getLogger(__name__)
 
+UADP_DISCOVERY_ADDRESS: tuple[str, int] = ("224.0.2.14", 4840)
+
 
 def _url_addr(url: str) -> tuple[str, int]:
     parsed = urlparse(url)
@@ -58,6 +60,13 @@ def _validate_interface(host: str | None) -> str | None:
     return host
 
 
+def is_multicast_address(host: str) -> bool:
+    try:
+        return ip_address(host).is_multicast
+    except ValueError:
+        return False
+
+
 @dataclass
 class UdpSettings:
     """
@@ -69,6 +78,8 @@ class UdpSettings:
     TTL: int | None = None  # Sets the time to live for UDP
     Loopback: bool = True  # Sends Messages to loopback
     Adapter: tuple[str | None, int] | None = None  # Listening address
+    DiscoveryRate: int = 0  # Interval in seconds of the discovery announcement task (0 disables it)
+    DiscoveryAddr: tuple[str, int] | None = UADP_DISCOVERY_ADDRESS  # Address used for discovery announcements
     Url: InitVar[str | None] = None  # Url to generate the addr
 
     def __post_init__(self, Url: str | None) -> None:
@@ -78,6 +89,11 @@ class UdpSettings:
             self.Adapter = (None, self.required_addr()[1])
         elif not self.Adapter[0]:
             self.Adapter = (None, self.Adapter[1])
+        if self.DiscoveryAddr is None:
+            self.DiscoveryAddr = UADP_DISCOVERY_ADDRESS
+
+    def discovery_address(self) -> tuple[str, int]:
+        return self.DiscoveryAddr or UADP_DISCOVERY_ADDRESS
 
     def required_addr(self) -> tuple[str, int]:
         if self.Addr is None:
@@ -115,6 +131,10 @@ class UdpSettings:
                     self.Loopback = value.Value
                 if key == "reuse" and value.VariantType == VariantType.Boolean:
                     self.Reuse = value.Value
+                if key == "discovery_rate" and isinstance(value.Value, int):
+                    self.DiscoveryRate = int(value.Value)
+                if key == "discovery_address" and isinstance(value.Value, str):
+                    self.DiscoveryAddr = _url_addr(value.Value)
 
     def get_key_value(self) -> list[KeyValuePair]:
         kvs = []
@@ -122,10 +142,21 @@ class UdpSettings:
             kvs.append(KeyValuePair(QualifiedName("ttl"), Variant.from_python(self.TTL)))
         kvs.append(KeyValuePair(QualifiedName("reuse"), Variant.from_python(self.Reuse)))
         kvs.append(KeyValuePair(QualifiedName("loopback"), Variant.from_python(self.Loopback)))
+        if self.DiscoveryRate:
+            kvs.append(KeyValuePair(QualifiedName("discovery_rate"), Variant.from_python(self.DiscoveryRate)))
+        if self.DiscoveryAddr is not None and self.DiscoveryAddr != UADP_DISCOVERY_ADDRESS:
+            host, port = self.DiscoveryAddr
+            kvs.append(
+                KeyValuePair(
+                    QualifiedName("discovery_address"),
+                    Variant.from_python(f"opc.udp://{host}:{port}"),
+                )
+            )
         return kvs
 
     def create_socket(
         self,
+        local_host: str | None = None,
     ) -> tuple[socket.socket, tuple[str, int] | tuple[str, int, int, int] | tuple[int, bytes], tuple[str, int]]:
         host, port = self._listening_adapter()
         interface = _validate_interface(host)
@@ -171,12 +202,35 @@ class UdpSettings:
                     local = ("::", port) if interface is None else (interface, port)
             else:
                 raise NotImplementedError(f"Unsupported socket family {family}")
+            if local_host is not None:
+                local = (local_host, port)
             sock.bind(local)
         except OSError as exc:
             sock.close()
             raise UaError(f"Cannot set up a UDP socket for {destination} on interface {interface!r}: {exc}") from exc
         sock.setblocking(False)
         return (sock, addr, local)
+
+    def join_multicast_group(self, sock: socket.socket, group: str, interface: str | None = None) -> None:
+        """Adds a multicast group membership on an existing socket."""
+        try:
+            family, _, _, _, addr = socket.getaddrinfo(group, 0, socket.SOCK_DGRAM)[0]
+        except OSError as exc:
+            raise UaError(f"Cannot resolve the UDP address {group}: {exc}") from exc
+        try:
+            if family == socket.AF_INET:
+                join_interface = interface if interface is not None else "0.0.0.0"
+                membership = struct.pack(
+                    "=4s4s", socket.inet_aton(str(ip_address(addr[0]))), socket.inet_aton(join_interface)
+                )
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+            elif family == socket.AF_INET6:
+                membership = struct.pack("=16sI", socket.inet_pton(socket.AF_INET6, str(addr[0])), 0)
+                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, membership)
+            else:
+                raise NotImplementedError(f"Unsupported socket family {family}")
+        except OSError as exc:
+            raise UaError(f"Cannot join the multicast group {group}: {exc}") from exc
 
 
 _PUBLISHER_ID_WRAPPER_TYPES: dict[VariantType, type] = {
@@ -232,6 +286,10 @@ class OpcUdp(asyncio.DatagramProtocol):
         for msg in msgs:
             logger.debug("Sending UadpMsg %s", msg)
             self.transport.sendto(msg.to_binary(), self.cfg.required_addr())
+
+    def send_uadp_to(self, addr: tuple[str, int], msg: UadpNetworkMessage) -> None:
+        logger.debug("Sending UadpMsg to %s - %s", addr, msg)
+        self.transport.sendto(msg.to_binary(), addr)
 
     def set_receiver(self, receiver: PubSubReceiver) -> None:
         self.receiver = receiver
