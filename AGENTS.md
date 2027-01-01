@@ -13,7 +13,11 @@ backward compatibility, and maintainability.
    unnecessary abstractions, and new dependencies.
 5. **Verify:** Run relevant tests, linting, formatting, and type checks.
    Review the final diff for unintended changes.
-6. **Simplify:** Check whether a simpler solution exists, such as less code or reuse of existing code. Use it.
+6. **Self critique:** Re-read your own change as a reviewer. Ask whether a
+   simpler correct solution exists (less code, reuse of an existing helper, or
+   an existing pattern), whether anything can be removed without losing
+   behavior, and whether it works around a bug that belongs at its source.
+   Simpler does not mean smaller at any cost.
 
 Fix problems at their source. Do not add a hack or workaround for a bug in other code.
 If the fix is out of scope, report it instead.
@@ -135,8 +139,7 @@ regardless of which agent tool you use.
 Skills:
 
 - `skills/code-review/SKILL.md` - review diffs and pull requests: correctness,
-  compatibility, async safety, tests, and the simplify and fix-at-source rules
-  above
+  compatibility, async safety, tests, and the self-critique rules above
 - `skills/simplify/SKILL.md` - behavior-preserving simplification of recently
   changed code
 - `skills/opcua-spec-check/SKILL.md` - verify protocol behavior against the

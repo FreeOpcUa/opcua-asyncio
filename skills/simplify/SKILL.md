@@ -1,6 +1,6 @@
 ---
 name: simplify
-description: Simplify recently changed code while preserving behavior, following the simplify and fix-at-source rules in AGENTS.md
+description: Simplify recently changed code while preserving behavior, following the self-critique rules in AGENTS.md
 ---
 
 ## Workflow

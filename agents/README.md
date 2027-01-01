@@ -13,7 +13,7 @@ when `AGENTS.md` asks for a review. See `skills/README.md` for harness wiring.
 | File | Mission |
 | --- | --- |
 | `reviewer.md` | Correctness, regressions, compatibility, missing tests |
-| `simplification-reviewer.md` | Enforces the simplify and fix-at-source rules in `AGENTS.md` |
+| `simplification-reviewer.md` | Enforces the self-critique rules in `AGENTS.md` |
 | `opcua-compliance-reviewer.md` | OPC UA specification compliance via the reference MCP server |
 
 ## Conventions
