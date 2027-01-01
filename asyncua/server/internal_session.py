@@ -5,7 +5,7 @@ import inspect
 import logging
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Any
@@ -88,6 +88,7 @@ class InternalSession(AbstractSession):
         self.max_response_message_size: int = 0
         self.connection_time: datetime = datetime.now(UTC)
         self.last_contact: datetime = self.connection_time
+        self.diagnostics = ua.SessionDiagnosticsDataType()
         self.service_counters: dict[str, ua.ServiceCounterDataType] = {}
         self.unauthorized_request_count: int = 0
         self.logger.info("Created internal session %s", self.name)
@@ -97,6 +98,22 @@ class InternalSession(AbstractSession):
         if self.external:
             self.iserver.register_external_session(self)
             self.iserver.diagnostics.on_session_created(self)
+
+    def diagnostics_snapshot(self) -> ua.SessionDiagnosticsDataType:
+        self.diagnostics.SessionId = self.session_id
+        self.diagnostics.SessionName = self.session_name
+        self.diagnostics.ClientDescription = replace(self.client_description)
+        self.diagnostics.ServerUri = self.server_uri
+        self.diagnostics.EndpointUrl = self.endpoint_url
+        self.diagnostics.LocaleIds = list(self.locale_ids)
+        self.diagnostics.ActualSessionTimeout = self.requested_session_timeout
+        self.diagnostics.MaxResponseMessageSize = self.max_response_message_size
+        self.diagnostics.ClientConnectionTime = self.connection_time
+        self.diagnostics.ClientLastContactTime = self.last_contact
+        for field, counter in self.service_counters.items():
+            setattr(self.diagnostics, field, ua.ServiceCounterDataType(counter.TotalCount, counter.ErrorCount))
+        self.diagnostics.UnauthorizedRequestCount = self.unauthorized_request_count
+        return self.diagnostics
 
     def __str__(self) -> str:
         return (
@@ -134,6 +151,7 @@ class InternalSession(AbstractSession):
         self.server_uri = parameters.ServerUri
         self.endpoint_url = parameters.EndpointUrl
         self.requested_session_timeout = requested_timeout_ms
+        self.max_response_message_size = parameters.MaxResponseMessageSize
 
         if self.iserver.certificate_validator and parameters.ClientCertificate:
             await self.iserver.certificate_validator(

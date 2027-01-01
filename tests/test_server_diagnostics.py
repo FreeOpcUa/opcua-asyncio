@@ -473,7 +473,7 @@ async def test_session_diagnostics_array_counters() -> None:
         assert entry.EndpointUrl is not None
         assert entry.LocaleIds == ["en-US"]
         assert entry.ActualSessionTimeout == requested_timeout
-        assert entry.MaxResponseMessageSize > 0
+        assert entry.MaxResponseMessageSize == 0
         assert entry.ClientConnectionTime >= started
         assert entry.ClientLastContactTime >= started
         assert entry.CurrentSubscriptionsCount == 1
@@ -1088,6 +1088,28 @@ def test_session_security_diagnostics_array_encoding_roundtrip() -> None:
     assert len(decoded.Value) == 1
     assert decoded.Value[0] == diag.session_security_snapshot(session)
     assert decoded.Value[0].ClientCertificate == b"cert-der"
+
+
+async def test_create_session_tracks_negotiated_max_response_message_size(mocker: Any) -> None:
+    from asyncua.server.address_space import AddressSpace
+    from asyncua.server.internal_server import InternalServer
+    from asyncua.server.internal_session import InternalSession
+    from asyncua.server.subscription_service import SubscriptionService
+
+    iserver = mocker.MagicMock(spec=InternalServer)
+    iserver.min_session_timeout_ms = 100
+    iserver.max_session_timeout_ms = 3600000
+    iserver.certificate_validator = None
+
+    aspace = AddressSpace()
+    submgr = SubscriptionService(aspace, iserver)
+    session = InternalSession(iserver, aspace, submgr, "test-session", external=False)
+    params = ua.CreateSessionParameters(
+        RequestedSessionTimeout=60000,
+        MaxResponseMessageSize=65535,
+    )
+    await session.create_session(params)
+    assert session.max_response_message_size == 65535
 
 
 def test_subscription_diagnostics_snapshot_mapping() -> None:

@@ -93,21 +93,127 @@ class InternalSubscription:
         self._closing = False
         self._in_late_state = False
         self.priority = priority
-        self.modify_count = 0
-        self.enable_count = 0
-        self.disable_count = 0
-        self.republish_request_count = 0
-        self.republish_message_count = 0
-        self.republished_message_count = 0
-        self.transfer_request_count = 0
-        self.transferred_to_alt_client_count = 0
-        self.transferred_to_same_client_count = 0
-        self.publish_request_count = 0
-        self.datachange_notifications_count = 0
-        self.event_notifications_count = 0
-        self.late_publish_request_count = 0
-        self.discarded_message_count = 0
-        self.monitoring_queue_overflow_count = 0
+        self.diagnostics = ua.SubscriptionDiagnosticsDataType()
+
+    @property
+    def modify_count(self) -> int:
+        return self.diagnostics.ModifyCount
+
+    @modify_count.setter
+    def modify_count(self, value: int) -> None:
+        self.diagnostics.ModifyCount = value
+
+    @property
+    def enable_count(self) -> int:
+        return self.diagnostics.EnableCount
+
+    @enable_count.setter
+    def enable_count(self, value: int) -> None:
+        self.diagnostics.EnableCount = value
+
+    @property
+    def disable_count(self) -> int:
+        return self.diagnostics.DisableCount
+
+    @disable_count.setter
+    def disable_count(self, value: int) -> None:
+        self.diagnostics.DisableCount = value
+
+    @property
+    def republish_request_count(self) -> int:
+        return self.diagnostics.RepublishRequestCount
+
+    @republish_request_count.setter
+    def republish_request_count(self, value: int) -> None:
+        self.diagnostics.RepublishRequestCount = value
+
+    @property
+    def republish_message_count(self) -> int:
+        return self.diagnostics.RepublishMessageRequestCount
+
+    @republish_message_count.setter
+    def republish_message_count(self, value: int) -> None:
+        self.diagnostics.RepublishMessageRequestCount = value
+
+    @property
+    def republished_message_count(self) -> int:
+        return self.diagnostics.RepublishMessageCount
+
+    @republished_message_count.setter
+    def republished_message_count(self, value: int) -> None:
+        self.diagnostics.RepublishMessageCount = value
+
+    @property
+    def transfer_request_count(self) -> int:
+        return self.diagnostics.TransferRequestCount
+
+    @transfer_request_count.setter
+    def transfer_request_count(self, value: int) -> None:
+        self.diagnostics.TransferRequestCount = value
+
+    @property
+    def transferred_to_alt_client_count(self) -> int:
+        return self.diagnostics.TransferredToAltClientCount
+
+    @transferred_to_alt_client_count.setter
+    def transferred_to_alt_client_count(self, value: int) -> None:
+        self.diagnostics.TransferredToAltClientCount = value
+
+    @property
+    def transferred_to_same_client_count(self) -> int:
+        return self.diagnostics.TransferredToSameClientCount
+
+    @transferred_to_same_client_count.setter
+    def transferred_to_same_client_count(self, value: int) -> None:
+        self.diagnostics.TransferredToSameClientCount = value
+
+    @property
+    def publish_request_count(self) -> int:
+        return self.diagnostics.PublishRequestCount
+
+    @publish_request_count.setter
+    def publish_request_count(self, value: int) -> None:
+        self.diagnostics.PublishRequestCount = value
+
+    @property
+    def datachange_notifications_count(self) -> int:
+        return self.diagnostics.DataChangeNotificationsCount
+
+    @datachange_notifications_count.setter
+    def datachange_notifications_count(self, value: int) -> None:
+        self.diagnostics.DataChangeNotificationsCount = value
+
+    @property
+    def event_notifications_count(self) -> int:
+        return self.diagnostics.EventNotificationsCount
+
+    @event_notifications_count.setter
+    def event_notifications_count(self, value: int) -> None:
+        self.diagnostics.EventNotificationsCount = value
+
+    @property
+    def late_publish_request_count(self) -> int:
+        return self.diagnostics.LatePublishRequestCount
+
+    @late_publish_request_count.setter
+    def late_publish_request_count(self, value: int) -> None:
+        self.diagnostics.LatePublishRequestCount = value
+
+    @property
+    def discarded_message_count(self) -> int:
+        return self.diagnostics.DiscardedMessageCount
+
+    @discarded_message_count.setter
+    def discarded_message_count(self, value: int) -> None:
+        self.diagnostics.DiscardedMessageCount = value
+
+    @property
+    def monitoring_queue_overflow_count(self) -> int:
+        return self.diagnostics.MonitoringQueueOverflowCount
+
+    @monitoring_queue_overflow_count.setter
+    def monitoring_queue_overflow_count(self, value: int) -> None:
+        self.diagnostics.MonitoringQueueOverflowCount = value
 
     def __str__(self) -> str:
         return f"Subscription(id:{self.data.SubscriptionId})"
@@ -341,46 +447,34 @@ class InternalSubscription:
         entry.MaxLifetimeCount = self.data.RevisedLifetimeCount
         entry.MaxNotificationsPerPublish = self.max_notifications_per_publish
         entry.PublishingEnabled = self._publishing_enabled
-        entry.ModifyCount = self.modify_count
-        entry.EnableCount = self.enable_count
-        entry.DisableCount = self.disable_count
-        entry.RepublishRequestCount = self.republish_request_count
-        entry.RepublishMessageRequestCount = self.republish_message_count
-        entry.RepublishMessageCount = self.republished_message_count
-        entry.TransferRequestCount = self.transfer_request_count
-        entry.TransferredToAltClientCount = self.transferred_to_alt_client_count
-        entry.TransferredToSameClientCount = self.transferred_to_same_client_count
-        entry.PublishRequestCount = self.publish_request_count
-        entry.DataChangeNotificationsCount = self.datachange_notifications_count
-        entry.EventNotificationsCount = self.event_notifications_count
-        entry.NotificationsCount = self.datachange_notifications_count + self.event_notifications_count
-        entry.LatePublishRequestCount = self.late_publish_request_count
+        entry.ModifyCount = self.diagnostics.ModifyCount
+        entry.EnableCount = self.diagnostics.EnableCount
+        entry.DisableCount = self.diagnostics.DisableCount
+        entry.RepublishRequestCount = self.diagnostics.RepublishRequestCount
+        entry.RepublishMessageRequestCount = self.diagnostics.RepublishMessageRequestCount
+        entry.RepublishMessageCount = self.diagnostics.RepublishMessageCount
+        entry.TransferRequestCount = self.diagnostics.TransferRequestCount
+        entry.TransferredToAltClientCount = self.diagnostics.TransferredToAltClientCount
+        entry.TransferredToSameClientCount = self.diagnostics.TransferredToSameClientCount
+        entry.PublishRequestCount = self.diagnostics.PublishRequestCount
+        entry.DataChangeNotificationsCount = self.diagnostics.DataChangeNotificationsCount
+        entry.EventNotificationsCount = self.diagnostics.EventNotificationsCount
+        entry.NotificationsCount = (
+            self.diagnostics.DataChangeNotificationsCount + self.diagnostics.EventNotificationsCount
+        )
+        entry.LatePublishRequestCount = self.diagnostics.LatePublishRequestCount
         entry.CurrentKeepAliveCount = self._keep_alive_count
         entry.CurrentLifetimeCount = self._publish_cycles_count
         entry.UnacknowledgedMessageCount = len(self._not_acknowledged_results)
-        entry.DiscardedMessageCount = self.discarded_message_count
+        entry.DiscardedMessageCount = self.diagnostics.DiscardedMessageCount
         entry.MonitoredItemCount = self.monitored_item_srv.monitored_items_count
         entry.DisabledMonitoredItemCount = self.monitored_item_srv.disabled_monitored_items_count
-        entry.MonitoringQueueOverflowCount = self.monitoring_queue_overflow_count
+        entry.MonitoringQueueOverflowCount = self.diagnostics.MonitoringQueueOverflowCount
         entry.NextSequenceNumber = self._notification_seq
         return entry
 
     def reset_diagnostics_counters(self) -> None:
-        self.modify_count = 0
-        self.enable_count = 0
-        self.disable_count = 0
-        self.republish_request_count = 0
-        self.republish_message_count = 0
-        self.republished_message_count = 0
-        self.transfer_request_count = 0
-        self.transferred_to_alt_client_count = 0
-        self.transferred_to_same_client_count = 0
-        self.publish_request_count = 0
-        self.datachange_notifications_count = 0
-        self.event_notifications_count = 0
-        self.late_publish_request_count = 0
-        self.discarded_message_count = 0
-        self.monitoring_queue_overflow_count = 0
+        self.diagnostics = ua.SubscriptionDiagnosticsDataType()
 
     async def enqueue_datachange_event(self, mid: int, eventdata: ua.MonitoredItemNotification, maxsize: int) -> None:
         """

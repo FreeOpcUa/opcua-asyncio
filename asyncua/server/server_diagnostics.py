@@ -9,7 +9,7 @@ OPC UA Part 5, sections 6.3.3 (ServerDiagnosticsType/EnabledFlag),
 
 from __future__ import annotations
 
-from dataclasses import fields, replace
+from dataclasses import fields
 from enum import Enum
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
@@ -194,6 +194,7 @@ class ServerDiagnostics:
         self._security_rejected_requests_count = 0
         self._rejected_requests_count = 0
         for session in self._sessions.values():
+            session.diagnostics = ua.SessionDiagnosticsDataType()
             session.service_counters.clear()
             session.unauthorized_request_count = 0
         for sub in self._subscription_service.subscriptions.values():
@@ -223,17 +224,23 @@ class ServerDiagnostics:
     def session_snapshot(
         self, session: InternalSession, subscriptions: list[InternalSubscription] | None = None
     ) -> ua.SessionDiagnosticsDataType:
-        entry = ua.SessionDiagnosticsDataType()
-        entry.SessionId = session.session_id
-        entry.SessionName = session.session_name
-        entry.ClientDescription = replace(session.client_description)
-        entry.ServerUri = session.server_uri
-        entry.EndpointUrl = session.endpoint_url
-        entry.LocaleIds = list(session.locale_ids)
-        entry.ActualSessionTimeout = session.requested_session_timeout
-        entry.MaxResponseMessageSize = session.max_response_message_size
-        entry.ClientConnectionTime = session.connection_time
-        entry.ClientLastContactTime = session.last_contact
+        if hasattr(session, "diagnostics_snapshot"):
+            entry = session.diagnostics_snapshot()
+        else:
+            entry = ua.SessionDiagnosticsDataType()
+            entry.SessionId = session.session_id
+            entry.SessionName = session.session_name
+            entry.ClientDescription = session.client_description
+            entry.ServerUri = session.server_uri
+            entry.EndpointUrl = session.endpoint_url
+            entry.LocaleIds = list(session.locale_ids)
+            entry.ActualSessionTimeout = session.requested_session_timeout
+            entry.MaxResponseMessageSize = session.max_response_message_size
+            entry.ClientConnectionTime = session.connection_time
+            entry.ClientLastContactTime = session.last_contact
+            for field, counter in session.service_counters.items():
+                setattr(entry, field, ua.ServiceCounterDataType(counter.TotalCount, counter.ErrorCount))
+            entry.UnauthorizedRequestCount = session.unauthorized_request_count
         if subscriptions is None:
             subscriptions = [
                 sub for sub in self._subscription_service.subscriptions.values() if sub.session_id == session.session_id
@@ -242,9 +249,6 @@ class ServerDiagnostics:
         entry.CurrentMonitoredItemsCount = sum(sub.monitored_item_srv.monitored_items_count for sub in subscriptions)
         if session.channel_owner is not None:
             entry.CurrentPublishRequestsInQueue = len(getattr(session.channel_owner, "_publish_requests", ()))
-        for field, counter in session.service_counters.items():
-            setattr(entry, field, ua.ServiceCounterDataType(counter.TotalCount, counter.ErrorCount))
-        entry.UnauthorizedRequestCount = session.unauthorized_request_count
         return entry
 
     def session_security_snapshot(self, session: InternalSession) -> ua.SessionSecurityDiagnosticsDataType:

@@ -99,9 +99,6 @@ class UaProcessor:
         data = self._connection.message_to_binary(
             struct_to_binary(response), message_type=msgtype, request_id=seqhdr.RequestId
         )
-        if self.iserver.diagnostics.enabled and self.session is not None:
-            if len(data) > self.session.max_response_message_size:
-                self.session.max_response_message_size = len(data)
         self._transport.write(data)
 
     def open_secure_channel(

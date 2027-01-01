@@ -112,6 +112,24 @@ async def test_publish_acknowledges_only_owned_subscriptions(srv: Server) -> Non
         _, owner_results = service.publish(acks, owner_session_id)
         assert owner_results[0].is_good()
         await foreign_sub.delete()
+        internal_sub = service.subscriptions[sub.subscription_id]
+        baseline = internal_sub.publish_request_count
+
+        second_ack = ua.SubscriptionAcknowledgement(SubscriptionId=sub.subscription_id, SequenceNumber=2)
+        _, owner_results = service.publish([acks[0], second_ack], owner_session_id)
+        assert all(result.is_good() for result in owner_results)
+        assert internal_sub.publish_request_count == baseline + 1
+
+        _, mixed_results = service.publish(
+            [
+                ua.SubscriptionAcknowledgement(SubscriptionId=sub.subscription_id, SequenceNumber=3),
+                ua.SubscriptionAcknowledgement(SubscriptionId=999999, SequenceNumber=4),
+            ],
+            owner_session_id,
+        )
+        assert mixed_results[0].is_good()
+        assert mixed_results[1].value == ua.StatusCodes.BadSubscriptionIdInvalid
+        assert internal_sub.publish_request_count == baseline + 2
         await sub.delete()
     finally:
         await owner.disconnect()

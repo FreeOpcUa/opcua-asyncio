@@ -168,14 +168,17 @@ class SubscriptionService:
         if not self.has_subscriptions(session_id):
             raise utils.ServiceError(ua.StatusCodes.BadNoSubscription)
         results: list[ua.StatusCode] = []
+        subscriptions_taken: set[int] = set()
         for ack in acks:
             sub = self._find_owned_subscription(ack.SubscriptionId, session_id)
             if sub is None:
                 results.append(ua.StatusCode(ua.StatusCodes.BadSubscriptionIdInvalid))
             else:
                 sub.publish([ack.SequenceNumber])
-                sub.publish_request_count += 1
+                subscriptions_taken.add(sub.data.SubscriptionId)
                 results.append(ua.StatusCode())
+        for subscription_id in subscriptions_taken:
+            self.subscriptions[subscription_id].publish_request_count += 1
         return len(self.subscriptions), results
 
     async def create_monitored_items(

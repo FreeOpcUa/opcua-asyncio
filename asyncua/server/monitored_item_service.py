@@ -127,9 +127,6 @@ class MonitoredItemService:
     def disabled_monitored_items_count(self) -> int:
         return sum(1 for mdata in self._monitored_items.values() if mdata.mode == ua.MonitoringMode.Disabled)
 
-    def delete_all_monitored_items(self) -> None:
-        self.delete_monitored_items(list(self._monitored_items))
-
     async def create_monitored_items(
         self, params: ua.CreateMonitoredItemsParameters, read_denial: ReadDenial | None = None
     ) -> list[ua.MonitoredItemCreateResult]:
