@@ -252,11 +252,12 @@ class DataSetReader(PubSubInformationModel):
         self._meta = meta
         self._cfg.DataSetMetaData = meta._meta
 
-    def _delta_field_meta(self, no: UInt16) -> DataSetField:
+    def _delta_field_value(self, no: UInt16, value: DataValue) -> DataSetValue:
         try:
-            return self._meta._fields[no]
+            meta = self._meta._fields[no]
         except IndexError:
             raise UaError(f"UADP DeltaFrame references unknown field index {no}") from None
+        return DataSetValue(meta.Name, value, meta)
 
     async def handle_dataset(self, ds: UadpDataSetMessage) -> None:
         if self.timeout_ev is not None:
@@ -269,23 +270,14 @@ class DataSetReader(PubSubInformationModel):
         if isinstance(ds, UadpDataSetDataValue):
             fields = [DataSetValue(m.Name, d, m) for d, m in zip(ds.Data, self._meta._fields)]
         elif isinstance(ds, UadpDataSetDeltaDataValue):
-            fields = [
-                DataSetValue(self._delta_field_meta(d.No).Name, d.Value, self._delta_field_meta(d.No)) for d in ds.Data
-            ]
+            fields = [self._delta_field_value(d.No, d.Value) for d in ds.Data]
         elif isinstance(ds, UadpDataSetVariant):
             fields = [
                 DataSetValue(m.Name, datavalue_from_variant(d, ds.Header), m)
                 for d, m in zip(ds.Data, self._meta._fields)
             ]
         elif isinstance(ds, UadpDataSetDeltaVariant):
-            fields = [
-                DataSetValue(
-                    self._delta_field_meta(d.No).Name,
-                    datavalue_from_variant(d.Value, ds.Header),
-                    self._delta_field_meta(d.No),
-                )
-                for d in ds.Data
-            ]
+            fields = [self._delta_field_value(d.No, datavalue_from_variant(d.Value, ds.Header)) for d in ds.Data]
         elif isinstance(ds, UadpDataSetRaw):
             values = self._datavalues_from_raw(ds, ds.Header)
             fields = [DataSetValue(m.Name, d, m) for d, m in zip(values, self._meta._fields)]
