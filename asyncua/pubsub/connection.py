@@ -131,7 +131,7 @@ class PubSubConnection(PubSubInformationModel):
         self._reader_tasks = None
         self._announcement_task: asyncio.Task[None] | None = None
         self._announcement_seq = 0
-        self._probe_responses: dict[tuple[int, int, int], float] = {}
+        self._last_probe_answer: float = 0.0
         self._nodes: dict[NodeId, Node] = {}
 
     @staticmethod
@@ -705,16 +705,10 @@ class PubSubConnection(PubSubInformationModel):
         uris = [str(uri) for uri in probe.TransportProfileUris]
         if uris and str(self._cfg.TransportProfileUri) not in uris:
             return
-        key = (
-            int(probe.ProbeType),
-            int(probe.InformationType or 0),
-            int(probe.WriterGroupId),
-        )
         now = asyncio.get_running_loop().time()
-        last = self._probe_responses.get(key)
-        if last is not None and now - last < _PROBE_RESPONSE_MIN_INTERVAL:
+        if now - self._last_probe_answer < _PROBE_RESPONSE_MIN_INTERVAL:
             return
-        self._probe_responses[key] = now
+        self._last_probe_answer = now
         self._send_discovery_announcement(
             self._network_settings.discovery_address(),
             include_writer_groups=probe.IncludeWriterGroups,
