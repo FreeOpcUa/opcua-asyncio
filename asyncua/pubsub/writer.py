@@ -105,18 +105,13 @@ _DATA_VALUE_FIELD_MASK = (
 )
 
 
+def _variant_comparable(v: Variant) -> Any:
+    return (v.VariantType, copy.deepcopy(v.Value), copy.deepcopy(v.Dimensions), v.is_array)
+
+
 def _comparable(dv: DataValue, mask: DataSetFieldContentMask) -> Any:
-    value = dv.Value
-    variant = None
-    if value is not None:
-        variant = (
-            value.VariantType,
-            copy.deepcopy(value.Value),
-            copy.deepcopy(value.Dimensions),
-            value.is_array,
-        )
     return (
-        variant,
+        _variant_comparable(dv.Value) if dv.Value is not None else None,
         dv.StatusCode if DataSetFieldContentMask.StatusCode in mask else None,
         dv.SourceTimestamp if DataSetFieldContentMask.SourceTimestamp in mask else None,
         dv.ServerTimestamp if DataSetFieldContentMask.ServerTimestamp in mask else None,
@@ -352,15 +347,7 @@ class DataSetWriter(PubSubInformationModel):
             dt = DateTime.now(UTC)
         elif self._cfg.DataSetFieldContentMask == DataSetFieldContentMask(0):
             variants, status, dt = await pds.get_source().get_variant()
-            comparable: list[Any] = [
-                (
-                    v.VariantType,
-                    copy.deepcopy(v.Value),
-                    copy.deepcopy(v.Dimensions),
-                    v.is_array,
-                )
-                for v in variants
-            ]
+            comparable: list[Any] = [_variant_comparable(v) for v in variants]
             if UadpDataSetMessageContentMask.Status in msg_cfg.DataSetMessageContentMask:
                 comparable = [(item, ((status.value >> 16) & 0xFFFF)) for item in comparable]
             ds = self._uadp_message_with_deltas(UadpDataSetVariant, variants, comparable, header, keep_alive_ms, now)
@@ -413,39 +400,29 @@ class DataSetWriter(PubSubInformationModel):
         """
         key_frame_count = max(int(self._cfg.KeyFrameCount or 1), 1)
         key_frame = self._uadp_message_count % key_frame_count == 0
+        self._uadp_message_count = (self._uadp_message_count + 1) % key_frame_count
+        previous = self._last_uadp_values
+        self._last_uadp_values = comparable
         key_msg = key_cls(header, variants)
-        if key_frame or self._last_uadp_values is None or len(self._last_uadp_values) != len(variants):
-            self._uadp_message_count = (self._uadp_message_count + 1) % key_frame_count
-            self._last_uadp_values = copy.deepcopy(comparable)
+        if key_frame or previous is None or len(previous) != len(variants):
             return key_msg
-        changed = [i for i, (old, new) in enumerate(zip(self._last_uadp_values, comparable)) if old != new]
+        changed = [i for i, (old, new) in enumerate(zip(previous, comparable)) if old != new]
         if not changed:
-            self._uadp_message_count = (self._uadp_message_count + 1) % key_frame_count
             if (
                 keep_alive_ms > 0
                 and self._last_uadp_message_time is not None
                 and (now - self._last_uadp_message_time) * 1000 < keep_alive_ms
             ):
                 return None
-            keep_alive = UadpDataSetKeepAlive(header)
-            return keep_alive
-        if key_cls is UadpDataSetVariant:
-            delta_msg: UadpDataSetMessage = UadpDataSetDeltaVariant(
-                header, [DeltaVariant(UInt16(i), variants[i]) for i in changed]
-            )
-        else:
-            delta_msg = UadpDataSetDeltaDataValue(header, [DeltaDataValue(UInt16(i), variants[i]) for i in changed])
-        key_binary = key_msg.message_to_binary()
-        delta_binary = delta_msg.message_to_binary()
-        selected: UadpDataSetMessage
-        if len(delta_binary) >= len(key_binary):
-            selected = key_msg
-            self._last_uadp_values = copy.deepcopy(comparable)
-        else:
-            selected = delta_msg
-            self._last_uadp_values = copy.deepcopy(comparable)
-        self._uadp_message_count = (self._uadp_message_count + 1) % key_frame_count
-        return selected
+            return UadpDataSetKeepAlive(header)
+        delta_msg: UadpDataSetMessage = (
+            UadpDataSetDeltaVariant(header, [DeltaVariant(UInt16(i), variants[i]) for i in changed])
+            if key_cls is UadpDataSetVariant
+            else UadpDataSetDeltaDataValue(header, [DeltaDataValue(UInt16(i), variants[i]) for i in changed])
+        )
+        if len(delta_msg.message_to_binary()) >= len(key_msg.message_to_binary()):
+            return key_msg
+        return delta_msg
 
     async def generate_json_dataset(
         self, pds: PublishedDataSet | PublishedDataItems | PublishedEvents, publisher_id: str, group_name: str
@@ -474,17 +451,13 @@ class DataSetWriter(PubSubInformationModel):
         self._json_count += 1
         payload = dict(zip(names, values))
         message_type = DATASET_KEYFRAME
+        mask = self._cfg.DataSetFieldContentMask
+        comparables = {n: _comparable(v, mask) for n, v in payload.items()}
         if keyframe:
-            self._last_json_values = {n: _comparable(v, self._cfg.DataSetFieldContentMask) for n, v in payload.items()}
+            self._last_json_values = comparables
         else:
-            changed = {
-                n: v
-                for n, v in payload.items()
-                if self._last_json_values.get(n) != _comparable(v, self._cfg.DataSetFieldContentMask)
-            }
-            self._last_json_values.update(
-                {n: _comparable(v, self._cfg.DataSetFieldContentMask) for n, v in changed.items()}
-            )
+            changed = {n: v for n, v in payload.items() if self._last_json_values.get(n) != comparables[n]}
+            self._last_json_values.update({n: comparables[n] for n in changed})
             message_type = DATASET_DELTAFRAME if changed else DATASET_KEEPALIVE
             payload = changed
         return JsonDataSetMsg(
