@@ -506,8 +506,7 @@ class XmlImporter:
             attrs.ValueRank = obj.rank
         if obj.accesslevel:
             attrs.AccessLevel = obj.accesslevel
-        if obj.useraccesslevel:
-            attrs.UserAccessLevel = obj.useraccesslevel
+        attrs.UserAccessLevel = attrs.AccessLevel if obj.useraccesslevel is None else obj.useraccesslevel
         if obj.minsample:
             attrs.MinimumSamplingInterval = obj.minsample
         if obj.dimensions:
