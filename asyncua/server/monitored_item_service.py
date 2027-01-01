@@ -24,7 +24,6 @@ if TYPE_CHECKING:
     from .internal_subscription import InternalSubscription
 
 
-_HAS_PROPERTY = ua.NodeId(ua.ObjectIds.HasProperty)
 _EU_RANGE = ua.QualifiedName("EURange", 0)
 _IMMUTABLE_TYPES = frozenset({bool, int, float, str, bytes, datetime, uuid.UUID})
 
@@ -392,12 +391,8 @@ class MonitoredItemService:
         node = self.aspace.get(read_value_id.NodeId) if read_value_id is not None else None
         if node is None:
             return None
-        for ref in node.references:
-            if ref.IsForward and ref.ReferenceTypeId == _HAS_PROPERTY and ref.BrowseName == _EU_RANGE:
-                dv = self.aspace.read_attribute_value(ref.NodeId, ua.AttributeIds.Value)
-                if dv.Value is not None and isinstance(dv.Value.Value, ua.Range):
-                    return dv.Value.Value
-        return None
+        eu_range = self.aspace.read_property_value(node, _EU_RANGE)
+        return eu_range if isinstance(eu_range, ua.Range) else None
 
     async def trigger_event(self, event: Event, mid: int | None = None) -> bool:
         if event.emitting_node not in self._monitored_events:

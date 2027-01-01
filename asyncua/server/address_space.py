@@ -861,13 +861,8 @@ class MethodService:
         return self._declared_arguments(method, "InputArguments")
 
     def _declared_arguments(self, method: NodeData, name: str) -> list[ua.Argument] | None:
-        input_arguments = ua.QualifiedName(name, 0)
-        for ref in method.references:
-            if ref.IsForward and ref.BrowseName == input_arguments:
-                arguments = self._aspace.read_attribute_value(ref.NodeId, ua.AttributeIds.Value)
-                if arguments.Value is not None and isinstance(arguments.Value.Value, list):
-                    return arguments.Value.Value
-        return None
+        arguments = self._aspace.read_property_value(method, ua.QualifiedName(name, 0))
+        return arguments if isinstance(arguments, list) else None
 
     @staticmethod
     def _argument_count_error(declared: list[ua.Argument], given: int) -> int | None:
@@ -1141,6 +1136,13 @@ class AddressSpace:
 
         self._nodes = LazyLoadingDict(shelve.open(str(path), "r"))
         self._forget_reference_subtypes()
+
+    def read_property_value(self, node: NodeData, name: ua.QualifiedName) -> Any:
+        for ref in node.references:
+            if ref.IsForward and ref.ReferenceTypeId == _HAS_PROPERTY and ref.BrowseName == name:
+                value = self.read_attribute_value(ref.NodeId, ua.AttributeIds.Value).Value
+                return value.Value if value is not None else None
+        return None
 
     def read_attribute_value(self, nodeid: ua.NodeId, attr: int) -> ua.DataValue:
         node = self._nodes.get(nodeid)
