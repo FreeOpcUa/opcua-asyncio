@@ -8,13 +8,16 @@ import asyncio
 import logging
 import math
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 from ..ua.uaerrors import UaError
 from ..ua.uaprotocol_auto import (
     BrokerDataSetWriterTransportDataType,
     DataSetFieldContentMask,
+    DataSetMetaDataType,
+    FieldMetaData,
     JsonDataSetMessageContentMask,
     PubSubConnectionDataType,
     WriterGroupDataType,
@@ -29,6 +32,7 @@ from .json_message import (
 )
 from .mqtt import (
     TYPE_ACTION_METADATA,
+    MqttHandler,
     MqttMessage,
     MqttSettings,
     action_request_topic,
@@ -52,6 +56,26 @@ def _action_metadata_filter(
         if isinstance(writer_transport, BrokerDataSetWriterTransportDataType) and writer_transport.MetaDataQueueName:
             return validate_topic_name(writer_transport.MetaDataQueueName)
     return build_topic(settings, TYPE_ACTION_METADATA, responder_id, writer_group_name) + "/+"
+
+
+def _fields(meta: DataSetMetaDataType) -> dict[str, FieldMetaData]:
+    return {str(field.Name): field for field in meta.Fields if field.Name is not None}
+
+
+@asynccontextmanager
+async def _subscribed(
+    transport: MqttJsonTransport, topic: str, receive: MqttHandler, purpose: str
+) -> AsyncIterator[None]:
+    """Subscribes to the topic, verifies the granted QoS and unsubscribes on exit"""
+    qos = transport.settings.qos
+    granted_qos = await transport.subscribe(topic, qos, receive)
+    if granted_qos < qos:
+        await transport.unsubscribe(topic)
+        raise UaError(f"MQTT broker granted QoS {granted_qos} for {purpose}")
+    try:
+        yield
+    finally:
+        await transport.unsubscribe(topic)
 
 
 class MqttActionResponder:
@@ -155,7 +179,7 @@ class MqttActionResponder:
             ):
                 logger.warning("Ignoring Action request whose metadata version does not match the ActionMetaData")
                 return
-            fields = {str(field.Name): field for field in self._metadata.Request.Fields if field.Name is not None}
+            fields = _fields(self._metadata.Request)
             request.fields = fields
             request.Payload = decode_action_payload(
                 request.Payload, fields, self._content_mask, tuple(self._metadata.Request.Namespaces)
@@ -168,9 +192,7 @@ class MqttActionResponder:
             if response.RequestId != request.RequestId or response.ActionTargetId != request.ActionTargetId:
                 logger.warning("Dropping Action response that does not match its request")
                 return
-            response.fields = {
-                str(field.Name): field for field in self._metadata.Response.Fields if field.Name is not None
-            }
+            response.fields = _fields(self._metadata.Response)
             response.DataSetWriterName = self._metadata.DataSetWriterName
             response.WriterGroupName = self._writer_group_name
             if JsonDataSetMessageContentMask.MetaDataVersion in self._content_mask:
@@ -238,26 +260,17 @@ class MqttActionRequestor:
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("Action discovery timeout must be positive and finite")
         topic = action_responder_topic(self._transport.settings, responder_id)
-        connection_event = asyncio.Event()
-        connections: list[PubSubConnectionDataType] = []
+        connection_future: asyncio.Future[PubSubConnectionDataType] = asyncio.get_running_loop().create_future()
 
         async def receive(message: MqttMessage) -> None:
             decoded = self._transport.decode(message)
             if not isinstance(decoded, JsonActionResponderMsg) or decoded.PublisherId != responder_id:
                 return
-            connections.append(decoded.Connection)
-            connection_event.set()
+            if not connection_future.done():
+                connection_future.set_result(decoded.Connection)
 
-        qos = self._transport.settings.qos
-        granted_qos = await self._transport.subscribe(topic, qos, receive)
-        if granted_qos < qos:
-            await self._transport.unsubscribe(topic)
-            raise UaError(f"MQTT broker granted QoS {granted_qos} for Action responder subscription")
-        try:
-            await asyncio.wait_for(connection_event.wait(), timeout=timeout)
-        finally:
-            await self._transport.unsubscribe(topic)
-        connection = connections[0]
+        async with _subscribed(self._transport, topic, receive, "Action responder subscription"):
+            connection = await asyncio.wait_for(connection_future, timeout=timeout)
         self._responder_connections[responder_id] = connection
         return connection
 
@@ -274,26 +287,17 @@ class MqttActionRequestor:
         if group is None:
             raise UaError(f"WriterGroup {writer_group_name} was not announced by responder {responder_id}")
         topic_filter = _action_metadata_filter(self._transport.settings, responder_id, writer_group_name, group)
-        metadata_event = asyncio.Event()
-        metadata_holder: list[JsonActionMetaDataMsg] = []
+        metadata_future: asyncio.Future[JsonActionMetaDataMsg] = asyncio.get_running_loop().create_future()
 
         async def receive(message: MqttMessage) -> None:
             decoded = self._transport.decode(message)
             if not isinstance(decoded, JsonActionMetaDataMsg) or decoded.PublisherId != responder_id:
                 return
-            metadata_holder.append(decoded)
-            metadata_event.set()
+            if not metadata_future.done():
+                metadata_future.set_result(decoded)
 
-        qos = self._transport.settings.qos
-        granted_qos = await self._transport.subscribe(topic_filter, qos, receive)
-        if granted_qos < qos:
-            await self._transport.unsubscribe(topic_filter)
-            raise UaError(f"MQTT broker granted QoS {granted_qos} for ActionMetaData subscription")
-        try:
-            await asyncio.wait_for(metadata_event.wait(), timeout=timeout)
-        finally:
-            await self._transport.unsubscribe(topic_filter)
-        metadata = metadata_holder[0]
+        async with _subscribed(self._transport, topic_filter, receive, "ActionMetaData subscription"):
+            metadata = await asyncio.wait_for(metadata_future, timeout=timeout)
         self._discovered_metadata[(responder_id, writer_group_name)] = metadata
         return metadata
 
@@ -331,7 +335,7 @@ class MqttActionRequestor:
             metadata = self._discovered_metadata.get((responder_id, writer_group_name))
         if metadata is None:
             raise UaError("Action metadata is required, configure it or call discover_metadata")
-        request.fields = {str(field.Name): field for field in metadata.Request.Fields if field.Name is not None}
+        request.fields = _fields(metadata.Request)
         request.DataSetWriterId = metadata.DataSetWriterId
         request.DataSetWriterName = metadata.DataSetWriterName
         request.WriterGroupName = writer_group_name
@@ -345,8 +349,7 @@ class MqttActionRequestor:
         self._next_request_id = (self._next_request_id % 0xFFFF) + 1
         correlation = secrets.token_bytes(16)
         topic = response_address or action_response_topic(self._transport.settings, responder_id, writer_group_name)
-        response_event = asyncio.Event()
-        response_holder: list[JsonActionResponseMsg] = []
+        response_future: asyncio.Future[JsonActionResponseMsg] = asyncio.get_running_loop().create_future()
 
         async def receive(message: MqttMessage) -> None:
             try:
@@ -365,35 +368,28 @@ class MqttActionRequestor:
                         and response.RequestId == request.RequestId
                         and response.ActionTargetId == request.ActionTargetId
                     ):
-                        response.fields = {
-                            str(field.Name): field for field in metadata.Response.Fields if field.Name is not None
-                        }
+                        response.fields = _fields(metadata.Response)
                         response.Payload = decode_action_payload(
                             response.Payload,
                             response.fields,
                             self._content_mask,
                             tuple(metadata.Response.Namespaces),
                         )
-                        response_holder.append(response)
-                        response_event.set()
+                        if not response_future.done():
+                            response_future.set_result(response)
                         return
             except Exception:
                 logger.exception("Cannot handle Action response on topic %s", message.topic)
 
-        requested_qos = self._transport.settings.qos
-        granted_qos = await self._transport.subscribe(topic, requested_qos, receive)
-        if granted_qos < requested_qos:
-            await self._transport.unsubscribe(topic)
-            raise UaError(f"MQTT broker granted QoS {granted_qos} for Action response subscription")
-        network_message = JsonActionNetworkMsg(
-            PublisherId=responder_id,
-            RequestorId=self._requestor_id,
-            TimeoutHint=timeout * 1000,
-            ResponseAddress=topic,
-            CorrelationData=correlation,
-            Messages=[request],
-        )
-        try:
+        async with _subscribed(self._transport, topic, receive, "Action response subscription"):
+            network_message = JsonActionNetworkMsg(
+                PublisherId=responder_id,
+                RequestorId=self._requestor_id,
+                TimeoutHint=timeout * 1000,
+                ResponseAddress=topic,
+                CorrelationData=correlation,
+                Messages=[request],
+            )
             await self._transport.send_json_action_request(
                 network_message,
                 responder_id,
@@ -402,7 +398,4 @@ class MqttActionRequestor:
                 self._field_mask,
                 self._group_transport(responder_id, writer_group_name),
             )
-            await asyncio.wait_for(response_event.wait(), timeout=timeout)
-            return response_holder[0]
-        finally:
-            await self._transport.unsubscribe(topic)
+            return await asyncio.wait_for(response_future, timeout=timeout)

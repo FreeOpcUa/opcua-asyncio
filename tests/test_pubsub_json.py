@@ -2105,10 +2105,11 @@ async def _double_action(_network: JsonActionNetworkMsg, request: JsonActionRequ
 
 
 async def _wait_action_responder_idle(responder: pubsub.MqttActionResponder, timeout: float = 2.0) -> None:
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    while responder._request_tasks and loop.time() < deadline:
-        await asyncio.sleep(0.01)
+    tasks = list(responder._request_tasks)
+    if tasks:
+        await asyncio.wait_for(asyncio.gather(*tasks), timeout)
+    # Let pending done callbacks remove the finished tasks from the set.
+    await asyncio.sleep(0)
     assert not responder._request_tasks
 
 
@@ -2713,13 +2714,15 @@ async def test_action_requestor_drops_malformed_response() -> None:
             )
         )
         request_topic = "plant/json/action-request/Responder/Actions"
-        deadline = asyncio.get_running_loop().time() + 2
-        request_message: MqttMessage | None = None
-        while request_message is None and asyncio.get_running_loop().time() < deadline:
-            request_message = next((message for message in broker.published if message.topic == request_topic), None)
-            if request_message is None:
-                await asyncio.sleep(0.01)
-        assert request_message is not None
+        request_published = asyncio.Event()
+
+        async def watch_request(message: MqttMessage) -> None:
+            if message.topic == request_topic:
+                request_published.set()
+
+        broker.subscriptions.append((request_topic, watch_request))
+        await asyncio.wait_for(request_published.wait(), 2)
+        request_message = next(message for message in broker.published if message.topic == request_topic)
         sent = json.loads(request_message.payload)
         malformed_response = {
             "MessageId": "malformed",
@@ -2997,17 +3000,10 @@ async def test_action_responder_stop_cleans_up_when_unsubscribe_fails() -> None:
                 user_properties={"UAMessageType": "ua-action-request"},
             )
         )
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + 2
-        while not handler_started.is_set() and loop.time() < deadline:
-            await asyncio.sleep(0.01)
-        assert handler_started.is_set()
+        await asyncio.wait_for(handler_started.wait(), 2)
         with pytest.raises(RuntimeError, match="broker unavailable"):
             await responder.stop()
-        deadline = loop.time() + 2
-        while not handler_cancelled.is_set() and loop.time() < deadline:
-            await asyncio.sleep(0.01)
-        assert handler_cancelled.is_set()
+        await asyncio.wait_for(handler_cancelled.wait(), 2)
         assert not responder._request_tasks
     finally:
         await responder_transport.stop()
