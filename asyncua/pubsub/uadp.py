@@ -107,9 +107,6 @@ class MessageDataSetFlags(IntFlag):
     # Byte 2
     DATA_SET_MESSAGE_TYPE_MASK = 0b0000111100000000
     DATA_SET_FLAGS_2_RESERVED = 0b1100000000000000
-    DATA_SET_MESSAGE_TYPE_KEY_FRAME = 0b0000000000000000
-    DATA_SET_MESSAGE_TYPE_DELTA = 0b0000000100000000
-    DATA_SET_MESSAGE_TYPE_EVENT = 0b0000001000000000
     DELTA_FRAME = 0b0000000100000000
     EVENT = 0b0000001000000000
     KEEP_ALIVE = 0b0000001100000000
@@ -530,6 +527,18 @@ def _pack_payload(msgs: list[UadpDataSetMessage], has_payload_header: bool) -> b
     return b"".join(b)
 
 
+_FIELD_ENCODING_MASK = MessageDataSetFlags.RAW_DATA | MessageDataSetFlags.DATA_VALUE
+
+_DATA_SET_MESSAGE_CLASSES: dict[tuple[int, int], type[UadpDataSetMessage]] = {
+    (0, 0): UadpDataSetVariant,
+    (0, MessageDataSetFlags.DELTA_FRAME): UadpDataSetDeltaVariant,
+    (MessageDataSetFlags.RAW_DATA, 0): UadpDataSetRaw,
+    (MessageDataSetFlags.RAW_DATA, MessageDataSetFlags.DELTA_FRAME): UadpDataSetDeltaRaw,
+    (MessageDataSetFlags.DATA_VALUE, 0): UadpDataSetDataValue,
+    (MessageDataSetFlags.DATA_VALUE, MessageDataSetFlags.DELTA_FRAME): UadpDataSetDeltaDataValue,
+}
+
+
 def _unpack_payload(data: Buffer, payload_header_count: int | None) -> list[UadpDataSetMessage]:
     """
     Unpack (at least one) DataSet payload.
@@ -556,41 +565,23 @@ def _unpack_payload(data: Buffer, payload_header_count: int | None) -> list[Uadp
         data_size = size - header_len
         if data_size < 0:
             raise UaError(f"UADP DataSetMessage declares size {size}, smaller than its {header_len}-byte header")
-        if (int(flags) & int(MessageDataSetFlags.FIELD_ENCODING_RESERVED)) == int(
-            MessageDataSetFlags.FIELD_ENCODING_RESERVED
-        ):
+        if MessageDataSetFlags.FIELD_ENCODING_RESERVED in flags:
             raise UaError("Reserved field encoding in UADP DataSetMessage header")
-        if int(flags) & int(MessageDataSetFlags.DATA_SET_FLAGS_2_RESERVED):
+        if flags & MessageDataSetFlags.DATA_SET_FLAGS_2_RESERVED:
             raise UaError("Reserved bits set in UADP DataSetFlags2")
-        message_type = int(flags) & int(MessageDataSetFlags.DATA_SET_MESSAGE_TYPE_MASK)
-        if message_type == int(MessageDataSetFlags.KEEP_ALIVE):
+        message_type = flags & MessageDataSetFlags.DATA_SET_MESSAGE_TYPE_MASK
+        if message_type == MessageDataSetFlags.KEEP_ALIVE:
             payload.append(UadpDataSetKeepAlive.message_from_binary(header, data, data_size))
-        elif message_type == int(MessageDataSetFlags.DATA_SET_MESSAGE_TYPE_EVENT):
+        elif message_type == MessageDataSetFlags.EVENT:
             logger.warning("UADP Event messages are not supported, skipping DataSetMessage")
             data.skip(data_size)
             payload.append(UadpDataSetSkipped(Header=header))
-            continue
-        elif message_type in (
-            int(MessageDataSetFlags.DATA_SET_MESSAGE_TYPE_KEY_FRAME),
-            int(MessageDataSetFlags.DATA_SET_MESSAGE_TYPE_DELTA),
-        ):
-            if MessageDataSetFlags.RAW_DATA in flags:
-                if MessageDataSetFlags.DELTA_FRAME in flags:
-                    payload.append(UadpDataSetDeltaRaw.message_from_binary(header, data, data_size))
-                else:
-                    payload.append(UadpDataSetRaw.message_from_binary(header, data, data_size))
-            elif MessageDataSetFlags.DATA_VALUE in flags:
-                if MessageDataSetFlags.DELTA_FRAME in flags:
-                    payload.append(UadpDataSetDeltaDataValue.message_from_binary(header, data, data_size))
-                else:
-                    payload.append(UadpDataSetDataValue.message_from_binary(header, data, data_size))
-            else:
-                if MessageDataSetFlags.DELTA_FRAME in flags:
-                    payload.append(UadpDataSetDeltaVariant.message_from_binary(header, data, data_size))
-                else:
-                    payload.append(UadpDataSetVariant.message_from_binary(header, data, data_size))
         else:
-            raise UaError(f"Reserved UADP DataSetMessage type 0b{message_type:04b} in DataSetMessage header")
+            encoding = flags & _FIELD_ENCODING_MASK
+            message_cls = _DATA_SET_MESSAGE_CLASSES.get((encoding, message_type))
+            if message_cls is None:
+                raise UaError(f"Reserved UADP DataSetMessage type 0b{message_type:04b} in DataSetMessage header")
+            payload.append(message_cls.message_from_binary(header, data, data_size))
     return payload
 
 
@@ -666,11 +657,9 @@ class UadpNetworkMessage:
             raise UaError("UADP messages with a SecurityHeader are not supported")
         if MessageHeaderFlags.ACTION_HEADER in flags:
             raise UaError("UADP messages with an ActionHeader are not supported")
-        if int(flags) & int(MessageHeaderFlags.RESERVED_EXT_FLAGS_2):
+        if flags & MessageHeaderFlags.RESERVED_EXT_FLAGS_2:
             raise UaError("Reserved bits set in UADP ExtendedFlags2")
-        message_type = (
-            int(flags) & int(MessageHeaderFlags.NETWORK_MESSAGE_TYPE_MASK)
-        ) >> UADP_NETWORK_MESSAGE_TYPE_SHIFT
+        message_type = (flags & MessageHeaderFlags.NETWORK_MESSAGE_TYPE_MASK) >> UADP_NETWORK_MESSAGE_TYPE_SHIFT
         if message_type == UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_PROBE:
             msg.Payload = UadpDiscoveryProbe(ProbeType=Byte(Primitives.Byte.unpack(data)))
             return msg
