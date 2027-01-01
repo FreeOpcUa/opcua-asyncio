@@ -1175,6 +1175,34 @@ def test_connection_message_includes_writer_groups_and_strips_properties() -> No
     assert decoded.Connection.Address.NetworkInterface is None
 
 
+def test_connection_message_preserves_broker_transport_subtypes() -> None:
+    connection = ua.PubSubConnectionDataType(
+        Name="c",
+        PublisherId=ua.Variant("Pub", ua.VariantType.String),
+        WriterGroups=[
+            ua.WriterGroupDataType(
+                Name="G",
+                TransportSettings=ua.BrokerWriterGroupTransportDataType(QueueName="custom/request"),
+                DataSetWriters=[
+                    ua.DataSetWriterDataType(
+                        Name="W",
+                        TransportSettings=ua.BrokerDataSetWriterTransportDataType(MetaDataQueueName="custom/meta"),
+                    )
+                ],
+            )
+        ],
+    )
+    decoded = decode_message(to_bytes(encode_connection_message(JsonConnectionMsg("Pub", connection))))
+
+    assert isinstance(decoded, JsonConnectionMsg)
+    group = decoded.Connection.WriterGroups[0]
+    assert isinstance(group.TransportSettings, ua.BrokerWriterGroupTransportDataType)
+    assert group.TransportSettings.QueueName == "custom/request"
+    writer = group.DataSetWriters[0]
+    assert isinstance(writer.TransportSettings, ua.BrokerDataSetWriterTransportDataType)
+    assert writer.TransportSettings.MetaDataQueueName == "custom/meta"
+
+
 def test_from_key_value_accepts_literal_table_201_names() -> None:
     properties = [
         ua.KeyValuePair(ua.QualifiedName("MqttVersion", 0), ua.Variant("5.0", ua.VariantType.String)),
