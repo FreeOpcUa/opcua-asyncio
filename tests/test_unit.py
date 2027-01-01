@@ -586,6 +586,28 @@ def test_flatten():
     assert flat == l2
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        [[1], [2, 3]],
+        [[1, 2], [3]],
+        [[1], 2],
+        [[1], []],
+        [[[1], [2, 3]], [[4], [5]]],
+    ],
+)
+def test_variant_rejects_ragged_array(value):
+    with pytest.raises(ua.UaError, match="not rectangular"):
+        ua.Variant.from_python(value)
+
+
+def test_variant_accepts_rectangular_array():
+    variant = ua.Variant.from_python([[1, 2], [3, 4]])
+    assert variant.Dimensions == [2, 2]
+    data = ua_binary.variant_to_binary(variant)
+    assert ua_binary.variant_from_binary(ua_binary.Buffer(data)).Value == [[1, 2], [3, 4]]
+
+
 def test_reshape_rejects_oversized_dimensions():
     with pytest.raises(ua.UaError, match="exceeds MAX_RESHAPE_ELEMENTS"):
         _reshape([1, 2, 3], [50_000_000])

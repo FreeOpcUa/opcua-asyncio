@@ -1153,6 +1153,7 @@ class Variant:
         if Dimensions is None and isinstance(Value, (list, tuple)):
             dims = get_shape(Value)
             if len(dims) > 1:
+                _check_rectangular(Value)
                 self.Dimensions = dims
 
     def _check_null_value(self) -> None:
@@ -1338,6 +1339,18 @@ class Variant:
             except AttributeError:
                 return VariantType.ExtensionObject
         raise UaError(f"Could not guess UA type of {val} with type {type(val)}, specify UA type")
+
+
+def _check_rectangular(value: Any) -> None:
+    if not isinstance(value, (list, tuple)):
+        return
+    nested = [isinstance(item, (list, tuple)) for item in value]
+    if not any(nested):
+        return
+    if not all(nested) or len({len(item) for item in value}) != 1:
+        raise UaError(f"Variant array value is not rectangular: {value!r}")
+    for item in value:
+        _check_rectangular(item)
 
 
 def flatten_and_get_shape(mylist: list[Any]) -> tuple[list[Any], list[int]]:
