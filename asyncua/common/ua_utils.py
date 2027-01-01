@@ -81,6 +81,33 @@ def variant_to_string(var: ua.Variant) -> str:
     return val_to_string(var.Value)
 
 
+def _split_array_string(string: str) -> list[str]:
+    items: list[str] = []
+    start = 0
+    depth = 0
+    quote: str | None = None
+    escaped = False
+    for i, char in enumerate(string):
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif depth and char in "'\"":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")" and depth:
+            depth -= 1
+        elif char == "," and not depth:
+            items.append(string[start:i])
+            start = i + 1
+    items.append(string[start:])
+    return items
+
+
 def string_to_val(string: str, vtype: ua.VariantType | type) -> Any:
     """
     Convert back a string to a python or python-asyncua object
@@ -92,7 +119,8 @@ def string_to_val(string: str, vtype: ua.VariantType | type) -> Any:
         if not string:
             return []
         var = []
-        for s in string.split(","):
+        items = _split_array_string(string) if vtype == ua.VariantType.LocalizedText else string.split(",")
+        for s in items:
             s = s.strip()
             val = string_to_val(s, vtype)
             var.append(val)

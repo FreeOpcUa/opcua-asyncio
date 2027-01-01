@@ -495,6 +495,18 @@ def test_string_to_val_localized_text_with_unescaped_quote() -> None:
     assert obj == ua.LocalizedText("it's mine", "en-US")
 
 
+def test_string_to_val_localized_text_array_roundtrip() -> None:
+    arr = [
+        ua.LocalizedText("my name is ...", "en-US"),
+        ua.LocalizedText("a, b (c), d)"),
+        ua.LocalizedText("it's, mine", "en-US"),
+        ua.LocalizedText('it\'s "mine", C:\\temp\\new', "en-US"),
+        ua.LocalizedText(),
+    ]
+    assert arr == string_to_val(val_to_string(arr), ua.VariantType.LocalizedText)
+    assert ["a(", "b"] == string_to_val("[a(, b]", ua.VariantType.String)
+
+
 def test_string_to_val_xml_element():
     string = "<p> titi toto </p>"
     obj = ua.XmlElement(string)
