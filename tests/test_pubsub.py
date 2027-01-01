@@ -128,26 +128,6 @@ def test_opcudp_wraps_raw_publisher_id() -> None:
     assert pid == "TestPub"
 
 
-async def test_opcudp_got_uadp_legacy_signature_still_receives() -> None:
-    # A receiver overriding got_uadp(self, msg) without an addr parameter (the
-    # signature from before #2207) must still receive datagrams: datagram_received
-    # falls back to a call without addr instead of dropping the message on a TypeError.
-    received = asyncio.Event()
-    messages: list[UadpNetworkMessage] = []
-
-    class LegacyReceiver:
-        async def got_uadp(self, msg: UadpNetworkMessage):
-            messages.append(msg)
-            received.set()
-
-    msg = _get_test_msg()
-    udp = OpcUdp(UdpSettings(Url="opc.udp://127.0.0.1:4840"), LegacyReceiver(), Variant(7, VariantType.UInt16))
-    udp.datagram_received(msg.to_binary(), ("127.0.0.1", 1234))
-    await asyncio.wait_for(received.wait(), timeout=5)
-    assert len(messages) == 1
-    assert messages[0].GroupHeader.SequenceNo == msg.GroupHeader.SequenceNo
-
-
 def test_uadp_header_encodes_spec_type_field() -> None:
     # Independent wire vectors per Table 154: UADPFlags bit 7 signals that
     # ExtendedFlags1 follows; its bits 0-2 carry the PublisherId type as a
@@ -229,7 +209,7 @@ class _Receiver:
     def __init__(self) -> None:
         self.msgs = []
 
-    async def got_uadp(self, msg: UadpNetworkMessage, addr: tuple[str, int] | None = None):
+    async def got_uadp(self, msg: UadpNetworkMessage):
         # Called when a msg is received
         self.msgs.append(msg)
 
@@ -2893,8 +2873,8 @@ async def test_uadp_connection_answers_connection_config_probe() -> None:
             TransportProfileUris=[String("http://opcfoundation.org/UA-Profile/Transport/pubsub-udp-uadp")],
         )
     )
-    await con.got_uadp(probe, ("127.0.0.1", 5555))
-    await con.got_uadp(probe, ("127.0.0.1", 5555))
+    await con.got_uadp(probe)
+    await con.got_uadp(probe)
 
     protocol.send_uadp_to.assert_called_once()
     addr, msg = protocol.send_uadp_to.call_args[0]
@@ -2933,8 +2913,8 @@ async def test_uadp_connection_aggregates_probes_for_different_data_set_writers(
             )
         )
 
-    await con.got_uadp(probe(5), ("127.0.0.1", 5555))
-    await con.got_uadp(probe(6), ("127.0.0.1", 5555))
+    await con.got_uadp(probe(5))
+    await con.got_uadp(probe(6))
 
     protocol.send_uadp_to.assert_called_once()
     msg = protocol.send_uadp_to.call_args[0][1]
@@ -2965,17 +2945,17 @@ async def test_uadp_connection_probe_answer_respects_include_flags() -> None:
         return UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(1), InformationType=Byte(5), **kwargs))
 
     con = connection()
-    await con.got_uadp(probe(IncludeWriterGroups=False), ("127.0.0.1", 5555))
+    await con.got_uadp(probe(IncludeWriterGroups=False))
     assert con._protocol.send_uadp_to.call_args[0][1].Payload.Connections[0].WriterGroups == []
 
     con = connection()
-    await con.got_uadp(probe(IncludeDataSetWriters=False), ("127.0.0.1", 5555))
+    await con.got_uadp(probe(IncludeDataSetWriters=False))
     announced = con._protocol.send_uadp_to.call_args[0][1].Payload.Connections[0]
     assert [w.Name for w in announced.WriterGroups] == [String("WG")]
     assert announced.WriterGroups[0].DataSetWriters == []
 
     con = connection()
-    await con.got_uadp(probe(), ("127.0.0.1", 5555))
+    await con.got_uadp(probe())
     announced = con._protocol.send_uadp_to.call_args[0][1].Payload.Connections[0]
     assert [w.Name for w in announced.WriterGroups[0].DataSetWriters] == [String("DW")]
 
@@ -2996,14 +2976,10 @@ async def test_uadp_connection_ignores_probes_it_cannot_answer() -> None:
                 InformationType=Byte(5),
                 TransportProfileUris=[String("http://example.org/other-profile")],
             )
-        ),
-        ("127.0.0.1", 5555),
+        )
     )
-    await con.got_uadp(UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(2))), ("127.0.0.1", 5555))
-    await con.got_uadp(
-        UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(1), InformationType=Byte(1))),
-        ("127.0.0.1", 5555),
-    )
+    await con.got_uadp(UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(2))))
+    await con.got_uadp(UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(1), InformationType=Byte(1))))
     protocol.send_uadp_to.assert_not_called()
 
 

@@ -680,8 +680,8 @@ class PubSubConnection(PubSubInformationModel):
             self._protocol.set_receiver(receiver)
         self._receiver = receiver
 
-    async def got_uadp(self, msg: UadpNetworkMessage, addr: tuple[str, int] | None = None) -> None:
-        """Handels a Uadp Message"""
+    async def got_uadp(self, msg: UadpNetworkMessage) -> None:
+        """Handles a Uadp Message"""
         if isinstance(msg.Payload, UadpDiscoveryProbe):
             self._handle_discovery_probe(msg.Payload)
             return

@@ -246,11 +246,7 @@ class OpcUdp(asyncio.DatagramProtocol):
             logger.debug(msg)
             if self.receiver is not None:
                 # FIXME: cor should be used
-                try:
-                    coro = self.receiver.got_uadp(msg, addr)
-                except TypeError:
-                    coro = self.receiver.got_uadp(msg)
-                _coro = asyncio.ensure_future(coro)  # noqa: RUF006
+                _coro = asyncio.ensure_future(self.receiver.got_uadp(msg))  # noqa: RUF006
             else:
                 logger.warning("No receiver set — dropping UADP message")
         except Exception:
