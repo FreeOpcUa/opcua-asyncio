@@ -18,8 +18,6 @@ from ..ua.uaprotocol_auto import (
     ActionState,
     ActionTargetDataType,
     ApplicationDescription,
-    BrokerDataSetWriterTransportDataType,
-    BrokerWriterGroupTransportDataType,
     ConfigurationVersionDataType,
     DataSetFieldContentMask,
     DataSetMetaDataType,
@@ -702,33 +700,6 @@ def decode_action_network_message(obj: dict[str, Any], namespaces: tuple[str, ..
     )
 
 
-def _decode_pubsub_connection(obj: dict[str, Any], decoder: JsonDecoder) -> PubSubConnectionDataType:
-    connection = decoder.decode_structure(PubSubConnectionDataType, obj)
-    raw_groups = obj.get("WriterGroups")
-    if not isinstance(raw_groups, list):
-        return connection
-    for group, raw_group in zip(connection.WriterGroups, raw_groups):
-        if not isinstance(raw_group, dict):
-            continue
-        raw_transport = raw_group.get("TransportSettings")
-        if isinstance(raw_transport, dict) and "QueueName" in raw_transport:
-            group.TransportSettings = decoder.decode_structure(BrokerWriterGroupTransportDataType, raw_transport)
-        raw_writers = raw_group.get("DataSetWriters")
-        if not isinstance(raw_writers, list):
-            continue
-        for writer, raw_writer in zip(group.DataSetWriters, raw_writers):
-            if not isinstance(raw_writer, dict):
-                continue
-            raw_writer_transport = raw_writer.get("TransportSettings")
-            if isinstance(raw_writer_transport, dict) and (
-                "QueueName" in raw_writer_transport or "MetaDataQueueName" in raw_writer_transport
-            ):
-                writer.TransportSettings = decoder.decode_structure(
-                    BrokerDataSetWriterTransportDataType, raw_writer_transport
-                )
-    return connection
-
-
 def decode_message(
     data: bytes | str | dict[str, Any] | list[Any],
     namespaces: tuple[str, ...] = (),
@@ -825,7 +796,7 @@ def decode_message(
             MessageId=obj["MessageId"],
             PublisherId=obj["PublisherId"],
             Timestamp=parse_datetime(obj["Timestamp"]),
-            Connection=_decode_pubsub_connection(obj["Connection"], decoder),
+            Connection=decoder.decode_structure(PubSubConnectionDataType, obj["Connection"]),
         )
     if message_type == MESSAGE_TYPE_APPLICATION:
         _require_fields(
@@ -898,7 +869,7 @@ def decode_message(
             MessageId=obj["MessageId"],
             PublisherId=obj["PublisherId"],
             Timestamp=parse_datetime(obj["Timestamp"]),
-            Connection=_decode_pubsub_connection(obj["Connection"], decoder),
+            Connection=decoder.decode_structure(PubSubConnectionDataType, obj["Connection"]),
         )
     if message_type in (MESSAGE_TYPE_ACTION_REQUEST, MESSAGE_TYPE_ACTION_RESPONSE):
         return decode_action_network_message(obj, namespaces)
