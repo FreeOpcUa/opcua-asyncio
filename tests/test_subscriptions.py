@@ -1,5 +1,6 @@
 import asyncio
 from asyncio import Future, TimeoutError, sleep, wait_for
+from collections.abc import AsyncIterator
 from copy import copy
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -12,11 +13,13 @@ try:
 except ImportError:
     from asynctest import CoroutineMock as AsyncMock  # type: ignore[no-redef]
 import asyncua
-from asyncua import Client, Subscription, ua
+from asyncua import Client, Node, Server, Subscription, ua
 from asyncua.common.event_objects import AlarmCondition
+from asyncua.server.event_generator import EventGenerator
+from asyncua.server.monitored_item_service import MonitoredItemService
 from asyncua.ua.ua_binary import nodeid_from_binary, struct_from_binary
 
-from .conftest import Opc
+from .conftest import Opc, find_free_port
 
 
 class MySubHandler:
@@ -1725,3 +1728,337 @@ async def test_modify_monitored_item_keeps_the_deadband_type(opc: Opc, deadbandt
         assert isinstance(item.mfilter, ua.DataChangeFilter)
         assert (item.mfilter.DeadbandType, item.mfilter.DeadbandValue) == (deadbandtype, 20)
     await opc.opc.delete_nodes([var], recursive=True)
+
+
+_FilterNotification = ua.MonitoredItemNotification | ua.EventFieldList
+
+
+class _FilterSuitabilityHandler:
+    def __init__(self) -> None:
+        self.queue: asyncio.Queue[_FilterNotification] = asyncio.Queue()
+        self.handles: list[int] = []
+
+    async def __call__(self, result: ua.PublishResult) -> None:
+        for data in result.NotificationMessage.NotificationData or []:
+            if isinstance(data, ua.DataChangeNotification):
+                for item in data.MonitoredItems:
+                    self.handles.append(item.ClientHandle)
+                    await self.queue.put(item)
+            elif isinstance(data, ua.EventNotificationList):
+                for item in data.Events:
+                    self.handles.append(item.ClientHandle)
+                    await self.queue.put(item)
+
+
+class _FilterSuitabilitySubscription:
+    def __init__(self, sub_id: int, handler: _FilterSuitabilityHandler, server: Server, client: Client) -> None:
+        self.sub_id = sub_id
+        self.handler = handler
+        self.server = server
+        self.client = client
+
+    @property
+    def service(self) -> MonitoredItemService:
+        return self.server.iserver.subscription_service.subscriptions[self.sub_id].monitored_item_srv
+
+    async def create(self, items: list[ua.MonitoredItemCreateRequest]) -> list[ua.MonitoredItemCreateResult]:
+        params = ua.CreateMonitoredItemsParameters(
+            SubscriptionId=self.sub_id,
+            TimestampsToReturn=ua.TimestampsToReturn.Both,
+            ItemsToCreate=items,
+        )
+        try:
+            return await self.client.uaclient.create_monitored_items(params)
+        except ua.UaStatusCodeError as exc:
+            status = ua.StatusCode(exc.code).name if isinstance(exc.code, int) else str(exc)
+            committed = [m.client_handle for m in self.service._monitored_items.values()]
+            pytest.fail(
+                f"CreateMonitoredItems raised ServiceFault {status} instead of per-item statuses; "
+                f"committed client handles on server: {committed}"
+            )
+
+    async def next_notification(self, handle: int, timeout: float = 5.0) -> _FilterNotification:
+        async with asyncio.timeout(timeout):
+            while True:
+                notif = await self.handler.queue.get()
+                if notif.ClientHandle == handle:
+                    return notif
+
+
+class _FilterSuitabilityEnv:
+    def __init__(
+        self,
+        server: Server,
+        client: Client,
+        var: Node,
+        event_node: Node,
+        evgen: EventGenerator,
+        sub: _FilterSuitabilitySubscription,
+    ) -> None:
+        self.server = server
+        self.client = client
+        self.var = var
+        self.event_node = event_node
+        self.evgen = evgen
+        self.sub = sub
+
+
+@pytest.fixture(scope="module")
+async def filter_suitability_server() -> AsyncIterator[Server]:
+    srv = Server()
+    await srv.init()
+    srv.set_endpoint(f"opc.tcp://127.0.0.1:{find_free_port()}/")
+    await srv.start()
+    try:
+        yield srv
+    finally:
+        await srv.stop()
+
+
+@pytest.fixture(scope="module")
+async def filter_suitability_client(filter_suitability_server: Server) -> AsyncIterator[Client]:
+    clt = Client(f"opc.tcp://127.0.0.1:{filter_suitability_server.endpoint.port}/", timeout=10)
+    await clt.connect()
+    try:
+        yield clt
+    finally:
+        await clt.disconnect()
+
+
+@pytest.fixture
+async def filter_suitability_env(
+    filter_suitability_server: Server, filter_suitability_client: Client
+) -> AsyncIterator[_FilterSuitabilityEnv]:
+    var = await filter_suitability_server.nodes.objects.add_variable(3, "FilterSuitabilityVar", 1.0)
+    await var.set_writable()
+    event_node = await filter_suitability_server.nodes.objects.add_object(3, "FilterSuitabilityEventSource")
+    await event_node.set_event_notifier([ua.EventNotifier.SubscribeToEvents])
+    evgen = await filter_suitability_server.get_event_generator(emitting_node=event_node.nodeid)
+    handler = _FilterSuitabilityHandler()
+    sub_params = ua.CreateSubscriptionParameters(
+        RequestedPublishingInterval=50.0,
+        RequestedLifetimeCount=1000,
+        RequestedMaxKeepAliveCount=10,
+        MaxNotificationsPerPublish=0,
+        PublishingEnabled=True,
+    )
+    created = await filter_suitability_client.uaclient.create_subscription(sub_params, handler)
+    sub = _FilterSuitabilitySubscription(
+        created.SubscriptionId, handler, filter_suitability_server, filter_suitability_client
+    )
+    env = _FilterSuitabilityEnv(filter_suitability_server, filter_suitability_client, var, event_node, evgen, sub)
+    try:
+        yield env
+    finally:
+        await filter_suitability_client.uaclient.delete_subscriptions([created.SubscriptionId])
+        await filter_suitability_server.delete_nodes([var, event_node], recursive=True)
+
+
+def _filter_suitability_item(
+    nodeid: ua.NodeId, attr: int, handle: int, flt: Any = None
+) -> ua.MonitoredItemCreateRequest:
+    return ua.MonitoredItemCreateRequest(
+        ItemToMonitor=ua.ReadValueId(NodeId=nodeid, AttributeId=attr),
+        MonitoringMode=ua.MonitoringMode.Reporting,
+        RequestedParameters=ua.MonitoringParameters(
+            ClientHandle=handle, SamplingInterval=50.0, QueueSize=10, DiscardOldest=True, Filter=flt
+        ),
+    )
+
+
+def _filter_suitability_message_and_severity_filter(min_severity: int | None = None) -> ua.EventFilter:
+    msg_op = ua.SimpleAttributeOperand(
+        TypeDefinitionId=ua.NodeIds.BaseEventType,
+        BrowsePath=[ua.QualifiedName("Message")],
+        AttributeId=ua.AttributeIds.Value,
+    )
+    sev_op = ua.SimpleAttributeOperand(
+        TypeDefinitionId=ua.NodeIds.BaseEventType,
+        BrowsePath=[ua.QualifiedName("Severity")],
+        AttributeId=ua.AttributeIds.Value,
+    )
+    efilter = ua.EventFilter(SelectClauses=[msg_op, sev_op])
+    if min_severity is not None:
+        literal = ua.LiteralOperand(Value=ua.Variant(min_severity, ua.VariantType.UInt16))
+        efilter.WhereClause.Elements.append(
+            ua.ContentFilterElement(ua.FilterOperator.GreaterThanOrEqual, [sev_op, literal])
+        )
+    return efilter
+
+
+async def test_filter_suitability_event_filter_on_value_item(filter_suitability_env: _FilterSuitabilityEnv) -> None:
+    env = filter_suitability_env
+    aspace = env.server.iserver.aspace
+    callbacks_before = set(aspace._handle_to_attribute_map)
+    bad = _filter_suitability_item(env.var.nodeid, ua.AttributeIds.Value, 101, ua.EventFilter())
+    good = _filter_suitability_item(
+        env.var.nodeid, ua.AttributeIds.Value, 102, ua.DataChangeFilter(Trigger=ua.DataChangeTrigger.StatusValue)
+    )
+
+    results = await env.sub.create([bad, good])
+
+    assert len(results) == 2
+    assert results[0].StatusCode == ua.StatusCode(ua.StatusCodes.BadFilterNotAllowed)
+    assert not results[0].StatusCode.is_good()
+    assert results[1].StatusCode.is_good()
+
+    mis = env.sub.service
+    assert mis.monitored_item_ids() == [results[1].MonitoredItemId]
+    assert results[0].MonitoredItemId not in mis._monitored_items
+    assert [m.client_handle for m in mis._monitored_items.values()] == [102]
+    assert len(mis._monitored_datachange) == 1
+    assert set(aspace._handle_to_attribute_map) - callbacks_before == set(mis._monitored_datachange)
+
+    initial = await env.sub.next_notification(102)
+    assert isinstance(initial, ua.MonitoredItemNotification)
+    assert initial.Value.Value.Value == 1.0
+
+    await env.client.get_node(env.var.nodeid).write_value(2.5)
+    updated = await env.sub.next_notification(102)
+    assert isinstance(updated, ua.MonitoredItemNotification)
+    assert updated.Value.Value.Value == 2.5
+    assert 101 not in env.sub.handler.handles
+
+
+async def test_filter_suitability_data_change_filter_on_event_notifier_item(
+    filter_suitability_env: _FilterSuitabilityEnv,
+) -> None:
+    env = filter_suitability_env
+    bad = _filter_suitability_item(env.event_node.nodeid, ua.AttributeIds.EventNotifier, 201, ua.DataChangeFilter())
+    good_event = _filter_suitability_item(
+        env.event_node.nodeid,
+        ua.AttributeIds.EventNotifier,
+        202,
+        _filter_suitability_message_and_severity_filter(),
+    )
+    good_value = _filter_suitability_item(env.var.nodeid, ua.AttributeIds.Value, 203, None)
+
+    results = await env.sub.create([bad, good_event, good_value])
+
+    assert len(results) == 3
+    assert results[0].StatusCode == ua.StatusCode(ua.StatusCodes.BadFilterNotAllowed)
+    assert not results[0].StatusCode.is_good()
+    assert results[1].StatusCode.is_good()
+    assert results[2].StatusCode.is_good()
+
+    mis = env.sub.service
+    assert set(mis.monitored_item_ids()) == {results[1].MonitoredItemId, results[2].MonitoredItemId}
+    assert results[0].MonitoredItemId not in mis._monitored_items
+    assert mis._monitored_events.get(env.event_node.nodeid) == [results[1].MonitoredItemId]
+    assert len(mis._monitored_datachange) == 1
+
+    await env.evgen.trigger(message="event-after-bad-filter")
+    ev_notif = await env.sub.next_notification(202)
+    assert isinstance(ev_notif, ua.EventFieldList)
+    assert ev_notif.EventFields[0].Value.Text == "event-after-bad-filter"
+
+    await env.client.get_node(env.var.nodeid).write_value(7.5)
+    dc_notif = await env.sub.next_notification(203)
+    assert isinstance(dc_notif, ua.MonitoredItemNotification)
+    assert dc_notif.Value.Value.Value == 7.5
+
+    await env.evgen.trigger(message="event-after-datachange")
+    ev_notif2 = await env.sub.next_notification(202)
+    assert isinstance(ev_notif2, ua.EventFieldList)
+    assert ev_notif2.EventFields[0].Value.Text == "event-after-datachange"
+    assert 201 not in env.sub.handler.handles
+
+
+@pytest.mark.parametrize(
+    "bad_filter", [ua.AggregateFilter(), ua.MonitoringFilter()], ids=["AggregateFilter", "MonitoringFilter"]
+)
+async def test_filter_suitability_unsupported_data_change_filters_are_refused(
+    filter_suitability_env: _FilterSuitabilityEnv, bad_filter: Any
+) -> None:
+    env = filter_suitability_env
+    bad = _filter_suitability_item(env.var.nodeid, ua.AttributeIds.Value, 301, bad_filter)
+    good = _filter_suitability_item(env.var.nodeid, ua.AttributeIds.Value, 302, None)
+
+    results = await env.sub.create([bad, good])
+
+    assert results[0].StatusCode == ua.StatusCode(ua.StatusCodes.BadFilterNotAllowed)
+    assert results[1].StatusCode.is_good()
+
+    mis = env.sub.service
+    assert mis.monitored_item_ids() == [results[1].MonitoredItemId]
+    assert results[0].MonitoredItemId not in mis._monitored_items
+    assert len(mis._monitored_datachange) == 1
+
+    initial = await env.sub.next_notification(302)
+    assert isinstance(initial, ua.MonitoredItemNotification)
+    await env.client.get_node(env.var.nodeid).write_value(5.0)
+    updated = await env.sub.next_notification(302)
+    assert isinstance(updated, ua.MonitoredItemNotification)
+    assert updated.Value.Value.Value == 5.0
+    assert 301 not in env.sub.handler.handles
+
+
+async def test_filter_suitability_valid_data_change_filters_still_work(
+    filter_suitability_env: _FilterSuitabilityEnv,
+) -> None:
+    env = filter_suitability_env
+    none_filter = _filter_suitability_item(env.var.nodeid, ua.AttributeIds.Value, 401, None)
+    deadband_filter = _filter_suitability_item(
+        env.var.nodeid,
+        ua.AttributeIds.Value,
+        402,
+        ua.DataChangeFilter(
+            Trigger=ua.DataChangeTrigger.StatusValue, DeadbandType=ua.DeadbandType.Absolute, DeadbandValue=0.5
+        ),
+    )
+    default_filter = _filter_suitability_item(
+        env.var.nodeid, ua.AttributeIds.Value, 403, ua.MonitoringParameters().Filter
+    )
+
+    results = await env.sub.create([none_filter, deadband_filter, default_filter])
+
+    assert all(r.StatusCode.is_good() for r in results)
+    assert len(env.sub.service.monitored_item_ids()) == 3
+    for handle in (401, 402, 403):
+        notif = await env.sub.next_notification(handle)
+        assert isinstance(notif, ua.MonitoredItemNotification)
+        assert notif.Value.Value.Value == 1.0
+
+    var_client = env.client.get_node(env.var.nodeid)
+    await var_client.write_value(2.0)
+    for handle in (401, 402, 403):
+        notif = await env.sub.next_notification(handle)
+        assert isinstance(notif, ua.MonitoredItemNotification)
+        assert notif.Value.Value.Value == 2.0
+
+    await var_client.write_value(2.2)
+    await var_client.write_value(3.0)
+    for handle in (401, 403):
+        notif = await env.sub.next_notification(handle)
+        assert isinstance(notif, ua.MonitoredItemNotification)
+        assert notif.Value.Value.Value == 2.2
+    deadband_notif = await env.sub.next_notification(402)
+    assert isinstance(deadband_notif, ua.MonitoredItemNotification)
+    assert deadband_notif.Value.Value.Value == 3.0
+
+
+async def test_filter_suitability_valid_event_filter_where_clause_still_works(
+    filter_suitability_env: _FilterSuitabilityEnv,
+) -> None:
+    env = filter_suitability_env
+    efilter = _filter_suitability_message_and_severity_filter(min_severity=100)
+    req = _filter_suitability_item(env.event_node.nodeid, ua.AttributeIds.EventNotifier, 501, efilter)
+
+    results = await env.sub.create([req])
+
+    assert len(results) == 1
+    assert results[0].StatusCode.is_good()
+    mis = env.sub.service
+    assert mis.monitored_item_ids() == [results[0].MonitoredItemId]
+    assert mis._monitored_events[env.event_node.nodeid] == [results[0].MonitoredItemId]
+    assert mis._monitored_datachange == {}
+
+    env.evgen.event.Severity = 10
+    await env.evgen.trigger(message="filtered-out")
+    env.evgen.event.Severity = 200
+    await env.evgen.trigger(message="delivered-event")
+
+    ev_notif = await env.sub.next_notification(501)
+    assert isinstance(ev_notif, ua.EventFieldList)
+    assert ev_notif.EventFields[0].Value.Text == "delivered-event"
+    assert ev_notif.EventFields[1].Value == 200

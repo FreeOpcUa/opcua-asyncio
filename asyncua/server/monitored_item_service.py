@@ -196,6 +196,9 @@ class MonitoredItemService:
         )
 
         result, mdata = self._make_monitored_item_common(params)
+        if not isinstance(mdata.filter, ua.EventFilter):
+            result.StatusCode = ua.StatusCode(ua.StatusCodes.BadFilterNotAllowed)
+            return result
         node_id = params.ItemToMonitor.NodeId
         if node_id is None:
             result.StatusCode = ua.StatusCode(ua.StatusCodes.BadNodeIdInvalid)
@@ -223,6 +226,9 @@ class MonitoredItemService:
         )
 
         result, mdata = self._make_monitored_item_common(params)
+        if mdata.filter and not isinstance(mdata.filter, ua.uaprotocol_auto.DataChangeFilter):
+            result.StatusCode = ua.StatusCode(ua.StatusCodes.BadFilterNotAllowed)
+            return result
         denial = read_denial(params.ItemToMonitor) if read_denial is not None else None
         if denial is None and params.ItemToMonitor.NodeId in self.aspace:
             denial = self._percent_deadband_refusal(mdata.filter, params.ItemToMonitor)
