@@ -1304,6 +1304,29 @@ def test_bin_datattributes():
     assert dta.DisplayName == dta2.DisplayName
 
 
+@pytest.mark.parametrize(
+    "attributes_class",
+    [
+        ua.ObjectAttributes,
+        ua.ObjectTypeAttributes,
+        ua.VariableAttributes,
+        ua.VariableTypeAttributes,
+        ua.MethodAttributes,
+        ua.ReferenceTypeAttributes,
+        ua.DataTypeAttributes,
+        ua.ViewAttributes,
+    ],
+)
+def test_node_attributes_keep_given_specified_attributes(attributes_class: type[ua.NodeAttributes]) -> None:
+    mask = ua.NodeAttributesMask.DisplayName
+    default_mask = attributes_class().SpecifiedAttributes
+    assert default_mask & mask and default_mask != mask
+    attributes = attributes_class(SpecifiedAttributes=mask, DisplayName=ua.LocalizedText("name"))
+    assert attributes.SpecifiedAttributes == mask
+    decoded = struct_from_binary(attributes_class, ua.utils.Buffer(struct_to_binary(attributes)))
+    assert decoded.SpecifiedAttributes == mask
+
+
 def test_browse():
     data = b"\x01\x00\x12\x02\xe0S2\xb3\x8f\n\xd7\x01\x04\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\x03\x00\x00\x00\x00#\x01@U\x00\x00\x00\x00\x00\x00\x07\x00\x00\x00Objects\x02\x07\x00\x00\x00Objects\x01\x00\x00\x00@=\x00\x00\x00\x00\x00#\x01@V\x00\x00\x00\x00\x00\x00\x05\x00\x00\x00Types\x02\x05\x00\x00\x00Types\x01\x00\x00\x00@=\x00\x00\x00\x00\x00#\x01@W\x00\x00\x00\x00\x00\x00\x05\x00\x00\x00Views\x02\x05\x00\x00\x00Views\x01\x00\x00\x00@=\x00\x00\x00\x00\xff\xff\xff\xff"
     _ = struct_from_binary(ua.BrowseResponse, ua.utils.Buffer(data))
