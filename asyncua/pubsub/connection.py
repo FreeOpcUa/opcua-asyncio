@@ -393,10 +393,15 @@ class PubSubConnection(PubSubInformationModel):
             logger.warning("Cannot listen for discovery probes on %s:%s", addr[0], addr[1])
             return
         loop = asyncio.get_running_loop()
-        transport, _ = await loop.create_datagram_endpoint(
-            lambda: OpcUdp(settings, self, self._cfg.PublisherId),
-            sock=sock,
-        )
+        try:
+            transport, _ = await loop.create_datagram_endpoint(
+                lambda: OpcUdp(settings, self, self._cfg.PublisherId),
+                sock=sock,
+            )
+        except OSError:
+            logger.warning("Cannot listen for discovery probes on %s:%s", addr[0], addr[1])
+            sock.close()
+            return
         self._discovery_transport = transport
 
     def _retained_metadata_topics(self, settings: MqttSettings, publisher_id: str) -> set[str]:
@@ -676,7 +681,10 @@ class PubSubConnection(PubSubInformationModel):
         addr = self._network_settings.discovery_address()
         while True:
             await asyncio.sleep(rate)
-            self._send_discovery_announcement(addr)
+            try:
+                self._send_discovery_announcement(addr)
+            except Exception:
+                logger.exception("Cannot send the discovery announcement to %s:%s", addr[0], addr[1])
 
     async def send_uadp_msg(self, msg: UadpNetworkMessage) -> None:
         """Send a pubsub message in uadp format"""

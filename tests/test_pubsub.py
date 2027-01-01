@@ -3114,3 +3114,37 @@ async def test_uadp_connection_joins_discovery_group_on_data_socket_when_ports_m
         assert joins[0][0].getsockname() == con._transport.get_extra_info("sockname")
     finally:
         await con.stop()
+
+
+async def test_uadp_discovery_loop_survives_announcement_failures() -> None:
+    """A failing announcement send is logged without killing the periodic
+    announcement task; the next announcement is still attempted."""
+    con = PubSubConnection.udp_uadp(
+        "FlakyAnnouncer",
+        UInt16(7),
+        UdpSettings(Url="opc.udp://127.0.0.1:0", DiscoveryRate=1, DiscoveryAddr=("127.0.0.1", _free_udp_port())),
+    )
+    pubsub.PubSub.new(connections=[con])
+    protocol = Mock()
+    protocol.get_publisher_id.return_value = UInt16(7)
+    second_attempt = asyncio.Event()
+    sends = 0
+
+    def flaky_send(addr: tuple[str, int], msg: UadpNetworkMessage) -> None:
+        nonlocal sends
+        sends += 1
+        if sends == 2:
+            second_attempt.set()
+        raise OSError("send failed")
+
+    protocol.send_uadp_to.side_effect = flaky_send
+    await con.start()
+    con._protocol = protocol
+    try:
+        assert con._announcement_task is not None
+        # The first loop iteration failed; a second attempt proves the task
+        # kept running after the failure.
+        await asyncio.wait_for(second_attempt.wait(), 5)
+        assert not con._announcement_task.done()
+    finally:
+        await con.stop()
