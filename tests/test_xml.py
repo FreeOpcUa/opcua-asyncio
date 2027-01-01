@@ -913,6 +913,27 @@ async def test_xml_variable_type_value_in_other_namespace(opc: Any, tmpdir: Any)
     await opc.opc.delete_nodes([vtype])
 
 
+@pytest.mark.parametrize(
+    "datatype, value, rank",
+    [
+        ("Double", 0.0, ua.ValueRank.Scalar),
+        ("Byte", 0, ua.ValueRank.Scalar),
+        ("Boolean", False, ua.ValueRank.Scalar),
+        ("Int32", [], ua.ValueRank.OneDimension),
+    ],
+)
+async def test_xml_variable_type_falsy_value(
+    opc: Any, tmpdir: Any, datatype: str, value: Any, rank: ua.ValueRank
+) -> None:
+    idx = await opc.opc.register_namespace("http://examples.freeopcua.github.io/falsy_value")
+    parent = opc.opc.get_node(ua.NodeIds.BaseDataVariableType)
+    vtype = await parent.add_variable_type(idx, "xmlfalsyvalue", getattr(ua.NodeIds, datatype))
+    await vtype.write_value_rank(rank)
+    await vtype.write_value(value, ua.VariantType[datatype])
+    node = await _test_xml_var_type(opc, tmpdir, vtype, "falsy_value")
+    await opc.opc.delete_nodes([node])
+
+
 async def test_xml_nodeid(opc, tmpdir):
     o = await opc.opc.nodes.objects.add_variable(2, "xmlnodeid", ua.NodeId("mytext", 1))
     await _test_xml_var_type(opc, tmpdir, o, "nodeid")
