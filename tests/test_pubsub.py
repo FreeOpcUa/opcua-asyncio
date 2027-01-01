@@ -7,7 +7,7 @@ import time
 import uuid
 from datetime import UTC
 from typing import Any, ClassVar
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -3083,5 +3083,34 @@ async def test_uadp_connection_discovery_listener_binds_discovery_address() -> N
     try:
         assert con._discovery_transport is not None
         assert con._discovery_transport.get_extra_info("sockname") == ("127.0.0.1", discovery_port)
+    finally:
+        await con.stop()
+
+
+async def test_uadp_connection_joins_discovery_group_on_data_socket_when_ports_match() -> None:
+    """A multicast discovery address on the data port is joined on the data
+    socket instead of listened to on a second socket: a socket cannot bind to
+    the multicast group address, and a second socket on the shared port would
+    shadow the data socket's unicast datagrams."""
+    port = _free_udp_port()
+    con = PubSubConnection.udp_uadp(
+        "SharedPort",
+        UInt16(7),
+        UdpSettings(Url=f"opc.udp://127.0.0.1:{port}", DiscoveryAddr=("224.0.2.14", port)),
+    )
+    pubsub.PubSub.new(connections=[con])
+    joins: list[tuple[socket.socket, str]] = []
+    real_join = UdpSettings.join_multicast_group
+
+    def record_join(self: UdpSettings, sock: socket.socket, group: str, interface: str | None = None) -> None:
+        joins.append((sock, group))
+        real_join(self, sock, group, interface)
+
+    with patch.object(UdpSettings, "join_multicast_group", record_join):
+        await con.start()
+    try:
+        assert con._discovery_transport is None
+        assert [group for _, group in joins] == ["224.0.2.14"]
+        assert joins[0][0].getsockname() == con._transport.get_extra_info("sockname")
     finally:
         await con.stop()

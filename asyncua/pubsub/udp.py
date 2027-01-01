@@ -60,6 +60,13 @@ def _validate_interface(host: str | None) -> str | None:
     return host
 
 
+def is_multicast_address(host: str) -> bool:
+    try:
+        return ip_address(host).is_multicast
+    except ValueError:
+        return False
+
+
 @dataclass
 class UdpSettings:
     """
@@ -203,6 +210,27 @@ class UdpSettings:
             raise UaError(f"Cannot set up a UDP socket for {destination} on interface {interface!r}: {exc}") from exc
         sock.setblocking(False)
         return (sock, addr, local)
+
+    def join_multicast_group(self, sock: socket.socket, group: str, interface: str | None = None) -> None:
+        """Adds a multicast group membership on an existing socket."""
+        try:
+            family, _, _, _, addr = socket.getaddrinfo(group, 0, socket.SOCK_DGRAM)[0]
+        except OSError as exc:
+            raise UaError(f"Cannot resolve the UDP address {group}: {exc}") from exc
+        try:
+            if family == socket.AF_INET:
+                join_interface = interface if interface is not None else "0.0.0.0"
+                membership = struct.pack(
+                    "=4s4s", socket.inet_aton(str(ip_address(addr[0]))), socket.inet_aton(join_interface)
+                )
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+            elif family == socket.AF_INET6:
+                membership = struct.pack("=16sI", socket.inet_pton(socket.AF_INET6, str(addr[0])), 0)
+                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, membership)
+            else:
+                raise NotImplementedError(f"Unsupported socket family {family}")
+        except OSError as exc:
+            raise UaError(f"Cannot join the multicast group {group}: {exc}") from exc
 
 
 _PUBLISHER_ID_WRAPPER_TYPES: dict[VariantType, type] = {

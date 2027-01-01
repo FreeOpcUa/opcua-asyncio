@@ -70,7 +70,7 @@ from .uadp import (
     UadpHeader,
     UadpNetworkMessage,
 )
-from .udp import OpcUdp, UdpSettings
+from .udp import OpcUdp, UdpSettings, is_multicast_address
 from .utils import browse_name
 from .writer import WriterGroup
 
@@ -322,6 +322,12 @@ class PubSubConnection(PubSubInformationModel):
             return
         loop = asyncio.get_event_loop()
         sock, _, _ = self._network_settings.create_socket()
+        discovery_group = self._shared_discovery_group(sock.getsockname()[1])
+        if discovery_group is not None:
+            try:
+                self._network_settings.join_multicast_group(sock, discovery_group)
+            except UaError:
+                logger.warning("Cannot join the discovery multicast group %s on the data socket", discovery_group)
         transport, protocol = await loop.create_datagram_endpoint(
             lambda: self._network_factory(self._network_settings, self._receiver, self._cfg.PublisherId),
             sock=sock,
@@ -348,6 +354,17 @@ class PubSubConnection(PubSubInformationModel):
             self._send_discovery_announcement(addr)
             self._announcement_task = asyncio.create_task(self._discover_loop(rate))
 
+    def _shared_discovery_group(self, data_port: int) -> str | None:
+        """The multicast discovery group when it sits on the data socket's port.
+        Its group is then joined on the data socket instead of listening on a
+        second socket: a socket cannot bind to a multicast group address, and a
+        second socket on a shared port would shadow the data socket's unicast
+        datagrams."""
+        addr = self._network_settings.discovery_address()
+        if addr[1] == data_port and is_multicast_address(addr[0]):
+            return addr[0]
+        return None
+
     async def _start_discovery_listener(self) -> None:
         """Listens on the connection's discovery address for UADP discovery probes
         (Part 14 §7.3.2.1, §9.3.1.1). The data socket is bound to the connection
@@ -355,6 +372,9 @@ class PubSubConnection(PubSubInformationModel):
         that joins the discovery multicast group."""
         addr = self._network_settings.discovery_address()
         if addr == self._network_settings.required_addr():
+            return
+        sockname = self._transport.get_extra_info("sockname") if self._transport is not None else None
+        if sockname is not None and self._shared_discovery_group(int(sockname[1])) is not None:
             return
         interface = self._network_settings.Adapter[0] if self._network_settings.Adapter else None
         settings = UdpSettings(
@@ -365,7 +385,10 @@ class PubSubConnection(PubSubInformationModel):
             Adapter=(interface, addr[1]),
         )
         try:
-            sock, _, _ = settings.create_socket(local_host=addr[0])
+            # A multicast discovery address cannot be bound as a local address;
+            # bind to the wildcard/interface address and let create_socket join
+            # the group.
+            sock, _, _ = settings.create_socket(local_host=None if is_multicast_address(addr[0]) else addr[0])
         except UaError:
             logger.warning("Cannot listen for discovery probes on %s:%s", addr[0], addr[1])
             return
