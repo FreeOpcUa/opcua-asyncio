@@ -33,6 +33,8 @@ from .uadp import UadpNetworkMessage
 
 logger = logging.getLogger(__name__)
 
+UADP_DISCOVERY_ADDRESS: tuple[str, int] = ("224.0.2.14", 4840)
+
 
 def _url_addr(url: str) -> tuple[str, int]:
     parsed = urlparse(url)
@@ -70,7 +72,7 @@ class UdpSettings:
     Loopback: bool = True  # Sends Messages to loopback
     Adapter: tuple[str | None, int] | None = None  # Listening address
     DiscoveryRate: int = 0  # Interval in seconds of the discovery announcement task (0 disables it)
-    DiscoveryAddr: tuple[str, int] | None = None  # Address used for discovery announcements
+    DiscoveryAddr: tuple[str, int] | None = UADP_DISCOVERY_ADDRESS  # Address used for discovery announcements
     Url: InitVar[str | None] = None  # Url to generate the addr
 
     def __post_init__(self, Url: str | None) -> None:
@@ -81,10 +83,10 @@ class UdpSettings:
         elif not self.Adapter[0]:
             self.Adapter = (None, self.Adapter[1])
         if self.DiscoveryAddr is None:
-            self.DiscoveryAddr = ("224.0.2.14", 4840)
+            self.DiscoveryAddr = UADP_DISCOVERY_ADDRESS
 
     def discovery_address(self) -> tuple[str, int]:
-        return self.DiscoveryAddr or ("224.0.2.14", 4840)
+        return self.DiscoveryAddr or UADP_DISCOVERY_ADDRESS
 
     def required_addr(self) -> tuple[str, int]:
         if self.Addr is None:
@@ -135,7 +137,7 @@ class UdpSettings:
         kvs.append(KeyValuePair(QualifiedName("loopback"), Variant.from_python(self.Loopback)))
         if self.DiscoveryRate:
             kvs.append(KeyValuePair(QualifiedName("discovery_rate"), Variant.from_python(self.DiscoveryRate)))
-        if self.DiscoveryAddr is not None and self.DiscoveryAddr != ("224.0.2.14", 4840):
+        if self.DiscoveryAddr is not None and self.DiscoveryAddr != UADP_DISCOVERY_ADDRESS:
             host, port = self.DiscoveryAddr
             kvs.append(
                 KeyValuePair(
