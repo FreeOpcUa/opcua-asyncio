@@ -1440,6 +1440,34 @@ async def test_publish_without_subscription(opc):
 
 
 @pytest.mark.parametrize("opc", ["client"], indirect=True)
+async def test_publish_without_own_subscription(opc):
+    sub = await opc.server.create_subscription(1000, MySubHandler())
+    try:
+        with pytest.raises(ua.uaerrors.BadNoSubscription):
+            await wait_for(opc.opc.uaclient.session.publish([]), 5)
+    finally:
+        await sub.delete()
+
+
+@pytest.mark.parametrize("opc", ["client"], indirect=True)
+async def test_delete_last_subscription_answers_pending_publish(opc, mocker):
+    mocker.patch.object(opc.opc.uaclient.session, "ensure_publish_loop", lambda: None)
+    first = await opc.opc.create_subscription(10000, MySubHandler())
+    last = await opc.opc.create_subscription(10000, MySubHandler())
+    for _ in range(2):
+        await wait_for(opc.opc.uaclient.session.publish([]), 5)
+    pending = asyncio.create_task(opc.opc.uaclient.session.publish([]))
+    try:
+        await first.delete()
+        assert not pending.done()
+        await last.delete()
+        with pytest.raises(ua.uaerrors.BadNoSubscription):
+            await wait_for(pending, 5)
+    finally:
+        pending.cancel()
+
+
+@pytest.mark.parametrize("opc", ["client"], indirect=True)
 async def test_too_many_publish(opc: Opc, mocker: MockerFixture) -> None:
     assert opc.server.iserver.subscription_service.subscriptions == {}, (
         "Some prior test has left subscriptions on the server"

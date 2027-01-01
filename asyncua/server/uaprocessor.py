@@ -171,11 +171,11 @@ class UaProcessor:
         response.ResponseHeader.ServiceResult = ua.StatusCode(ua.StatusCodes.BadTimeout)
         self.send_response(requestdata.requesthdr.RequestHandle, requestdata.seqhdr, response)
 
-    def _close_publish_requests(self) -> None:
+    def _answer_publish_requests(self, status_code: int) -> None:
         while self._publish_requests:
             requestdata = self._publish_requests.popleft()
             response = ua.ServiceFault()
-            response.ResponseHeader.ServiceResult = ua.StatusCode(ua.StatusCodes.BadSessionClosed)
+            response.ResponseHeader.ServiceResult = ua.StatusCode(status_code)
             self.send_response(requestdata.requesthdr.RequestHandle, requestdata.seqhdr, response)
 
     async def forward_publish_response(self, result: ua.PublishResult, requestdata: PublishRequestData) -> None:
@@ -343,7 +343,7 @@ class UaProcessor:
                 self._check_session_binding(requesthdr)
                 deletesubs = Primitives.Boolean.unpack(body)
                 self._closing = True
-                self._close_publish_requests()
+                self._answer_publish_requests(ua.StatusCodes.BadSessionClosed)
                 await self.session.close_session(deletesubs)
             else:
                 _logger.info("Request to close non-existing session (%s)", user)
@@ -532,6 +532,8 @@ class UaProcessor:
                 delete_subscriptions_results = await self.session.delete_subscriptions(
                     delete_subscriptions_params.SubscriptionIds
                 )
+                if not self.session.subscription_service.has_subscriptions(self.session.session_id):
+                    self._answer_publish_requests(ua.StatusCodes.BadNoSubscription)
                 delete_subscriptions_response = ua.DeleteSubscriptionsResponse()
                 delete_subscriptions_response.Results = delete_subscriptions_results
                 # _logger.info("sending delete subscription response")
