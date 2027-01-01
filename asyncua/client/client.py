@@ -1303,8 +1303,7 @@ class Client:
                 params.UserIdentityToken.Password = password.encode("utf8")
             params.UserIdentityToken.EncryptionAlgorithm = None
         elif password:
-            session_args = {"session": session} if session is not None else {}
-            data, uri = self._encrypt_password(password, policy.SecurityPolicyUri, **session_args)
+            data, uri = self._encrypt_password(password, policy.SecurityPolicyUri, session=session)
             params.UserIdentityToken.Password = data
             params.UserIdentityToken.EncryptionAlgorithm = uri
         params.UserIdentityToken.PolicyId = policy.PolicyId
