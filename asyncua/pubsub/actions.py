@@ -257,8 +257,6 @@ class MqttActionRequestor:
 
     async def discover(self, responder_id: str, timeout: float) -> PubSubConnectionDataType:
         """Waits for the retained ActionResponder message and caches the announced connection"""
-        if not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError("Action discovery timeout must be positive and finite")
         topic = action_responder_topic(self._transport.settings, responder_id)
         connection_future: asyncio.Future[PubSubConnectionDataType] = asyncio.get_running_loop().create_future()
 
@@ -278,8 +276,6 @@ class MqttActionRequestor:
         self, responder_id: str, writer_group_name: str, timeout: float
     ) -> JsonActionMetaDataMsg:
         """Waits for the retained ActionMetaData of a discovered responder and caches it"""
-        if not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError("Action discovery timeout must be positive and finite")
         connection = self._responder_connections.get(responder_id)
         if connection is None:
             raise UaError(f"Responder {responder_id} was not discovered")

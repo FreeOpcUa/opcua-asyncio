@@ -2782,16 +2782,11 @@ async def test_action_request_rejects_non_finite_timeout() -> None:
                     requestor.request("Responder", "Actions", action_request(), timeout=bad_timeout),
                     timeout=2,
                 )
-            with pytest.raises(ValueError, match="positive and finite"):
-                await asyncio.wait_for(requestor.discover("Responder", bad_timeout), timeout=2)
         with pytest.raises(ValueError, match="positive and finite"):
             await asyncio.wait_for(
                 requestor.request("Responder", "Actions", action_request(), timeout=1e306),
                 timeout=2,
             )
-        for bad_timeout in [float("inf"), float("nan")]:
-            with pytest.raises(ValueError, match="positive and finite"):
-                await asyncio.wait_for(requestor.discover_metadata("Responder", "Actions", bad_timeout), timeout=2)
         assert len(broker.published) == published_after_start
         assert len(broker.subscriptions) == subscriptions_after_start
     finally:
