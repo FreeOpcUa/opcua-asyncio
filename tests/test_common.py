@@ -1150,6 +1150,32 @@ async def test_method_async(opc):
     await call_method_full(o, m.nodeid)
 
 
+async def test_call_method_full_returns_uncertain_result(opc: Any) -> None:
+    def partly_failed(parent: ua.NodeId) -> ua.CallMethodResult:
+        return ua.CallMethodResult(
+            StatusCode=ua.StatusCode(ua.StatusCodes.Uncertain),
+            OutputArguments=[ua.Variant.int64(7), ua.Variant.string("limit reached")],
+        )
+
+    method = await opc.server.nodes.objects.add_method(2, "PartlyFailed", partly_failed)
+    o = opc.opc.nodes.objects
+    result = await call_method_full(o, method.nodeid)
+    with pytest.raises(ua.UaStatusCodeError) as exc_info:
+        await o.call_method(method.nodeid)
+    await opc.opc.delete_nodes([method])
+    assert result.StatusCode == ua.StatusCode(ua.StatusCodes.Uncertain)
+    assert result.OutputArguments == [7, "limit reached"]
+    assert exc_info.value.code == ua.StatusCodes.Uncertain
+
+
+async def test_call_method_full_raises_bad_status(opc: Any) -> None:
+    o = opc.opc.nodes.objects
+    m = await o.get_child_from_string("2:ServerMethodArray")
+    with pytest.raises(ua.UaStatusCodeError) as exc_info:
+        await call_method_full(o, m.nodeid, "panic", math.pi)
+    assert exc_info.value.code == ua.StatusCodes.BadOutOfMemory
+
+
 async def test_method_byte_array(opc):
     o = opc.opc.nodes.objects
     m = await o.get_child_from_string("2:ServerMethodByteArray")
