@@ -1905,3 +1905,67 @@ async def test_xml_struct_subtype_fields(
         for element in ET.parse(path).iter("{http://opcfoundation.org/UA/2011/03/UANodeSet.xsd}Definition")
     }
     assert definitions == {"BaseStruct": ["ID"], "SubtypeStruct": exported}
+
+
+def _datatypes_xml(*datatypes: tuple[str, str, str]) -> str:
+    elements = "".join(
+        f"""
+      <UADataType NodeId="ns=1;s={name}" BrowseName="1:{name}">
+        <DisplayName>{name}</DisplayName>
+        <References><Reference ReferenceType="HasSubtype" IsForward="false">{parent}</Reference></References>
+        {definition}
+      </UADataType>"""
+        for name, parent, definition in datatypes
+    )
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+    <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <NamespaceUris><Uri>http://examples.freeopcua.github.io/empty_definition</Uri></NamespaceUris>{elements}
+    </UANodeSet>"""
+
+
+async def test_xml_struct_with_empty_definition(opc: Any, tmpdir: Any, restore_ua_registry: Any) -> None:
+    xml = _datatypes_xml(
+        (
+            "IdBase",
+            "i=22",
+            '<Definition Name="1:IdBase"><Field Name="ID" DataType="i=12" IsOptional="true"/></Definition>',
+        ),
+        ("RecipeId", "ns=1;s=IdBase", '<Definition Name="1:RecipeId"/>'),
+        ("Marker", "i=22", '<Definition Name="1:Marker"/>'),
+    )
+    nodes = {nodeid.Identifier: opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml_string(xml)}
+    imported = {name: await node.read_data_type_definition() for name, node in nodes.items()}
+    path = tmpdir.join("empty-definition.xml").strpath
+    await opc.opc.export_xml(list(nodes.values()), path)
+    await opc.opc.delete_nodes(list(nodes.values()))
+    await opc.opc.import_xml(path)
+    reimported = {name: await node.read_data_type_definition() for name, node in nodes.items()}
+    await opc.opc.delete_nodes(list(nodes.values()))
+    assert imported["RecipeId"].BaseDataType == nodes["IdBase"].nodeid
+    assert imported["RecipeId"].StructureType == ua.StructureType.StructureWithOptionalFields
+    assert imported["RecipeId"].Fields == imported["IdBase"].Fields
+    assert imported["Marker"].StructureType == ua.StructureType.Structure
+    assert imported["Marker"].Fields == []
+    assert reimported == imported
+    recipe_id = ua.get_type(nodes["RecipeId"].nodeid)(ID="a")
+    assert ua.ua_binary.struct_to_binary(recipe_id) == b"\x01\x00\x00\x00\x01\x00\x00\x00a"
+
+
+@pytest.mark.parametrize(
+    ("parent", "definition"),
+    [
+        ("i=884", ""),
+        ("i=29", '<Definition Name="1:AliasType"/>'),
+        ("i=12755", '<Definition Name="1:AliasType"/>'),
+        ("i=12", '<Definition Name="1:AliasType"/>'),
+    ],
+)
+async def test_xml_datatype_without_struct_definition(
+    opc: Any, restore_ua_registry: Any, parent: str, definition: str
+) -> None:
+    (nodeid,) = await opc.opc.import_xml_string(_datatypes_xml(("AliasType", parent, definition)))
+    node = opc.opc.get_node(nodeid)
+    value = await node.read_attribute(ua.AttributeIds.DataTypeDefinition, raise_on_bad_status=False)
+    await opc.opc.delete_nodes([node])
+    assert value.to_python() is None
+    assert nodeid in ua.basetype_by_datatype
