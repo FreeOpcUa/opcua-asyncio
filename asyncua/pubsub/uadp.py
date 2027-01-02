@@ -705,6 +705,26 @@ def _unpack_payload(data: Buffer, payload_header_count: int | None) -> list[Uadp
     return payload
 
 
+class UadpUnprotect(Protocol):
+    """
+    Verifies and decrypts the secured region of an UADP NetworkMessage.
+
+    UadpNetworkMessage.from_binary calls the hook after the SecurityHeader
+    has been parsed and before any payload is processed. ``data`` is
+    positioned at the first byte after the SecurityHeader and still contains
+    the (possibly encrypted) payload, the optional SecurityFooter and the
+    trailing Signature. Part 14 7.2.4.4.3.1: the signature covers every byte
+    from the start of the NetworkMessage up to, but excluding, the trailing
+    Signature; the bytes consumed so far are available via ``data.consumed()``.
+    The hook must verify the signature (raising UaError on any failure so the
+    message is dropped), decrypt the payload and SecurityFooter, set
+    SecurityFooter and Signature on ``msg`` and return a Buffer holding the
+    decrypted payload only.
+    """
+
+    def __call__(self, msg: UadpNetworkMessage, data: Buffer) -> Buffer: ...
+
+
 @dataclass
 class UadpNetworkMessage:
     """
@@ -723,8 +743,9 @@ class UadpNetworkMessage:
     Payload: list[UadpDataSetMessage] | UadpDiscoveryProbe | UadpDiscoveryAnnouncement | UadpChunk = field(
         default_factory=list
     )
+    Sealed: bytes = field(default=b"", compare=False, repr=False)
 
-    def to_binary(self) -> bytes:
+    def _pack_prefix(self) -> bytes:
         flags = MessageHeaderFlags.NONE
         flags |= MessageHeaderFlags.UADP_VERSION_BIT0
         if self.GroupHeader is not None:
@@ -765,19 +786,29 @@ class UadpNetworkMessage:
                 b.append(pack_uatype(VariantType.Variant, promoted))
         if self.SecurityHeader is not None:
             b.append(self.SecurityHeader.to_binary())
+        return b"".join(b)
+
+    def _pack_payload_bytes(self) -> bytes:
         if isinstance(self.Payload, UadpDiscoveryProbe):
-            b.append(self.Payload.to_binary())
-        elif isinstance(self.Payload, UadpDiscoveryAnnouncement):
-            b.append(Primitives.Byte.pack(self.Payload.AnnouncementType))
-            b.append(Primitives.UInt16.pack(self.Payload.SequenceNumber))
+            return self.Payload.to_binary()
+        if isinstance(self.Payload, UadpDiscoveryAnnouncement):
+            b = [
+                Primitives.Byte.pack(self.Payload.AnnouncementType),
+                Primitives.UInt16.pack(self.Payload.SequenceNumber),
+            ]
             if int(self.Payload.AnnouncementType) == UADP_ANNOUNCEMENT_TYPE_CONNECTION_CONFIG:
                 b.append(Primitives.Int32.pack(len(self.Payload.Connections)))
                 for conn in self.Payload.Connections:
                     b.append(struct_to_binary(conn))
-        elif isinstance(self.Payload, UadpChunk):
-            b.append(self.Payload.to_binary())
-        else:
-            b.append(_pack_payload(self.Payload, bool(self.DataSetPayloadHeader)))
+            return b"".join(b)
+        if isinstance(self.Payload, UadpChunk):
+            return self.Payload.to_binary()
+        return _pack_payload(self.Payload, bool(self.DataSetPayloadHeader))
+
+    def to_binary(self) -> bytes:
+        if self.Sealed:
+            return self.Sealed
+        b = [self._pack_prefix(), self._pack_payload_bytes()]
         if self.SecurityHeader is not None:
             if UadpSecurityFlags.SECURITY_FOOTER in self.SecurityHeader.SecurityFlags:
                 footer_size = self.SecurityHeader.SecurityFooterSize
@@ -789,7 +820,7 @@ class UadpNetworkMessage:
         return b"".join(b)
 
     @staticmethod
-    def from_binary(data: Buffer) -> UadpNetworkMessage:
+    def from_binary(data: Buffer, unprotect: UadpUnprotect | None = None) -> UadpNetworkMessage:
         msg = UadpNetworkMessage()
         flags, msg.Header = UadpHeader.from_binary(data)
         if MessageHeaderFlags.ACTION_HEADER in flags:
@@ -814,6 +845,10 @@ class UadpNetworkMessage:
         # precedes the Payload; the SecurityFooter and the Signature follow it.
         if MessageHeaderFlags.SECURITY_MODE in flags:
             msg.SecurityHeader = UadpSecurityHeader.from_binary(data)
+        if msg.SecurityHeader is not None and unprotect is not None:
+            # Verify and decrypt the secured region before any of its content
+            # is processed; raises UaError when verification fails.
+            data = unprotect(msg, data)
         message_type = (flags & MessageHeaderFlags.NETWORK_MESSAGE_TYPE_MASK) >> UADP_NETWORK_MESSAGE_TYPE_SHIFT
         if message_type == UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_PROBE:
             msg.Payload = UadpDiscoveryProbe.from_binary(data)
@@ -842,7 +877,9 @@ class UadpNetworkMessage:
             # to reference that configuration (via WriterGroupId/NetworkMessageNumber).
             # We do not support this yet, and assume count=1.
             msg.Payload = _unpack_payload(data, count)
-        if msg.SecurityHeader is not None:
+        if msg.SecurityHeader is not None and unprotect is None:
+            # With an unprotect hook the SecurityFooter and the Signature were
+            # already consumed and set while the secured region was verified.
             if UadpSecurityFlags.SECURITY_FOOTER in msg.SecurityHeader.SecurityFlags:
                 footer_size = msg.SecurityHeader.SecurityFooterSize
                 if footer_size is not None:

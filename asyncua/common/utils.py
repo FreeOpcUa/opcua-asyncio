@@ -90,6 +90,10 @@ class Buffer:
         self._size -= size
         self._cur_pos += size
 
+    def consumed(self) -> bytes:
+        """Return the bytes that have been read from this buffer so far."""
+        return bytes(self._data[: self._cur_pos])
+
     @property
     def cur_pos(self) -> int:
         return self._cur_pos

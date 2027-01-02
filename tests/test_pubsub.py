@@ -1118,6 +1118,42 @@ def test_security_footer_size_mismatch_is_rejected() -> None:
         msg.to_binary()
 
 
+def test_uadp_sealed_message_returns_prepared_bytes() -> None:
+    # A message sealed by the security engine is sent as the prepared wire
+    # bytes, bypassing the structural re-serialization.
+    msg = UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(2)), Sealed=b"\x01\x02\x03")
+    assert msg.to_binary() == b"\x01\x02\x03"
+
+
+def test_from_binary_unprotect_hook_replaces_secured_region() -> None:
+    # The unprotect hook runs after the SecurityHeader and before any payload
+    # is processed: it sees the full prefix via consumed() and the secured
+    # region (payload, footer and trailing signature) as the remainder.
+    prefix = (
+        bytes([0x81, 0x90, 0x04])  # UADP version 1, SecurityHeader and ExtendedFlags2, probe payload
+        + bytes([0x01])  # SecurityFlags: signed
+        + (7).to_bytes(4, "little")  # SecurityTokenId 7
+        + bytes([0x08])  # NonceLength
+        + bytes(range(1, 9))  # MessageNonce
+    )
+    encoded_payload = bytes([0x02 ^ 0x5A])  # fake "encrypted" probe payload
+    signature = b"\xaa" * 4
+    seen: list[tuple[bytes, bytes]] = []
+
+    def hook(msg: UadpNetworkMessage, data: Buffer) -> Buffer:
+        seen.append((data.consumed(), bytes(data)))
+        msg.Signature = bytes(data)[-len(signature) :]
+        return Buffer(bytes(b ^ 0x5A for b in bytes(data)[: -len(signature)]))
+
+    msg = UadpNetworkMessage.from_binary(Buffer(prefix + encoded_payload + signature), unprotect=hook)
+    assert seen == [(prefix, encoded_payload + signature)]
+    assert msg.Payload == UadpDiscoveryProbe(ProbeType=Byte(2))
+    assert msg.Signature == signature
+    assert msg.SecurityHeader is not None
+    assert msg.SecurityHeader.SecurityTokenId == UInt32(7)
+    assert msg.SecurityHeader.MessageNonce == bytes(range(1, 9))
+
+
 async def test_got_uadp_drops_messages_with_security_header(caplog: pytest.LogCaptureFixture) -> None:
     con = _udp_connection("Secured drop")
     group = ReaderGroup.new(name="ReaderGroup", enable=True)
