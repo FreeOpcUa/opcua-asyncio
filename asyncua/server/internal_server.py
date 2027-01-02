@@ -197,15 +197,18 @@ class InternalServer:
                 self.aspace.load_aspace_shelf(shelf_file)
                 return
         # import address space from code generated from xml
-        from .standard_address_space import standard_address_space
-
-        await asyncio.to_thread(standard_address_space.fill_address_space, self.node_mgt_service)
+        await asyncio.to_thread(self._fill_standard_address_space)
         # import address space directly from xml, this has performance impact so disabled
         # importer = xmlimporter.XmlImporter(self.node_mgt_service)
         # importer.import_xml("/path/to/python-asyncua/schemas/Opc.Ua.NodeSet2.xml", self)
         if shelf_file:
             # path was supplied, but file doesn't exist - create one for next start up
             await asyncio.to_thread(self.aspace.make_aspace_shelf, shelf_file)
+
+    def _fill_standard_address_space(self) -> None:
+        from .standard_address_space import standard_address_space
+
+        standard_address_space.fill_address_space(self.node_mgt_service)
 
     async def _address_space_fixes(self) -> None:
         """
