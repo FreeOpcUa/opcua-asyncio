@@ -5,7 +5,8 @@ import inspect
 import logging
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +31,9 @@ class SessionState(Enum):
     Created = 0
     Activated = 1
     Closed = 2
+
+
+_CLIENT_USER_ID_HISTORY_LIMIT = 10
 
 
 @dataclass(frozen=True)
@@ -66,6 +70,8 @@ class InternalSession(AbstractSession):
         self.nonce: bytes = b""
         self.client_application_uri: str | None = None
         self.user_identity: UserIdentity | None = None
+        self.client_user_id_of_session: str | None = None
+        self.client_user_id_history: list[str] = []
         self._browse_continuation_points = BrowseContinuationPoints()
         self.state = SessionState.Created
         self.session_id = ua.NodeId(self._counter)
@@ -73,6 +79,18 @@ class InternalSession(AbstractSession):
         self.auth_token = ua.NodeId(create_nonce(32), 0, ua.NodeIdType.ByteString)
         self.channel_security: ChannelSecurity | None = None
         self.channel_owner: object | None = None
+        self.session_name: str | None = None
+        self.client_description: ua.ApplicationDescription = ua.ApplicationDescription()
+        self.server_uri: str | None = None
+        self.endpoint_url: str | None = None
+        self.locale_ids: list[ua.LocaleId] = []
+        self.requested_session_timeout: float = 0.0
+        self.max_response_message_size: int = 0
+        self.connection_time: datetime = datetime.now(UTC)
+        self.last_contact: datetime = self.connection_time
+        self.diagnostics = ua.SessionDiagnosticsDataType()
+        self.service_counters: dict[str, ua.ServiceCounterDataType] = {}
+        self.unauthorized_request_count: int = 0
         self.logger.info("Created internal session %s", self.name)
         self.session_timeout: float = 0.0
         self._last_activity: float = time.monotonic()
@@ -80,6 +98,22 @@ class InternalSession(AbstractSession):
         if self.external:
             self.iserver.register_external_session(self)
             self.iserver.diagnostics.on_session_created(self)
+
+    def diagnostics_snapshot(self) -> ua.SessionDiagnosticsDataType:
+        self.diagnostics.SessionId = self.session_id
+        self.diagnostics.SessionName = self.session_name
+        self.diagnostics.ClientDescription = replace(self.client_description)
+        self.diagnostics.ServerUri = self.server_uri
+        self.diagnostics.EndpointUrl = self.endpoint_url
+        self.diagnostics.LocaleIds = list(self.locale_ids)
+        self.diagnostics.ActualSessionTimeout = self.requested_session_timeout
+        self.diagnostics.MaxResponseMessageSize = self.max_response_message_size
+        self.diagnostics.ClientConnectionTime = self.connection_time
+        self.diagnostics.ClientLastContactTime = self.last_contact
+        for field, counter in self.service_counters.items():
+            setattr(self.diagnostics, field, ua.ServiceCounterDataType(counter.TotalCount, counter.ErrorCount))
+        self.diagnostics.UnauthorizedRequestCount = self.unauthorized_request_count
+        return self.diagnostics
 
     def __str__(self) -> str:
         return (
@@ -112,6 +146,12 @@ class InternalSession(AbstractSession):
         result.MaxRequestMessageSize = 65536
         self.session_timeout = result.RevisedSessionTimeout / 1000
         self.client_application_uri = parameters.ClientDescription.ApplicationUri
+        self.session_name = parameters.SessionName
+        self.client_description = parameters.ClientDescription
+        self.server_uri = parameters.ServerUri
+        self.endpoint_url = parameters.EndpointUrl
+        self.requested_session_timeout = requested_timeout_ms
+        self.max_response_message_size = parameters.MaxResponseMessageSize
 
         if self.iserver.certificate_validator and parameters.ClientCertificate:
             await self.iserver.certificate_validator(
@@ -150,6 +190,8 @@ class InternalSession(AbstractSession):
 
     def touch(self) -> None:
         self._last_activity = time.monotonic()
+        if self.iserver.diagnostics.enabled:
+            self.last_contact = datetime.now(UTC)
 
     def _start_timeout_watchdog(self) -> None:
         if self.session_timeout <= 0:
@@ -184,6 +226,14 @@ class InternalSession(AbstractSession):
         signed_channel = security_mode in (ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt)
         if isinstance(id_token, ua.AnonymousIdentityToken) and signed_channel and self.client_application_uri:
             return ("Anonymous", self.client_application_uri)
+        return None
+
+    def _authenticated_user_name(self) -> str | None:
+        if self.user is not None and self.user.name:
+            return self.user.name
+        identity = self.user_identity
+        if identity is not None and identity[0] == "UserName" and isinstance(identity[1], str):
+            return identity[1]
         return None
 
     async def activate_session(
@@ -237,6 +287,14 @@ class InternalSession(AbstractSession):
                 raise ServiceError(ua.StatusCodes.BadIdentityTokenRejected)
             self.user = user
         self.user_identity = self._identify_user(id_token, security_mode)
+        user_name = self._authenticated_user_name()
+        if user_name is not None:
+            if first_activation and self.client_user_id_of_session is None:
+                self.client_user_id_of_session = user_name
+            if not self.client_user_id_history or self.client_user_id_history[-1] != user_name:
+                self.client_user_id_history.append(user_name)
+                del self.client_user_id_history[:-_CLIENT_USER_ID_HISTORY_LIMIT]
+        self.locale_ids = list(parameters.LocaleIds)
         self.subscription_service.set_user_identity(self.session_id, self.user_identity)
         self.nonce = create_nonce(32)
         result.ServerNonce = self.nonce

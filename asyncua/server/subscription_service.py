@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from asyncua.common.events import Event
 
     from .internal_server import InternalServer
+    from .internal_session import InternalSession
 
 
 class SubscriptionService:
@@ -75,6 +76,7 @@ class SubscriptionService:
             items_deleted_callback=functools.partial(
                 self._dispatch_items_deleted, is_external=request_callback is not None
             ),
+            priority=params.Priority,
         )
         await internal_sub.start()
         self.subscriptions[result.SubscriptionId] = internal_sub
@@ -128,6 +130,7 @@ class SubscriptionService:
         self.logger.info("modify subscription")
         result = ua.ModifySubscriptionResult()
         sub = self._get_owned_subscription(params.SubscriptionId, session_id)
+        sub.modify_count += 1
         sub.max_notifications_per_publish = params.MaxNotificationsPerPublish
         if params.RequestedPublishingInterval > 0 and sub.data.RevisedPublishingInterval > 0:
             sub.data.RevisedPublishingInterval = params.RequestedPublishingInterval
@@ -165,13 +168,17 @@ class SubscriptionService:
         if not self.has_subscriptions(session_id):
             raise utils.ServiceError(ua.StatusCodes.BadNoSubscription)
         results: list[ua.StatusCode] = []
+        subscriptions_taken: set[int] = set()
         for ack in acks:
             sub = self._find_owned_subscription(ack.SubscriptionId, session_id)
             if sub is None:
                 results.append(ua.StatusCode(ua.StatusCodes.BadSubscriptionIdInvalid))
             else:
                 sub.publish([ack.SequenceNumber])
+                subscriptions_taken.add(sub.data.SubscriptionId)
                 results.append(ua.StatusCode())
+        for subscription_id in subscriptions_taken:
+            self.subscriptions[subscription_id].publish_request_count += 1
         return len(self.subscriptions), results
 
     async def create_monitored_items(
@@ -202,6 +209,10 @@ class SubscriptionService:
                 results.append(ua.StatusCode(ua.StatusCodes.BadSubscriptionIdInvalid))
             else:
                 await sub.set_publishing_mode(params.PublishingEnabled)
+                if params.PublishingEnabled:
+                    sub.enable_count += 1
+                else:
+                    sub.disable_count += 1
                 results.append(ua.StatusCode())
         return results
 
@@ -228,6 +239,11 @@ class SubscriptionService:
             if sub.session_id == session_id:
                 sub.user_identity = user_identity
 
+    def _get_session(self, session_id: ua.NodeId) -> InternalSession | None:
+        if self.iserver is None:
+            return None
+        return self.iserver.diagnostics.get_session(session_id)
+
     async def transfer_subscriptions(
         self,
         params: ua.TransferSubscriptionsParameters,
@@ -249,10 +265,23 @@ class SubscriptionService:
                 result.StatusCode = ua.StatusCode(ua.StatusCodes.BadUserAccessDenied)
                 results.append(result)
                 continue
+            previous_session_id = sub.session_id
             sub.session_id = session_id
             sub.user_identity = user_identity
             sub.pub_result_callback = callback
             sub.pub_request_callback = request_callback
+            sub.transfer_request_count += 1
+            if previous_session_id != session_id:
+                old_session = self._get_session(previous_session_id)
+                new_session = self._get_session(session_id)
+                if (
+                    old_session is not None
+                    and new_session is not None
+                    and old_session.client_application_uri == new_session.client_application_uri
+                ):
+                    sub.transferred_to_same_client_count += 1
+                else:
+                    sub.transferred_to_alt_client_count += 1
             result.AvailableSequenceNumbers = sorted(sub._not_acknowledged_results.keys())
             results.append(result)
         return results

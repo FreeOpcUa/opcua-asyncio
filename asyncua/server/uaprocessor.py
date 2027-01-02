@@ -253,7 +253,7 @@ class UaProcessor:
         requesthdr = struct_from_binary(ua.RequestHeader, body)
         _logger.debug("process_message %r %r", typeid, requesthdr)
         try:
-            return await self._process_message(typeid, requesthdr, seqhdr, body)
+            result = await self._process_message(typeid, requesthdr, seqhdr, body)
         except ua.uaerrors.BadUserAccessDenied:
             user: User | str
             if self.session:
@@ -261,14 +261,17 @@ class UaProcessor:
             else:
                 user = "Someone"
             _logger.warning("%s attempted to do something they are not permitted to do", user)
-            self.iserver.diagnostics.on_request_rejected(ua.StatusCode(ua.StatusCodes.BadUserAccessDenied), typeid)
+            code = ua.StatusCode(ua.StatusCodes.BadUserAccessDenied)
+            self.iserver.diagnostics.on_request_rejected(code, typeid)
+            self.iserver.diagnostics.on_request_processed(self.session, typeid, code)
             response = ua.ServiceFault()
-            response.ResponseHeader.ServiceResult = ua.StatusCode(ua.StatusCodes.BadUserAccessDenied)
+            response.ResponseHeader.ServiceResult = code
             self.send_response(requesthdr.RequestHandle, seqhdr, response)
             return True
         except (ServiceError, ua.UaStatusCodeError) as e:
             status = ua.StatusCode(e.code)
             self.iserver.diagnostics.on_request_rejected(status, typeid)
+            self.iserver.diagnostics.on_request_processed(self.session, typeid, status)
             response = ua.ServiceFault()
             response.ResponseHeader.ServiceResult = status
             _logger.error("sending service fault response: %s (%s)", status.doc, status.name)
@@ -281,11 +284,15 @@ class UaProcessor:
                 if isinstance(e, InvalidSignature)
                 else ua.StatusCodes.BadInternalError
             )
-            self.iserver.diagnostics.on_request_rejected(ua.StatusCode(classification), typeid)
+            code = ua.StatusCode(classification)
+            self.iserver.diagnostics.on_request_rejected(code, typeid)
+            self.iserver.diagnostics.on_request_processed(self.session, typeid, code)
             response = ua.ServiceFault()
             response.ResponseHeader.ServiceResult = ua.StatusCode(ua.StatusCodes.BadInternalError)
             self.send_response(requesthdr.RequestHandle, seqhdr, response)
             return True
+        self.iserver.diagnostics.on_request_processed(self.session, typeid, None)
+        return result
 
     async def _process_message(
         self, typeid: ua.NodeId, requesthdr: ua.RequestHeader, seqhdr: ua.SequenceHeader, body: Buffer
