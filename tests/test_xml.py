@@ -1690,6 +1690,85 @@ async def test_xml_import_method_ignores_variable_attributes(opc):
     await opc.opc.delete_nodes(nodes)
 
 
+@pytest.mark.parametrize(
+    ("attributes", "access_level", "user_access_level"),
+    [
+        ("", 1, 1),
+        ('AccessLevel="3"', 3, 3),
+        ('AccessLevel="3" UserAccessLevel="1"', 3, 1),
+        ('AccessLevel="3" UserAccessLevel="0"', 3, 0),
+        ('AccessLevel="3" UserAccessLevel="3"', 3, 3),
+    ],
+)
+async def test_xml_import_access_levels(opc, attributes: str, access_level: int, user_access_level: int) -> None:
+    xml = f"""
+    <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <NamespaceUris>
+        <Uri>http://examples.freeopcua.github.io/access_levels</Uri>
+      </NamespaceUris>
+      <UAVariable NodeId="ns=1;i=7101" BrowseName="1:Level" ParentNodeId="i=85" DataType="i=11" {attributes}>
+        <DisplayName>Level</DisplayName>
+        <References>
+          <Reference ReferenceType="i=47" IsForward="false">i=85</Reference>
+          <Reference ReferenceType="i=40">i=63</Reference>
+        </References>
+      </UAVariable>
+    </UANodeSet>
+    """
+    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml_string(xml)]
+    try:
+        assert (await nodes[0].read_attribute(ua.AttributeIds.AccessLevel)).to_python() == access_level
+        assert (await nodes[0].read_attribute(ua.AttributeIds.UserAccessLevel)).to_python() == user_access_level
+    finally:
+        await opc.opc.delete_nodes(nodes)
+
+
+async def test_user_can_write_imported_variable_with_write_access(server, client) -> None:
+    xml = """
+    <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <NamespaceUris>
+        <Uri>http://examples.freeopcua.github.io/user_write_access</Uri>
+      </NamespaceUris>
+      <UAVariable NodeId="ns=1;i=7102" BrowseName="1:Level" ParentNodeId="i=85" DataType="i=11" AccessLevel="3">
+        <DisplayName>Level</DisplayName>
+        <References>
+          <Reference ReferenceType="i=47" IsForward="false">i=85</Reference>
+          <Reference ReferenceType="i=40">i=63</Reference>
+        </References>
+      </UAVariable>
+    </UANodeSet>
+    """
+    nodeids = await server.import_xml_string(xml)
+    try:
+        node = client.get_node(nodeids[0])
+        await node.write_value(2.5, ua.VariantType.Double)
+        assert await node.read_value() == 2.5
+    finally:
+        await server.delete_nodes([server.get_node(nodeid) for nodeid in nodeids])
+
+
+@pytest.mark.parametrize(("access_level", "user_access_level"), [(1, 1), (3, 3), (3, 1), (3, 0), (1, 0)])
+async def test_xml_export_does_not_keep_user_restrictions(
+    opc, tmp_path, access_level: int, user_access_level: int
+) -> None:
+    """UserAccessLevel depends on the user, so a NodeSet only carries the AccessLevel (OPC 10000-6 F.8)."""
+    idx = await opc.opc.register_namespace("http://examples.freeopcua.github.io/export_access_levels")
+    node = await opc.opc.nodes.objects.add_variable(idx, "access_levels", 1.0)
+    levels = {ua.AttributeIds.AccessLevel: access_level, ua.AttributeIds.UserAccessLevel: user_access_level}
+    for attribute, level in levels.items():
+        await node.write_attribute(attribute, ua.DataValue(ua.Variant(level, ua.VariantType.Byte)))
+    path = tmp_path / "access_levels.xml"
+    await opc.opc.export_xml([node], str(path))
+    await opc.opc.delete_nodes([node])
+
+    nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml(path)]
+    try:
+        for attribute in levels:
+            assert (await nodes[0].read_attribute(attribute)).to_python() == access_level
+    finally:
+        await opc.opc.delete_nodes(nodes)
+
+
 async def test_xml_exporter_build_etree_chunked_on_server(server):
     exporter = XmlExporter(server)
     nodes = [server.nodes.objects, server.nodes.server, server.nodes.types]
