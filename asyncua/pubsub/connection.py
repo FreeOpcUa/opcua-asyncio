@@ -776,6 +776,14 @@ class PubSubConnection(PubSubInformationModel):
         if isinstance(msg.Payload, UadpDiscoveryProbe):
             self._handle_discovery_probe(msg.Payload)
             return
+        if msg.SecurityHeader is not None:
+            # Part 14 §7.2.4.4.3.2: a Subscriber shall verify the signature
+            # before processing the payload and shall drop the NetworkMessage
+            # if verification fails. Verification and decryption arrive with
+            # UADP message security support; until then drop secured messages
+            # instead of processing an unverified payload (Part 14 §7.2.4.3).
+            logger.warning("Dropping UADP message with SecurityHeader: message security is not supported yet")
+            return
         for r in self._reader_groups:
             try:
                 await r.handle_msg(msg)

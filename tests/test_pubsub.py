@@ -36,6 +36,8 @@ from asyncua.pubsub.uadp import (
     UadpGroupHeader,
     UadpHeader,
     UadpNetworkMessage,
+    UadpSecurityFlags,
+    UadpSecurityHeader,
 )
 from asyncua.pubsub.udp import OpcUdp, UdpSettings
 from asyncua.pubsub.writer import DataSetWriter, WriterGroup
@@ -990,11 +992,151 @@ def test_reserved_network_message_type_is_rejected() -> None:
         UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0x0C])))
 
 
-def test_security_header_is_rejected() -> None:
-    # Part 14 Table 154: ExtendedFlags1 bit 4 enables a SecurityHeader,
-    # which asyncua does not support; the message must be skipped.
+def test_security_header_truncated_is_rejected() -> None:
+    # Part 14 Table 154: the SecurityHeader needs SecurityFlags,
+    # SecurityTokenId, NonceLength and MessageNonce; a truncated
+    # header must skip the message.
     with pytest.raises(UaError):
         UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x10, 0x00])))
+
+
+def test_security_header_signing_wire_format() -> None:
+    # Part 14 A.2.1.5 Table A.3: signing layout with ExtendedFlags1 bit 4,
+    # SecurityFlags bit 0, an 8-byte MessageNonce and no SecurityFooter.
+    wire = (
+        bytes([0x81, 0x90, 0x04])  # UADP version 1, SecurityHeader and ExtendedFlags2, probe payload
+        + bytes([0x01])  # SecurityFlags: signed
+        + (7).to_bytes(4, "little")  # SecurityTokenId 7
+        + bytes([0x08])  # NonceLength
+        + bytes(range(1, 9))  # MessageNonce
+        + bytes([0x02])  # Discovery Probe ProbeType
+    )
+    msg = UadpNetworkMessage.from_binary(Buffer(wire))
+    assert msg.SecurityHeader == UadpSecurityHeader(
+        SecurityFlags=UadpSecurityFlags.SIGNED,
+        SecurityTokenId=UInt32(7),
+        NonceLength=Byte(8),
+        MessageNonce=bytes(range(1, 9)),
+    )
+    assert msg.Payload == UadpDiscoveryProbe(ProbeType=Byte(2))
+
+
+def test_security_header_signing_and_encryption_wire_format() -> None:
+    # Part 14 A.2.1.6 Table A.4: signing and encryption layout with the
+    # same 8-byte MessageNonce as the signing layout.
+    wire = (
+        bytes([0x81, 0x90, 0x04])  # UADP version 1, SecurityHeader and ExtendedFlags2, probe payload
+        + bytes([0x03])  # SecurityFlags: signed and encrypted
+        + (7).to_bytes(4, "little")  # SecurityTokenId 7
+        + bytes([0x08])  # NonceLength
+        + bytes(range(1, 9))  # MessageNonce
+        + bytes([0x02])  # Discovery Probe ProbeType
+    )
+    msg = UadpNetworkMessage.from_binary(Buffer(wire))
+    assert msg.SecurityHeader is not None
+    assert msg.SecurityHeader.SecurityFlags == (UadpSecurityFlags.SIGNED | UadpSecurityFlags.ENCRYPTED)
+    assert msg.SecurityHeader.SecurityTokenId == UInt32(7)
+    assert msg.SecurityHeader.MessageNonce == bytes(range(1, 9))
+    assert msg.Payload == UadpDiscoveryProbe(ProbeType=Byte(2))
+
+
+def test_security_flags_encrypted_without_signature_is_rejected() -> None:
+    # Part 14 Table 154: bit 0 of SecurityFlags shall be true if bit 1 is true.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x10, 0x02])))
+
+
+def test_security_flags_reserved_bits_are_rejected() -> None:
+    # Part 14 Table 154: bit range 4-7 of SecurityFlags is reserved.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x10, 0x10])))
+
+
+def test_encrypted_security_header_without_nonce_is_rejected() -> None:
+    # The MessageNonce initializes the encryption counter, an encrypted
+    # NetworkMessage without it cannot be decrypted.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x10, 0x03, 0x01, 0x00, 0x00, 0x00, 0x00])))
+
+
+def test_security_header_roundtrip() -> None:
+    header = UadpSecurityHeader(
+        SecurityFlags=UadpSecurityFlags.SIGNED | UadpSecurityFlags.ENCRYPTED,
+        SecurityTokenId=UInt32(7),
+        NonceLength=Byte(8),
+        MessageNonce=bytes(range(1, 9)),
+    )
+    msg = UadpNetworkMessage(
+        Payload=UadpDiscoveryProbe(ProbeType=Byte(2)),
+        SecurityHeader=header,
+        Signature=b"\xaa" * 32,
+    )
+    decoded = UadpNetworkMessage.from_binary(Buffer(msg.to_binary()))
+    assert decoded.SecurityHeader == header
+    assert decoded.Signature == b"\xaa" * 32
+    assert decoded.Payload == msg.Payload
+
+
+def test_security_header_with_footer_roundtrip() -> None:
+    header = UadpSecurityHeader(
+        SecurityFlags=UadpSecurityFlags.SIGNED | UadpSecurityFlags.SECURITY_FOOTER,
+        SecurityTokenId=UInt32(1),
+        SecurityFooterSize=UInt16(2),
+    )
+    msg = UadpNetworkMessage(
+        Payload=UadpDiscoveryProbe(ProbeType=Byte(2)),
+        SecurityHeader=header,
+        SecurityFooter=b"\x01\x02",
+        Signature=b"\xaa" * 4,
+    )
+    decoded = UadpNetworkMessage.from_binary(Buffer(msg.to_binary()))
+    assert decoded.SecurityHeader == header
+    assert decoded.SecurityFooter == b"\x01\x02"
+    assert decoded.Signature == b"\xaa" * 4
+    assert decoded.Payload == msg.Payload
+
+
+def test_security_nonce_length_mismatch_is_rejected() -> None:
+    header = UadpSecurityHeader(SecurityFlags=UadpSecurityFlags.SIGNED, NonceLength=Byte(8))
+    msg = UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(2)), SecurityHeader=header)
+    with pytest.raises(UaError):
+        msg.to_binary()
+
+
+def test_security_footer_size_mismatch_is_rejected() -> None:
+    header = UadpSecurityHeader(
+        SecurityFlags=UadpSecurityFlags.SIGNED | UadpSecurityFlags.SECURITY_FOOTER,
+        SecurityFooterSize=UInt16(3),
+    )
+    msg = UadpNetworkMessage(
+        Payload=UadpDiscoveryProbe(ProbeType=Byte(2)),
+        SecurityHeader=header,
+        SecurityFooter=b"\x01\x02",
+        Signature=b"\xaa",
+    )
+    with pytest.raises(UaError):
+        msg.to_binary()
+
+
+async def test_got_uadp_drops_messages_with_security_header(caplog: pytest.LogCaptureFixture) -> None:
+    con = _udp_connection("Secured drop")
+    group = ReaderGroup.new(name="ReaderGroup", enable=True)
+    await con.add_reader_group(group)
+    secured = UadpNetworkMessage(
+        SecurityHeader=UadpSecurityHeader(
+            SecurityFlags=UadpSecurityFlags.SIGNED,
+            SecurityTokenId=UInt32(1),
+            NonceLength=Byte(8),
+            MessageNonce=bytes(8),
+        )
+    )
+    with caplog.at_level(logging.WARNING):
+        with patch.object(ReaderGroup, "handle_msg") as handle_msg:
+            await con.got_uadp(secured)
+            handle_msg.assert_not_called()
+            await con.got_uadp(UadpNetworkMessage())
+            handle_msg.assert_called_once()
+    assert "SecurityHeader" in caplog.text
 
 
 def test_action_header_is_rejected() -> None:
