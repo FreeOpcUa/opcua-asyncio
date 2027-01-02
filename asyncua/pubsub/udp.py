@@ -29,7 +29,7 @@ from ..ua.uatypes import (
     VariantType,
 )
 from .connection import PubSubReceiver
-from .uadp import UadpNetworkMessage
+from .uadp import UadpNetworkMessage, UadpUnprotect
 
 logger = logging.getLogger(__name__)
 
@@ -264,15 +264,23 @@ class OpcUdp(asyncio.DatagramProtocol):
         self.cfg = cfg
         self.receiver = receiver
         self.publisher_id = _publisher_id_value(publisher_id)
+        self._unprotect: UadpUnprotect | None = None
 
     def connection_made(self, transport: asyncio.DatagramTransport) -> None:  # type: ignore[override]
         self.transport = transport
+
+    def set_unprotect(self, unprotect: UadpUnprotect) -> None:
+        """
+        Sets the hook that verifies and decrypts secured UADP messages before
+        their payload is processed (Part 14 §7.2.4.4.3.2).
+        """
+        self._unprotect = unprotect
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
         try:
             logger.debug("Received Datagram from %s - %s", addr, data)
             buffer = Buffer(data)
-            msg = UadpNetworkMessage.from_binary(buffer)
+            msg = UadpNetworkMessage.from_binary(buffer, unprotect=self._unprotect)
             logger.debug(msg)
             if self.receiver is not None:
                 # FIXME: cor should be used

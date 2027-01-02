@@ -74,6 +74,7 @@ from .json_message import (
     mask_for_encoding,
 )
 from .protocols import IPubSub, JsonPubSubSender, PubSubSender, UadpPubSubSender
+from .security import UadpKeyExpiredError, UadpKeyNotAvailableError, UadpMessageProtector
 from .uadp import (
     DeltaDataValue,
     DeltaVariant,
@@ -620,6 +621,7 @@ class WriterGroup(PubSubInformationModel):
         self._status = PubSubState.Disabled
         self._ps: IPubSub | None = None
         self._sequence_number = 0  # UInt16
+        self._security_protector: UadpMessageProtector | None = None
 
     @classmethod
     def new_uadp(
@@ -852,6 +854,9 @@ class WriterGroup(PubSubInformationModel):
                 msg.PromotedFields = entries[-1][0].generate_promoted_fields()
             msg_no += 1  # NOTE: There is no need to split unless payload size > 65535
             msgs.append(msg)
+        if self._security_protector is not None:
+            for msg in msgs:
+                self._security_protector.seal(msg)
         sender.send_uadp(msgs)
 
     async def _generate_json(
@@ -965,7 +970,12 @@ class WriterGroup(PubSubInformationModel):
     async def run(self, sender: PubSubSender, ps: IPubSub) -> None:
         try:
             logging.info("WriterGroup %s running with %s ms", self._cfg.Name, self._cfg.PublishingInterval)
-            await self._set_state(PubSubState.Operational)
+            if self._security_protector is not None and not self._security_protector.keys_available():
+                # Part 14 §5.4.5.3: without key material the group stays
+                # PreOperational until the key pull installs keys.
+                await self._set_state(PubSubState.PreOperational)
+            else:
+                await self._set_state(PubSubState.Operational)
             msg_cfg = self.get_msg_cfg()
             versions: dict[int, tuple[int, int]] = {}
             failed = False
@@ -978,23 +988,39 @@ class WriterGroup(PubSubInformationModel):
                     continue
                 if await self.get_state() == PubSubState.Disabled:
                     await self._set_state(PubSubState.Operational)
+                if self._security_protector is not None and not self._security_protector.keys_available():
+                    # Part 14 §5.4.5.3: nothing to seal with yet; the key pull
+                    # session retries in the background.
+                    if await self.get_state() != PubSubState.PreOperational:
+                        await self._set_state(PubSubState.PreOperational)
+                    await asyncio.sleep(self._cfg.PublishingInterval / 1000)
+                    continue
                 try:
                     if isinstance(msg_cfg, JsonWriterGroupMessageDataType):
                         await self._generate_json(cast(JsonPubSubSender, sender), ps, versions)
                     else:
                         await self._generate_uadp(cast(UadpPubSubSender, sender), ps)
-                except Exception:
+                except Exception as ex:
                     if not failed:
                         logging.exception("WriterGroup %s failed to publish", self._cfg.Name)
                     failed = True
                     consecutive_failures += 1
-                    await self._set_state(PubSubState.Error)
+                    if isinstance(ex, UadpKeyExpiredError):
+                        # Part 14 §5.4.5.3: without up-to-date key material
+                        # the affected component changes to Error.
+                        await self._set_state(PubSubState.Error)
+                    elif isinstance(ex, UadpKeyNotAvailableError):
+                        # Part 14 §5.4.5.3: without any key material the
+                        # affected component stays PreOperational.
+                        await self._set_state(PubSubState.PreOperational)
+                    else:
+                        await self._set_state(PubSubState.Error)
                 else:
                     if failed:
                         logging.info("WriterGroup %s recovered", self._cfg.Name)
                     failed = False
                     consecutive_failures = 0
-                    if await self.get_state() == PubSubState.Error:
+                    if await self.get_state() in (PubSubState.Error, PubSubState.PreOperational):
                         await self._set_state(PubSubState.Operational)
                 delay = self._cfg.PublishingInterval / 1000
                 if consecutive_failures:

@@ -5,18 +5,39 @@ import socket
 import struct
 import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 from unittest.mock import Mock, patch
 
 import pytest
 
 from asyncua import pubsub, ua
+from asyncua.client.client import Client
+from asyncua.client.ua_client import UaClientState
 from asyncua.common.node import Node
 from asyncua.common.utils import Buffer
+from asyncua.crypto.uacrypto import aes_ctr_crypt, hmac_sha256
 from asyncua.pubsub.connection import PubSubConnection
 from asyncua.pubsub.dataset import DataSetMeta, PublishedDataSet
+from asyncua.pubsub.key_service import (
+    DEFAULT_SKS_SECURITY_POLICY_URI,
+    UadpKeyPullResult,
+    UadpKeyPullSession,
+    UadpKeyServiceClient,
+    UadpKeyServiceCredentials,
+    UadpKeyServiceError,
+    parse_get_security_keys,
+    validate_security_key_services,
+)
 from asyncua.pubsub.reader import DataSetReader, ReaderGroup
+from asyncua.pubsub.security import (
+    SECURITY_POLICY_PUBSUB_AES128_CTR,
+    UadpKeyStore,
+    UadpMessageProtector,
+    UadpSecurityContext,
+    UadpSecurityKey,
+)
 from asyncua.pubsub.uadp import (
     DeltaVariant,
     MessageDataSetFlags,
@@ -36,6 +57,8 @@ from asyncua.pubsub.uadp import (
     UadpGroupHeader,
     UadpHeader,
     UadpNetworkMessage,
+    UadpSecurityFlags,
+    UadpSecurityHeader,
 )
 from asyncua.pubsub.udp import OpcUdp, UdpSettings
 from asyncua.pubsub.writer import DataSetWriter, WriterGroup
@@ -990,11 +1013,331 @@ def test_reserved_network_message_type_is_rejected() -> None:
         UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x80, 0x0C])))
 
 
-def test_security_header_is_rejected() -> None:
-    # Part 14 Table 154: ExtendedFlags1 bit 4 enables a SecurityHeader,
-    # which asyncua does not support; the message must be skipped.
+def test_security_header_truncated_is_rejected() -> None:
+    # Part 14 Table 154: the SecurityHeader needs SecurityFlags,
+    # SecurityTokenId, NonceLength and MessageNonce; a truncated
+    # header must skip the message.
     with pytest.raises(UaError):
         UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x10, 0x00])))
+
+
+def test_security_header_signing_wire_format() -> None:
+    # Part 14 A.2.1.5 Table A.3: signing layout with ExtendedFlags1 bit 4,
+    # SecurityFlags bit 0, an 8-byte MessageNonce and no SecurityFooter. A
+    # secured NetworkMessage is only parsed through a verifying hook (Part 14
+    # 7.2.4.4.3.2), so the hand-built wire carries a valid signature over the
+    # prefix and the cleartext payload.
+    store = UadpKeyStore()
+    key = _uadp_security_key(7)
+    store.add_key("grp", key)
+    prefix = (
+        bytes([0x81, 0x90, 0x04])  # UADP version 1, SecurityHeader and ExtendedFlags2
+        + bytes([0x01])  # SecurityFlags: signed
+        + (7).to_bytes(4, "little")  # SecurityTokenId 7
+        + bytes([0x08])  # NonceLength
+        + bytes(range(1, 9))  # MessageNonce
+    )
+    payload = bytes([0x02])  # Discovery Probe ProbeType
+    wire = prefix + payload + hmac_sha256(key.SigningKey, prefix + payload)
+    msg = UadpNetworkMessage.from_binary(Buffer(wire), unprotect=UadpSecurityContext(store).unprotect)
+    assert msg.SecurityHeader == UadpSecurityHeader(
+        SecurityFlags=UadpSecurityFlags.SIGNED,
+        SecurityTokenId=UInt32(7),
+        NonceLength=Byte(8),
+        MessageNonce=bytes(range(1, 9)),
+    )
+    assert msg.Payload == UadpDiscoveryProbe(ProbeType=Byte(2))
+
+
+def test_security_header_signing_and_encryption_wire_format() -> None:
+    # Part 14 A.2.1.6 Table A.4: signing and encryption layout with the
+    # same 8-byte MessageNonce as the signing layout. The payload is
+    # AES-CTR encrypted with the Table 157 counter block (KeyNonce +
+    # MessageNonce + BlockCounter 1, big endian) and the signature covers
+    # the prefix and the ciphertext.
+    store = UadpKeyStore()
+    key = _uadp_security_key(7)
+    store.add_key("grp", key)
+    message_nonce = bytes(range(1, 9))
+    prefix = (
+        bytes([0x81, 0x90, 0x04])  # UADP version 1, SecurityHeader and ExtendedFlags2
+        + bytes([0x03])  # SecurityFlags: signed and encrypted
+        + (7).to_bytes(4, "little")  # SecurityTokenId 7
+        + bytes([0x08])  # NonceLength
+        + message_nonce
+    )
+    counter_block = key.KeyNonce + message_nonce + (1).to_bytes(4, "big")
+    ciphertext = aes_ctr_crypt(key.EncryptingKey, counter_block, bytes([0x02]))
+    wire = prefix + ciphertext + hmac_sha256(key.SigningKey, prefix + ciphertext)
+    msg = UadpNetworkMessage.from_binary(Buffer(wire), unprotect=UadpSecurityContext(store).unprotect)
+    assert msg.SecurityHeader is not None
+    assert msg.SecurityHeader.SecurityFlags == (UadpSecurityFlags.SIGNED | UadpSecurityFlags.ENCRYPTED)
+    assert msg.SecurityHeader.SecurityTokenId == UInt32(7)
+    assert msg.SecurityHeader.MessageNonce == message_nonce
+    assert msg.Payload == UadpDiscoveryProbe(ProbeType=Byte(2))
+
+
+def test_security_flags_encrypted_without_signature_is_rejected() -> None:
+    # Part 14 Table 154: bit 0 of SecurityFlags shall be true if bit 1 is true.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x10, 0x02])))
+
+
+def test_security_flags_reserved_bits_are_rejected() -> None:
+    # Part 14 Table 154: bit range 4-7 of SecurityFlags is reserved.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x10, 0x10])))
+
+
+def test_encrypted_security_header_without_nonce_is_rejected() -> None:
+    # The MessageNonce initializes the encryption counter, an encrypted
+    # NetworkMessage without it cannot be decrypted.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes([0x81, 0x10, 0x03, 0x01, 0x00, 0x00, 0x00, 0x00])))
+
+
+def test_secured_message_is_rejected_without_unprotect_hook() -> None:
+    header = UadpSecurityHeader(
+        SecurityFlags=UadpSecurityFlags.SIGNED | UadpSecurityFlags.ENCRYPTED,
+        SecurityTokenId=UInt32(7),
+        NonceLength=Byte(8),
+        MessageNonce=bytes(range(1, 9)),
+    )
+    msg = UadpNetworkMessage(
+        Payload=UadpDiscoveryProbe(ProbeType=Byte(2)),
+        SecurityHeader=header,
+        Signature=b"\xaa" * 32,
+    )
+    # Part 14 7.2.4.4.3.2: a Subscriber shall verify the signature before
+    # processing the payload, so a secured NetworkMessage cannot be parsed
+    # without a verifying hook; the verified roundtrip is covered by the
+    # engine tests.
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(msg.to_binary()))
+
+
+def test_security_header_with_footer_roundtrip() -> None:
+    store = UadpKeyStore()
+    key = _uadp_security_key(1)
+    store.add_key("grp", key)
+    header = UadpSecurityHeader(
+        SecurityFlags=UadpSecurityFlags.SIGNED | UadpSecurityFlags.SECURITY_FOOTER,
+        SecurityTokenId=UInt32(1),
+        SecurityFooterSize=UInt16(2),
+    )
+    msg = UadpNetworkMessage(
+        Payload=UadpDiscoveryProbe(ProbeType=Byte(2)),
+        SecurityHeader=header,
+        SecurityFooter=b"\x01\x02",
+    )
+    # The SecurityFooter is inside the signed region (Part 14 7.2.4.4.3.2);
+    # to_binary emits it before the Signature and the verifying hook splits
+    # it from the decrypted payload.
+    prefix = msg._pack_prefix()
+    region = msg._pack_payload_bytes() + msg.SecurityFooter
+    msg.Signature = hmac_sha256(key.SigningKey, prefix + region)
+    decoded = UadpNetworkMessage.from_binary(Buffer(msg.to_binary()), unprotect=UadpSecurityContext(store).unprotect)
+    assert decoded.SecurityHeader == header
+    assert decoded.SecurityFooter == b"\x01\x02"
+    assert decoded.Signature == msg.Signature
+    assert decoded.Payload == msg.Payload
+
+
+def test_security_nonce_length_mismatch_is_rejected() -> None:
+    header = UadpSecurityHeader(SecurityFlags=UadpSecurityFlags.SIGNED, NonceLength=Byte(8))
+    msg = UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(2)), SecurityHeader=header)
+    with pytest.raises(UaError):
+        msg.to_binary()
+
+
+def test_security_footer_size_mismatch_is_rejected() -> None:
+    header = UadpSecurityHeader(
+        SecurityFlags=UadpSecurityFlags.SIGNED | UadpSecurityFlags.SECURITY_FOOTER,
+        SecurityFooterSize=UInt16(3),
+    )
+    msg = UadpNetworkMessage(
+        Payload=UadpDiscoveryProbe(ProbeType=Byte(2)),
+        SecurityHeader=header,
+        SecurityFooter=b"\x01\x02",
+        Signature=b"\xaa",
+    )
+    with pytest.raises(UaError):
+        msg.to_binary()
+
+
+def test_uadp_sealed_message_returns_prepared_bytes() -> None:
+    # A message sealed by the security engine is sent as the prepared wire
+    # bytes, bypassing the structural re-serialization.
+    msg = UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(2)), Sealed=b"\x01\x02\x03")
+    assert msg.to_binary() == b"\x01\x02\x03"
+
+
+def test_from_binary_unprotect_hook_replaces_secured_region() -> None:
+    # The unprotect hook runs after the SecurityHeader and before any payload
+    # is processed: it sees the full prefix via consumed() and the secured
+    # region (payload, footer and trailing signature) as the remainder.
+    prefix = (
+        bytes([0x81, 0x90, 0x04])  # UADP version 1, SecurityHeader and ExtendedFlags2, probe payload
+        + bytes([0x01])  # SecurityFlags: signed
+        + (7).to_bytes(4, "little")  # SecurityTokenId 7
+        + bytes([0x08])  # NonceLength
+        + bytes(range(1, 9))  # MessageNonce
+    )
+    encoded_payload = bytes([0x02 ^ 0x5A])  # fake "encrypted" probe payload
+    signature = b"\xaa" * 4
+    seen: list[tuple[bytes, bytes]] = []
+
+    def hook(msg: UadpNetworkMessage, data: Buffer) -> Buffer:
+        seen.append((data.consumed(), bytes(data)))
+        msg.Signature = bytes(data)[-len(signature) :]
+        return Buffer(bytes(b ^ 0x5A for b in bytes(data)[: -len(signature)]))
+
+    msg = UadpNetworkMessage.from_binary(Buffer(prefix + encoded_payload + signature), unprotect=hook)
+    assert seen == [(prefix, encoded_payload + signature)]
+    assert msg.Payload == UadpDiscoveryProbe(ProbeType=Byte(2))
+    assert msg.Signature == signature
+    assert msg.SecurityHeader is not None
+    assert msg.SecurityHeader.SecurityTokenId == UInt32(7)
+    assert msg.SecurityHeader.MessageNonce == bytes(range(1, 9))
+
+
+async def test_got_uadp_drops_messages_with_security_header(caplog: pytest.LogCaptureFixture) -> None:
+    con = _udp_connection("Secured drop")
+    group = ReaderGroup.new(name="ReaderGroup", enable=True)
+    await con.add_reader_group(group)
+    secured = UadpNetworkMessage(
+        SecurityHeader=UadpSecurityHeader(
+            SecurityFlags=UadpSecurityFlags.SIGNED,
+            SecurityTokenId=UInt32(1),
+            NonceLength=Byte(8),
+            MessageNonce=bytes(8),
+        )
+    )
+    with caplog.at_level(logging.WARNING):
+        with patch.object(ReaderGroup, "handle_msg") as handle_msg:
+            await con.got_uadp(secured)
+            handle_msg.assert_not_called()
+            await con.got_uadp(UadpNetworkMessage())
+            handle_msg.assert_called_once()
+    assert "SecurityHeader" in caplog.text
+
+
+def _uadp_security_key(token: int) -> UadpSecurityKey:
+    return UadpSecurityKey(
+        SecurityTokenId=token,
+        SecurityPolicyUri=SECURITY_POLICY_PUBSUB_AES128_CTR,
+        SigningKey=bytes([token]) * 32,
+        EncryptingKey=bytes([token + 1]) * 16,
+        KeyNonce=bytes([token + 2]) * 4,
+    )
+
+
+async def test_uadp_writer_group_seals_messages_when_protector_attached() -> None:
+    group, sender, app = _enabled_flag_publisher(True)
+    store = UadpKeyStore()
+    store.add_key("Secured group", _uadp_security_key(7))
+    group._cfg.SecurityMode = ua.MessageSecurityMode.SignAndEncrypt
+    group._cfg.SecurityGroupId = String("Secured group")
+    group._security_protector = UadpMessageProtector("Secured group", group._cfg.SecurityMode, store)
+    await group._generate_uadp(sender, app)
+    sent = sender.send_uadp.call_args[0][0]
+    assert len(sent) == 1
+    msg = sent[0]
+    assert msg.SecurityHeader is not None
+    assert msg.SecurityHeader.SecurityFlags == (UadpSecurityFlags.SIGNED | UadpSecurityFlags.ENCRYPTED)
+    assert msg.Sealed
+    context = UadpSecurityContext(store)
+    decoded = UadpNetworkMessage.from_binary(Buffer(msg.Sealed), unprotect=context.unprotect)
+    assert isinstance(decoded.Payload, list)
+    assert len(decoded.Payload) == 1
+    assert decoded.Payload[0].Data == msg.Payload[0].Data
+
+
+class _StubKeyServiceClient(UadpKeyServiceClient):
+    """Key service client stub which answers with a fixed pull result.
+
+    The wiring tests bypass the real SKS channel but keep the key pull
+    scheduling of the connection.
+    """
+
+    def __init__(self, result: UadpKeyPullResult) -> None:
+        self._result = result
+
+    async def get_security_keys(
+        self,
+        security_group_id: str,
+        starting_token_id: int = 0,
+        requested_key_count: int = 2,
+    ) -> UadpKeyPullResult:
+        return self._result
+
+
+async def test_uadp_connection_verifies_secured_message_before_delivery() -> None:
+    # S4: the secured configuration runs through the real key pull wiring with
+    # a stubbed SKS client; the configuration is mutated after construction so
+    # the group is added unsecured first.
+    con = PubSubConnection.udp_uadp("Secured e2e", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4843"))
+    group = ReaderGroup.new(name="Secured reader", enable=True)
+    await con.add_reader_group(group)
+    group._cfg.SecurityMode = ua.MessageSecurityMode.SignAndEncrypt
+    group._cfg.SecurityGroupId = String("Secured group")
+    group._cfg.SecurityKeyServices = [_sks_endpoint()]
+    key = _uadp_security_key(7)
+    store = UadpKeyStore()
+    store.add_key("Secured group", key)
+    protector = UadpMessageProtector("Secured group", ua.MessageSecurityMode.SignAndEncrypt, store)
+    msg = UadpNetworkMessage(Payload=[UadpDataSetVariant(UadpDataSetMessageHeader(), [Variant.from_python(42)])])
+    protector.seal(msg)
+    tampered = bytearray(msg.Sealed)
+    tampered[len(tampered) // 2] ^= 0x01
+    key_result = UadpKeyPullResult(
+        security_policy_uri=SECURITY_POLICY_PUBSUB_AES128_CTR,
+        first_token_id=7,
+        keys=[key],
+        time_to_next_key=3600.0,
+        key_lifetime=3600.0,
+    )
+    with patch.object(ReaderGroup, "handle_msg") as handle_msg:
+        con._key_service_client = _StubKeyServiceClient(key_result)
+        await con.start()
+        try:
+            assert con._protocol is not None
+            assert con._reader_security is not None
+            con._protocol.datagram_received(msg.Sealed, ("127.0.0.1", 4843))
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            handle_msg.assert_called_once()
+            delivered = handle_msg.call_args[0][0]
+            assert delivered.Payload[0].Data == [Variant.from_python(42)]
+            # A tampered message fails signature verification in the protocol
+            # hook and never reaches the reader groups.
+            con._protocol.datagram_received(bytes(tampered), ("127.0.0.1", 4843))
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            handle_msg.assert_called_once()
+        finally:
+            await con.stop()
+
+
+def test_init_writer_group_security_requires_security_group_id() -> None:
+    con = _udp_connection("Security wiring")
+    group = WriterGroup(ua.WriterGroupDataType(SecurityMode=ua.MessageSecurityMode.SignAndEncrypt))
+    with pytest.raises(UaError):
+        con._init_writer_group_security(group)
+
+
+def test_init_writer_group_security_skips_unsecured_mode() -> None:
+    con = _udp_connection("Security wiring")
+    group = WriterGroup(ua.WriterGroupDataType())
+    con._init_writer_group_security(group)
+    assert group._security_protector is None
+
+
+def test_init_writer_group_security_builds_protector() -> None:
+    con = _udp_connection("Security wiring")
+    group = WriterGroup(ua.WriterGroupDataType(SecurityMode=ua.MessageSecurityMode.Sign, SecurityGroupId=String("grp")))
+    con._init_writer_group_security(group)
+    assert group._security_protector is not None
 
 
 def test_action_header_is_rejected() -> None:
@@ -2085,18 +2428,117 @@ async def test_connection_rejects_mismatched_message_encoding() -> None:
 
 
 @pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt])
-async def test_uadp_rejects_unsupported_security_modes_before_starting(mode: ua.MessageSecurityMode) -> None:
+def test_uadp_rejects_secured_writer_group_without_security_key_services(mode: ua.MessageSecurityMode) -> None:
+    # Part 14 §6.2.5.4 Table 40: a secured writer group names its
+    # SecurityGroupId and describes the SecurityKeyServices serving it.
     group = WriterGroup.new_uadp(String("Writer"), UInt16(1))
     group._cfg.SecurityMode = mode
+    with pytest.raises(ua.UaError, match="security"):
+        PubSubConnection.udp_uadp(
+            "Unsupported security", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+        )
+
+
+@pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt])
+def test_uadp_accepts_secured_writer_group_with_key_services(mode: ua.MessageSecurityMode) -> None:
+    group = WriterGroup.new_uadp(String("Writer"), UInt16(1))
+    group._cfg.SecurityMode = mode
+    group._cfg.SecurityGroupId = String("grp")
+    group._cfg.SecurityKeyServices = [_sks_endpoint()]
     con = PubSubConnection.udp_uadp(
-        "Unsupported security", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+        "Secured writer", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
     )
+    assert con.get_writer_group(String("Writer")) is group
+
+
+@pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt])
+def test_uadp_rejects_secured_writer_group_with_invalid_key_services(mode: ua.MessageSecurityMode) -> None:
+    group = WriterGroup.new_uadp(String("Writer"), UInt16(1))
+    group._cfg.SecurityMode = mode
+    group._cfg.SecurityGroupId = String("grp")
+    group._cfg.SecurityKeyServices = [_sks_endpoint(security_mode=ua.MessageSecurityMode.None_)]
+    with pytest.raises(UadpKeyServiceError, match="SecurityMode"):
+        PubSubConnection.udp_uadp(
+            "Invalid security", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+        )
+
+
+@pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt])
+def test_uadp_rejects_secured_reader_group_without_security_key_services(mode: ua.MessageSecurityMode) -> None:
+    group = ReaderGroup.new(name="ReaderGroup", enable=True)
+    group._cfg.SecurityMode = mode
+    with pytest.raises(ua.UaError, match="ReaderGroup"):
+        PubSubConnection.udp_uadp(
+            "Unsupported security", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), reader_groups=[group]
+        )
+
+
+@pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt])
+def test_uadp_rejects_secured_dataset_reader_override(mode: ua.MessageSecurityMode) -> None:
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(1)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(1),
+        name="Reader",
+    )
+    reader._cfg.SecurityMode = mode
+    group = ReaderGroup.new(name="ReaderGroup", reader=[reader], enable=True)
+    with pytest.raises(ua.UaError, match="DataSetReader"):
+        PubSubConnection.udp_uadp(
+            "Unsupported security", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), reader_groups=[group]
+        )
+
+
+@pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt])
+async def test_uadp_rejects_late_secured_groups(mode: ua.MessageSecurityMode) -> None:
+    con = PubSubConnection.udp_uadp("Late groups", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"))
+    group = WriterGroup.new_uadp(String("Writer"), UInt16(1))
+    group._cfg.SecurityMode = mode
+    with pytest.raises(ua.UaError, match="security"):
+        await con.add_writer_group(group)
+    reader_group = ReaderGroup.new(name="ReaderGroup", enable=True)
+    reader_group._cfg.SecurityMode = mode
+    with pytest.raises(ua.UaError, match="security"):
+        await con.add_reader_group(reader_group)
+
+
+async def test_uadp_start_rejects_secured_reader_added_after_construction() -> None:
+    group = ReaderGroup.new(name="ReaderGroup", enable=True)
+    con = PubSubConnection.udp_uadp(
+        "Late reader", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), reader_groups=[group]
+    )
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(1)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(1),
+        name="Reader",
+    )
+    reader._cfg.SecurityMode = ua.MessageSecurityMode.SignAndEncrypt
+    await group.add_dataset_reader(reader)
     with pytest.raises(ua.UaError, match="security"):
         await con.start()
 
     assert con._transport is None
     assert con._protocol is None
     assert con._writer_tasks is None
+
+
+def test_uadp_warns_on_security_settings_with_unsecured_mode(caplog: pytest.LogCaptureFixture) -> None:
+    group = WriterGroup.new_uadp(String("Writer"), UInt16(1))
+    group._cfg.SecurityMode = ua.MessageSecurityMode.None_
+    group._cfg.SecurityGroupId = String("group-1")
+    with caplog.at_level(logging.WARNING):
+        PubSubConnection.udp_uadp(
+            "Inconsistent", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+        )
+    assert "SecurityGroupId" in caplog.text
+
+
+def test_mqtt_json_connection_ignores_uadp_security_mode() -> None:
+    group = WriterGroup.new_uadp(String("Writer"), UInt16(1))
+    group._cfg.SecurityMode = ua.MessageSecurityMode.SignAndEncrypt
+    con = PubSubConnection.mqtt_json("json", UInt16(1), writer_groups=[group])
+    assert con.get_writer_group(String("Writer")) is group
 
 
 @pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Invalid, ua.MessageSecurityMode.None_])
@@ -3066,6 +3508,135 @@ async def test_uadp_connection_answers_probe_on_discovery_address() -> None:
         await con.stop()
 
 
+async def test_uadp_connection_drops_secured_message_on_discovery_socket() -> None:
+    """A forged SecurityHeader datagram is dropped without being processed
+    even on the discovery socket: the discovery listener has no unprotect
+    hook, and Part 14 7.2.4.4.3.2 requires signature verification before the
+    payload is processed, so a message whose payload cannot be verified must
+    not reach the reader group."""
+    loop = asyncio.get_running_loop()
+    data_port = _free_udp_port()
+    discovery_port = _free_udp_port()
+    con = PubSubConnection.udp_uadp(
+        "SecuredDiscovery",
+        UInt16(1),
+        UdpSettings(Url=f"opc.udp://127.0.0.1:{data_port}", DiscoveryAddr=("127.0.0.1", discovery_port)),
+    )
+    group = ReaderGroup.new(name="Secured reader", enable=True)
+    await con.add_reader_group(group)
+    group._cfg.SecurityMode = ua.MessageSecurityMode.SignAndEncrypt
+    group._cfg.SecurityGroupId = String("grp")
+    group._cfg.SecurityKeyServices = [_sks_endpoint()]
+    con._key_service_client = _SwitchableKeyServiceClient()
+    con._security_key_store.add_key("grp", _uadp_security_key(7))
+    received: list[UadpNetworkMessage] = []
+
+    async def record(self: ReaderGroup, msg: UadpNetworkMessage) -> None:
+        received.append(msg)
+
+    # A "secured" datagram an attacker can build without any key: the flags,
+    # token and payload are attacker-chosen and the signature is garbage.
+    forged = UadpNetworkMessage(Payload=[UadpDataSetVariant(UadpDataSetMessageHeader(), [Variant.from_python(42)])])
+    forged.SecurityHeader = UadpSecurityHeader(
+        SecurityFlags=UadpSecurityFlags.SIGNED | UadpSecurityFlags.ENCRYPTED,
+        SecurityTokenId=UInt32(7),
+        NonceLength=Byte(8),
+        MessageNonce=bytes(8),
+    )
+    forged.Signature = bytes(32)
+    forged_bytes = forged.to_binary()
+    probe = UadpNetworkMessage(Payload=UadpDiscoveryProbe(ProbeType=Byte(1), InformationType=Byte(5)))
+
+    with patch.object(ReaderGroup, "handle_msg", record):
+        await con.start()
+        sender_transport, _ = await loop.create_datagram_endpoint(
+            lambda: asyncio.DatagramProtocol(), local_addr=("127.0.0.1", 0)
+        )
+        try:
+            assert con._discovery_transport is not None
+            protocol = Mock()
+            protocol.get_publisher_id.return_value = UInt16(1)
+            answered: asyncio.Future[tuple[tuple[str, int], UadpNetworkMessage]] = loop.create_future()
+
+            def record_answer(addr: tuple[str, int], msg: UadpNetworkMessage) -> None:
+                if not answered.done():
+                    answered.set_result((addr, msg))
+
+            protocol.send_uadp_to.side_effect = record_answer
+            con._protocol = protocol
+            # The forged datagram goes to both sockets; the unsecured probe
+            # then goes to the discovery socket. Datagrams from one sender to
+            # one destination arrive in order and both pass through the same
+            # datagram_received, so the answered probe proves the discovery
+            # socket already processed the forged message before it.
+            sender_transport.sendto(forged_bytes, ("127.0.0.1", data_port))
+            sender_transport.sendto(forged_bytes, ("127.0.0.1", discovery_port))
+            sender_transport.sendto(probe.to_binary(), ("127.0.0.1", discovery_port))
+            addr, msg = await asyncio.wait_for(answered, 5)
+            assert addr == ("127.0.0.1", discovery_port)
+            assert isinstance(msg.Payload, UadpDiscoveryAnnouncement)
+            assert received == [], f"unverified secured message reached the reader group: {received}"
+        finally:
+            sender_transport.close()
+            await con.stop()
+
+
+async def test_key_pull_sessions_stopped_when_start_fails() -> None:
+    """A start() that fails after the key pull sessions began must not leave
+    them running: a retry replaces the session entries and would orphan the
+    old tasks forever."""
+    con = PubSubConnection.udp_uadp("Orphan", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:0"))
+    group = ReaderGroup.new(name="Secured reader", enable=True)
+    await con.add_reader_group(group)
+    group._cfg.SecurityMode = ua.MessageSecurityMode.SignAndEncrypt
+    group._cfg.SecurityGroupId = String("grp")
+    group._cfg.SecurityKeyServices = [_sks_endpoint()]
+    con._key_service_client = _SwitchableKeyServiceClient()
+    sessions: list[UadpKeyPullSession] = []
+    started_tasks: list[asyncio.Task[None]] = []
+    real_session_start = UadpKeyPullSession.start
+
+    async def record_start(self: UadpKeyPullSession) -> None:
+        await real_session_start(self)
+        sessions.append(self)
+        if self._task is not None:
+            started_tasks.append(self._task)
+
+    with patch.object(UadpKeyPullSession, "start", record_start):
+        with patch.object(UdpSettings, "create_socket", side_effect=UaError("port busy")):
+            with pytest.raises(UaError, match="port busy"):
+                await con.start()
+    assert len(sessions) == 1
+    assert len(started_tasks) == 1
+    task = started_tasks[0]
+    assert task.done(), "key pull session kept running after the failed start()"
+    assert con._key_pull_sessions == {}
+    # A retry starts fresh sessions; the connection reaches a consistent state.
+    await con.start()
+    try:
+        retry_session = con._key_pull_sessions["grp"]
+        assert retry_session is not sessions[0]
+        assert retry_session._task is not None and not retry_session._task.done()
+        assert await group.get_state() == ua.PubSubState.PreOperational
+    finally:
+        await con.stop()
+    assert task.done()
+
+
+def test_set_key_service_client_registers_the_pull_client() -> None:
+    con = PubSubConnection.udp_uadp("Wired", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:0"))
+    assert con._key_service_client is None
+    client = Mock(spec=["security_policy", "state", "set_user", "set_password", "connect"])
+    client.security_policy.URI = SECURITY_POLICY_PUBSUB_AES128_CTR
+    credentials = UadpKeyServiceCredentials(username="user", password="secret")
+    con.set_key_service_client(cast(Client, client), credentials)
+    key_service_client = con._key_service_client
+    assert isinstance(key_service_client, UadpKeyServiceClient)
+    assert key_service_client._client is client
+    assert key_service_client._credentials is credentials
+    assert key_service_client.channel_security_policy_uri == SECURITY_POLICY_PUBSUB_AES128_CTR
+
+
 async def test_uadp_connection_discovery_listener_binds_discovery_address() -> None:
     """The discovery listener binds to the discovery address itself and not the
     wildcard address: a second wildcard socket on the same port would receive
@@ -3146,5 +3717,680 @@ async def test_uadp_discovery_loop_survives_announcement_failures() -> None:
         # kept running after the failure.
         await asyncio.wait_for(second_attempt.wait(), 5)
         assert not con._announcement_task.done()
+    finally:
+        await con.stop()
+
+
+class _FakeClock:
+    def __init__(self, start: float = 1000.0) -> None:
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _sks_endpoint(
+    application_uri: str | None = "urn:SKS",
+    application_type: ua.ApplicationType = ua.ApplicationType.Server,
+    security_mode: ua.MessageSecurityMode = ua.MessageSecurityMode.SignAndEncrypt,
+    security_policy_uri: str | None = None,
+    security_level: int = 0,
+    endpoint_url: str | None = None,
+    server_certificate: bytes | None = None,
+    gateway_server_uri: str | None = None,
+    discovery_profile_uri: str | None = None,
+) -> ua.EndpointDescription:
+    server = ua.ApplicationDescription(
+        ApplicationUri=application_uri,
+        ApplicationName=ua.LocalizedText("SKS"),
+        ApplicationType=application_type,
+        GatewayServerUri=gateway_server_uri,
+        DiscoveryProfileUri=discovery_profile_uri,
+        DiscoveryUrls=["opc.tcp://sks:4840"],
+    )
+    return ua.EndpointDescription(
+        EndpointUrl=endpoint_url,
+        Server=server,
+        ServerCertificate=server_certificate,
+        SecurityMode=security_mode,
+        SecurityPolicyUri=security_policy_uri,
+        SecurityLevel=security_level,
+    )
+
+
+def _key_blob(seed: int = 7) -> bytes:
+    # Part 14 7.2.4.4.3.1 Table 155: SigningKey, EncryptingKey, KeyNonce.
+    return bytes([seed]) * 32 + bytes([seed + 1]) * 16 + bytes([seed + 2]) * 4
+
+
+def _key_service_outputs(
+    policy_uri: str = SECURITY_POLICY_PUBSUB_AES128_CTR,
+    first_token_id: int = 7,
+    blobs: list[bytes] | None = None,
+    time_to_next_key_ms: int = 60_000,
+    key_lifetime_ms: int = 120_000,
+) -> list[Variant]:
+    if blobs is None:
+        blobs = [_key_blob(7), _key_blob(8)]
+    return [
+        Variant(String(policy_uri), VariantType.String),
+        Variant(UInt32(first_token_id), VariantType.UInt32),
+        Variant(blobs, VariantType.ByteString),
+        Variant(UInt32(time_to_next_key_ms), VariantType.UInt32),
+        Variant(UInt32(key_lifetime_ms), VariantType.UInt32),
+    ]
+
+
+def _pull_result(tokens: list[int], key_lifetime: float = 3600.0) -> UadpKeyPullResult:
+    return UadpKeyPullResult(
+        security_policy_uri=SECURITY_POLICY_PUBSUB_AES128_CTR,
+        first_token_id=tokens[0],
+        keys=[_uadp_security_key(token) for token in tokens],
+        time_to_next_key=key_lifetime / 2,
+        key_lifetime=key_lifetime,
+    )
+
+
+async def _wait_for_condition(condition: Callable[[], bool], timeout: float = 2.0) -> None:
+    async def reached() -> None:
+        while not condition():
+            await asyncio.sleep(0.005)
+
+    await asyncio.wait_for(reached(), timeout)
+
+
+def test_validate_security_key_services_accepts_server_endpoint() -> None:
+    endpoints = validate_security_key_services("WriterGroup", String("W"), [_sks_endpoint()])
+    assert len(endpoints) == 1
+    assert endpoints[0].application_uri == "urn:SKS"
+    # Part 14 Table 40: a null/empty SecurityPolicyUri falls back to the best
+    # available pull policy.
+    assert endpoints[0].security_policy_uri == DEFAULT_SKS_SECURITY_POLICY_URI
+    assert endpoints[0].discovery_urls == ["opc.tcp://sks:4840"]
+
+
+def test_validate_security_key_services_keeps_explicit_channel_policy() -> None:
+    policy_uri = "http://opcfoundation.org/UA/SecurityPolicy#Aes256-Sha256-RsaPss"
+    endpoints = validate_security_key_services(
+        "WriterGroup", String("W"), [_sks_endpoint(security_policy_uri=policy_uri)]
+    )
+    assert endpoints[0].security_policy_uri == policy_uri
+
+
+def test_validate_security_key_services_rejects_invalid_endpoints() -> None:
+    with pytest.raises(UadpKeyServiceError, match="ApplicationUri"):
+        validate_security_key_services("WriterGroup", String("W"), [_sks_endpoint(application_uri=None)])
+    with pytest.raises(UadpKeyServiceError, match="SecurityMode"):
+        validate_security_key_services(
+            "WriterGroup", String("W"), [_sks_endpoint(security_mode=ua.MessageSecurityMode.Sign)]
+        )
+    with pytest.raises(UadpKeyServiceError, match="SecurityLevel"):
+        validate_security_key_services("WriterGroup", String("W"), [_sks_endpoint(security_level=1)])
+    with pytest.raises(UadpKeyServiceError, match="ApplicationType"):
+        validate_security_key_services(
+            "WriterGroup", String("W"), [_sks_endpoint(application_type=ua.ApplicationType.ClientAndServer)]
+        )
+
+
+def test_validate_security_key_services_skips_push_type_endpoints(caplog: pytest.LogCaptureFixture) -> None:
+    # A CLIENT ApplicationType describes a key push (SetSecurityKeys) which
+    # is not supported yet; the entry is skipped with a warning.
+    with caplog.at_level(logging.WARNING):
+        endpoints = validate_security_key_services(
+            "WriterGroup",
+            String("W"),
+            [_sks_endpoint(application_type=ua.ApplicationType.Client), _sks_endpoint(application_uri="urn:SKS2")],
+        )
+    assert [endpoint.application_uri for endpoint in endpoints] == ["urn:SKS2"]
+    assert "SetSecurityKeys" in caplog.text
+
+
+def test_validate_security_key_services_rejects_push_only_endpoints() -> None:
+    with pytest.raises(UadpKeyServiceError, match="pull-capable"):
+        validate_security_key_services(
+            "WriterGroup", String("W"), [_sks_endpoint(application_type=ua.ApplicationType.Client)]
+        )
+
+
+def test_validate_security_key_services_warns_on_deviating_fields(caplog: pytest.LogCaptureFixture) -> None:
+    # Part 14 Table 40 deviations are warnings, not hard errors: the entry
+    # stays usable for the pull.
+    with caplog.at_level(logging.WARNING):
+        endpoints = validate_security_key_services(
+            "WriterGroup",
+            String("W"),
+            [
+                _sks_endpoint(
+                    endpoint_url="opc.tcp://sks:4840",
+                    server_certificate=b"\x30\x00",
+                    gateway_server_uri="urn:gateway",
+                    discovery_profile_uri="http://example.com/profile",
+                )
+            ],
+        )
+    assert len(endpoints) == 1
+    assert endpoints[0].endpoint_url == "opc.tcp://sks:4840"
+    for fragment in ("EndpointUrl", "ServerCertificate", "GatewayServerUri", "DiscoveryProfileUri"):
+        assert fragment in caplog.text
+
+
+def test_parse_get_security_keys_splits_key_blobs() -> None:
+    result = parse_get_security_keys("grp", _key_service_outputs(first_token_id=7))
+    assert result.security_policy_uri == SECURITY_POLICY_PUBSUB_AES128_CTR
+    assert result.first_token_id == 7
+    assert [int(key.SecurityTokenId) for key in result.keys] == [7, 8]
+    assert result.keys[0].SigningKey == bytes([7]) * 32
+    assert result.keys[0].EncryptingKey == bytes([8]) * 16
+    assert result.keys[0].KeyNonce == bytes([9]) * 4
+    # Part 14 8.3.2: TimeToNextKey and KeyLifetime are milliseconds on the wire.
+    assert result.time_to_next_key == 60.0
+    assert result.key_lifetime == 120.0
+
+
+def test_parse_get_security_keys_wraps_token_ids() -> None:
+    # Part 14 8.3.2: token ids wrap past UInt32 back to 1.
+    result = parse_get_security_keys(
+        "grp", _key_service_outputs(first_token_id=0xFFFFFFFF, blobs=[_key_blob(), _key_blob()])
+    )
+    assert [int(key.SecurityTokenId) for key in result.keys] == [0xFFFFFFFF, 1]
+
+
+def test_parse_get_security_keys_accepts_empty_key_list() -> None:
+    result = parse_get_security_keys("grp", _key_service_outputs(blobs=[]))
+    assert result.keys == []
+
+
+def test_parse_get_security_keys_rejects_malformed_outputs() -> None:
+    with pytest.raises(UadpKeyServiceError, match="expected 5"):
+        parse_get_security_keys("grp", _key_service_outputs()[:4])
+    with pytest.raises(UadpKeyServiceError, match="unsupported"):
+        parse_get_security_keys(
+            "grp",
+            _key_service_outputs(policy_uri="http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256"),
+        )
+    with pytest.raises(UadpKeyServiceError, match="token id range"):
+        # Part 14 8.3.2: token ids start at 1.
+        parse_get_security_keys("grp", _key_service_outputs(first_token_id=0))
+    with pytest.raises(UadpKeyServiceError, match="bytes, expected"):
+        parse_get_security_keys("grp", _key_service_outputs(blobs=[b"\x00" * 10]))
+    with pytest.raises(UadpKeyServiceError, match="not an array"):
+        parse_get_security_keys(
+            "grp",
+            [
+                Variant(String(SECURITY_POLICY_PUBSUB_AES128_CTR), VariantType.String),
+                Variant(UInt32(7), VariantType.UInt32),
+                Variant(b"\x00", VariantType.ByteString),
+                Variant(UInt32(60_000), VariantType.UInt32),
+                Variant(UInt32(120_000), VariantType.UInt32),
+            ],
+        )
+
+
+def test_parse_get_security_keys_rejects_invalid_durations() -> None:
+    # Part 14 8.3.2: a non-positive KeyLifetime or negative TimeToNextKey
+    # would make every validity window degenerate.
+    with pytest.raises(UadpKeyServiceError, match="TimeToNextKey"):
+        parse_get_security_keys("grp", _key_service_outputs(time_to_next_key_ms=-1000))
+    with pytest.raises(UadpKeyServiceError, match="KeyLifetime"):
+        parse_get_security_keys("grp", _key_service_outputs(key_lifetime_ms=0))
+
+
+def test_key_pull_session_delay_schedule() -> None:
+    async def _unused(security_group_id: str, starting_token_id: int) -> UadpKeyPullResult:
+        raise AssertionError("no pull expected")
+
+    session = UadpKeyPullSession("grp", UadpKeyStore(), _unused)
+    # Until the first successful pull reported a KeyLifetime the schedule
+    # falls back to a short default.
+    assert session._delay_seconds() == 5.0
+    session._key_lifetime = 100.0
+    session._last_pull_succeeded = True
+    # Part 14 8.3.2: pull at half the KeyLifetime.
+    assert session._delay_seconds() == 50.0
+    # Part 14 5.4.5.3: retry at a faster rate than the KeyLifetime.
+    session._last_pull_succeeded = False
+    assert session._delay_seconds() == 25.0
+
+
+async def test_key_pull_session_pulls_inline_then_in_background() -> None:
+    pulls = 0
+    second_pull = asyncio.Event()
+
+    async def fetch(security_group_id: str, starting_token_id: int) -> UadpKeyPullResult:
+        nonlocal pulls
+        pulls += 1
+        # Part 14 8.3.2: publishers always pull with StartingTokenId 0.
+        assert starting_token_id == 0
+        if pulls == 2:
+            second_pull.set()
+        return _pull_result([7, 8], key_lifetime=0.04)
+
+    store = UadpKeyStore()
+    session = UadpKeyPullSession("grp", store, fetch)
+    await session.start()
+    try:
+        assert pulls == 1  # the first pull runs inline in start()
+        assert session.last_pull_succeeded
+        assert store.has_keys("grp")
+        # The background loop pulls again at KeyLifetime/2 (0.02 s here).
+        await asyncio.wait_for(second_pull.wait(), timeout=2.0)
+        assert pulls == 2
+    finally:
+        await session.stop()
+
+
+async def test_key_pull_session_request_pull_is_coalesced() -> None:
+    pulls = 0
+    second_pull = asyncio.Event()
+
+    async def fetch(security_group_id: str, starting_token_id: int) -> UadpKeyPullResult:
+        nonlocal pulls
+        pulls += 1
+        if pulls == 2:
+            second_pull.set()
+        return _pull_result([7], key_lifetime=1000.0)
+
+    session = UadpKeyPullSession("grp", UadpKeyStore(), fetch)
+    await session.start()
+    try:
+        # Both requests are set before the loop wakes: they coalesce into one pull.
+        session.request_pull()
+        session.request_pull()
+        await asyncio.wait_for(second_pull.wait(), timeout=2.0)
+        assert pulls == 2
+    finally:
+        await session.stop()
+
+
+async def test_key_pull_session_failure_keeps_store_empty_and_retries() -> None:
+    attempts = 0
+    recovered = asyncio.Event()
+
+    async def fetch(security_group_id: str, starting_token_id: int) -> UadpKeyPullResult:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise UadpKeyServiceError("SKS down")
+        recovered.set()
+        return _pull_result([7], key_lifetime=0.04)
+
+    store = UadpKeyStore()
+    session = UadpKeyPullSession("grp", store, fetch)
+    # The default retry delay, used until a successful pull reports a
+    # KeyLifetime, is shortened so the test does not wait five seconds.
+    with patch("asyncua.pubsub.key_service._DEFAULT_PULL_DELAY", 0.02):
+        await session.start()
+        try:
+            assert attempts == 1
+            assert not session.last_pull_succeeded
+            assert not store.has_keys("grp")
+            # Part 14 5.4.5.3: the failed pull retries in the background at
+            # a faster rate than the KeyLifetime.
+            await asyncio.wait_for(recovered.wait(), timeout=2.0)
+            assert store.has_keys("grp")
+            assert session.last_pull_succeeded
+        finally:
+            await session.stop()
+
+
+async def test_key_service_client_applies_credentials_and_connects() -> None:
+    events: list[str] = []
+
+    class _FakeClient:
+        state = UaClientState.DISCONNECTED
+
+        def set_user(self, username: str) -> None:
+            events.append(f"user:{username}")
+
+        def set_password(self, password: str) -> None:
+            events.append("password")
+
+        async def connect(self) -> None:
+            events.append("connect")
+            self.state = UaClientState.CONNECTED
+
+    client = _FakeClient()
+    service = UadpKeyServiceClient(cast("Client", client), UadpKeyServiceCredentials("user", "pass"))
+    await service._ensure_connected()
+    assert events == ["user:user", "password", "connect"]
+    await service._ensure_connected()
+    # Already connected: credentials are re-applied but no second connect.
+    assert events == ["user:user", "password", "connect", "user:user", "password"]
+
+
+async def test_key_service_client_serializes_concurrent_connects() -> None:
+    # Two pull sessions of one connection share the client; concurrent
+    # _ensure_connected calls must not start two connect() sequences.
+    connects_started = 0
+    release = asyncio.Event()
+
+    class _FakeClient:
+        state = UaClientState.DISCONNECTED
+
+        def set_user(self, username: str) -> None:
+            pass
+
+        def set_password(self, password: str) -> None:
+            pass
+
+        async def connect(self) -> None:
+            nonlocal connects_started
+            connects_started += 1
+            await release.wait()
+            self.state = UaClientState.CONNECTED
+
+    service = UadpKeyServiceClient(cast("Client", _FakeClient()))
+    first = asyncio.create_task(service._ensure_connected())
+    await asyncio.sleep(0)
+    second = asyncio.create_task(service._ensure_connected())
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(first, second)
+    assert connects_started == 1
+
+
+class _SwitchableKeyServiceClient(UadpKeyServiceClient):
+    """Key service stub for connection wiring tests."""
+
+    def __init__(self) -> None:
+        self.result: UadpKeyPullResult | None = None
+        self.calls: list[str] = []
+
+    async def get_security_keys(
+        self,
+        security_group_id: str,
+        starting_token_id: int = 0,
+        requested_key_count: int = 2,
+    ) -> UadpKeyPullResult:
+        self.calls.append(security_group_id)
+        if self.result is None:
+            raise UadpKeyServiceError("SKS down")
+        return self.result
+
+
+async def _secured_udp_connection(name: str, security_group_id: str) -> tuple[PubSubConnection, ReaderGroup]:
+    con = PubSubConnection.udp_uadp(name, UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4843"))
+    group = ReaderGroup.new(name=f"{name} group", enable=True)
+    await con.add_reader_group(group)
+    group._cfg.SecurityMode = ua.MessageSecurityMode.SignAndEncrypt
+    group._cfg.SecurityGroupId = String(security_group_id)
+    group._cfg.SecurityKeyServices = [_sks_endpoint()]
+    return con, group
+
+
+async def test_start_requires_a_key_service_client_for_secured_groups() -> None:
+    con, _ = await _secured_udp_connection("No client", "grp")
+    with pytest.raises(UaError, match="key service client"):
+        await con.start()
+    assert con._transport is None
+    assert con._protocol is None
+
+
+async def test_reader_group_stays_preoperational_when_initial_pull_fails() -> None:
+    # Part 14 5.4.5.3: without key material the reader group stays
+    # PreOperational; a later successful pull recovers it.
+    con, group = await _secured_udp_connection("Failing pull", "grp")
+    client = _SwitchableKeyServiceClient()
+    con._key_service_client = client
+    await con.start()
+    try:
+        assert await group.get_state() == ua.PubSubState.PreOperational
+        client.result = _pull_result([7])
+        con._key_pull_sessions["grp"].request_pull()
+        for _ in range(400):
+            if await group.get_state() == ua.PubSubState.Operational:
+                break
+            await asyncio.sleep(0.005)
+        assert await group.get_state() == ua.PubSubState.Operational
+        assert client.calls == ["grp", "grp"]  # the failed initial pull and the recovery pull
+    finally:
+        await con.stop()
+
+
+async def test_reader_group_stays_preoperational_when_pull_returns_no_keys() -> None:
+    # Part 14 §5.4.5.3: a response without keys installs nothing; the pull
+    # counts as failed and the reader group must not become Operational.
+    con, group = await _secured_udp_connection("No keys", "grp")
+    client = _SwitchableKeyServiceClient()
+    client.result = UadpKeyPullResult(
+        security_policy_uri=SECURITY_POLICY_PUBSUB_AES128_CTR,
+        first_token_id=7,
+        keys=[],
+        time_to_next_key=60.0,
+        key_lifetime=120.0,
+    )
+    con._key_service_client = client
+    await con.start()
+    try:
+        assert client.calls == ["grp"]
+        assert await group.get_state() == ua.PubSubState.PreOperational
+    finally:
+        await con.stop()
+
+
+async def test_writer_group_stays_preoperational_until_keys_arrive(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Part 14 5.4.5.3: a secured writer group without key material stays
+    # PreOperational and does not publish; it recovers once keys arrive.
+    group, sender, app = _enabled_flag_publisher(True)
+    group._cfg.PublishingInterval = 20
+    store = UadpKeyStore()
+    group._security_protector = UadpMessageProtector("grp", ua.MessageSecurityMode.Sign, store)
+    cycles = 0
+    states: list[ua.PubSubState] = []
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(delay: float) -> None:
+        nonlocal cycles
+        cycles += 1
+        states.append(await group.get_state())
+        if cycles == 3:
+            store.add_key("grp", _uadp_security_key(7))
+        if cycles == 5:
+            raise asyncio.CancelledError
+        await real_sleep(0)
+
+    monkeypatch.setattr("asyncua.pubsub.writer.asyncio.sleep", fake_sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await group.run(sender, app)
+
+    assert states == [
+        ua.PubSubState.PreOperational,
+        ua.PubSubState.PreOperational,
+        ua.PubSubState.PreOperational,
+        ua.PubSubState.Operational,
+        ua.PubSubState.Operational,
+    ]
+    assert sender.send_uadp.call_count == 2  # only after the keys arrived
+
+
+async def test_writer_group_goes_to_error_on_expired_keys_and_recovers(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Part 14 5.4.5.3: without up-to-date key material the writer group
+    # changes to Error; a key rotation recovers it.
+    group, sender, app = _enabled_flag_publisher(True)
+    group._cfg.PublishingInterval = 20
+    clock = _FakeClock()
+    store = UadpKeyStore(clock=clock)
+    store.install_key_set("grp", [_uadp_security_key(7)], first_token_id=7, time_to_next_key=0.05, key_lifetime=1.0)
+    group._security_protector = UadpMessageProtector("grp", ua.MessageSecurityMode.Sign, store, clock=clock)
+    cycles = 0
+    states: list[ua.PubSubState] = []
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(delay: float) -> None:
+        nonlocal cycles
+        cycles += 1
+        states.append(await group.get_state())
+        if cycles == 2:
+            clock.now += 1.0  # the only key expires before the next publish
+        if cycles == 4:
+            store.install_key_set(
+                "grp", [_uadp_security_key(8)], first_token_id=8, time_to_next_key=1000.0, key_lifetime=1000.0
+            )
+        if cycles == 5:
+            raise asyncio.CancelledError
+        await real_sleep(0)
+
+    monkeypatch.setattr("asyncua.pubsub.writer.asyncio.sleep", fake_sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await group.run(sender, app)
+
+    assert states == [
+        ua.PubSubState.Operational,
+        ua.PubSubState.Operational,
+        ua.PubSubState.Error,
+        ua.PubSubState.Error,
+        ua.PubSubState.Operational,
+    ]
+    assert sender.send_uadp.call_count == 3  # two before and one after the key rotation
+
+
+def _uadp_signed_msg(
+    flags: UadpSecurityFlags,
+    sequence: int = 0,
+) -> UadpNetworkMessage:
+    msg = _uadp_seq_msg([UInt16(1)], [_uadp_payload(sequence)])
+    msg.SecurityHeader = UadpSecurityHeader(
+        SecurityFlags=flags,
+        SecurityTokenId=UInt32(7),
+        NonceLength=Byte(8),
+        MessageNonce=bytes(8),
+    )
+    return msg
+
+
+async def test_reader_group_drops_messages_below_the_configured_security_mode() -> None:
+    # Part 14 7.2.4.3: a Subscriber drops messages whose received
+    # SecurityMode is below the configured SecurityMode.
+    reader, sink = _uadp_seq_reader()
+    group = ReaderGroup.new(name="SecDrop", reader=[reader], enable=True)
+    group._cfg.SecurityMode = ua.MessageSecurityMode.Sign
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(0)]))  # no SecurityHeader: None_
+    assert sink.deliveries == 0
+    # A message sent with the configured mode may be processed.
+    await group.handle_msg(_uadp_signed_msg(UadpSecurityFlags.SIGNED))
+    assert sink.deliveries == 1
+
+
+async def test_reader_group_drops_signed_message_when_encryption_is_required() -> None:
+    reader, sink = _uadp_seq_reader()
+    group = ReaderGroup.new(name="SecEnc", reader=[reader], enable=True)
+    group._cfg.SecurityMode = ua.MessageSecurityMode.SignAndEncrypt
+    await group.handle_msg(_uadp_signed_msg(UadpSecurityFlags.SIGNED))
+    assert sink.deliveries == 0
+    await group.handle_msg(_uadp_signed_msg(UadpSecurityFlags.SIGNED | UadpSecurityFlags.ENCRYPTED, sequence=1))
+    assert sink.deliveries == 1
+
+
+async def test_dataset_reader_security_mode_overwrites_the_group_security_mode() -> None:
+    # Part 14 9.1.8.2: a DataSetReader SecurityMode that is not Invalid
+    # overwrites the setting of the ReaderGroup.
+    reader, sink = _uadp_seq_reader()
+    reader._cfg.SecurityMode = ua.MessageSecurityMode.Sign
+    group = ReaderGroup.new(name="SecReaderOverride", reader=[reader], enable=True)
+    group._cfg.SecurityMode = ua.MessageSecurityMode.SignAndEncrypt
+    # Signed-only: the group would demand SignAndEncrypt, the reader overwrites it to Sign.
+    await group.handle_msg(_uadp_signed_msg(UadpSecurityFlags.SIGNED, sequence=1))
+    assert sink.deliveries == 1
+    # Unsecured stays below the reader's Sign mode and is dropped.
+    await group.handle_msg(_uadp_seq_msg([UInt16(1)], [_uadp_payload(2)]))
+    assert sink.deliveries == 1
+
+
+async def test_unknown_security_token_triggers_a_key_repull() -> None:
+    # Part 14 8.3.2: an unknown SecurityTokenId requests fresh keys; the
+    # message is dropped either way.
+    con, group = await _secured_udp_connection("Unknown token", "grp")
+    client = _SwitchableKeyServiceClient()
+    client.result = _pull_result([7])
+    con._key_service_client = client
+    await con.start()
+    try:
+        assert await group.get_state() == ua.PubSubState.Operational
+        sealing_store = UadpKeyStore()
+        sealing_store.add_key("grp", _uadp_security_key(9))
+        protector = UadpMessageProtector("grp", ua.MessageSecurityMode.Sign, sealing_store)
+        msg = UadpNetworkMessage(Payload=[UadpDataSetVariant(UadpDataSetMessageHeader(), [Variant.from_python(42)])])
+        protector.seal(msg)
+        assert con._protocol is not None
+        con._protocol.datagram_received(msg.Sealed, ("127.0.0.1", 4843))
+        await _wait_for_condition(lambda: len(client.calls) >= 2)
+        assert client.calls == ["grp", "grp"]
+    finally:
+        await con.stop()
+
+
+async def test_force_key_reset_triggers_a_key_pull() -> None:
+    # Part 14 Table 154 bit 3: a verified FORCE_KEY_RESET flag requests
+    # fresh keys from the key service.
+    con, group = await _secured_udp_connection("Key reset", "grp")
+    client = _SwitchableKeyServiceClient()
+    client.result = _pull_result([7])
+    con._key_service_client = client
+    await con.start()
+    try:
+        assert await group.get_state() == ua.PubSubState.Operational
+        sealing_store = UadpKeyStore()
+        sealing_store.add_key("grp", _uadp_security_key(7))
+        protector = UadpMessageProtector("grp", ua.MessageSecurityMode.Sign, sealing_store)
+
+        def seal_msg() -> UadpNetworkMessage:
+            return UadpNetworkMessage(
+                Payload=[UadpDataSetVariant(UadpDataSetMessageHeader(), [Variant.from_python(42)])]
+            )
+
+        protector.seal(seal_msg())
+        protector._sequence_number = 0xFFFFFFFF
+        protector.seal(seal_msg())  # consumes the maximum sequence number
+        reset_msg = seal_msg()
+        protector.seal(reset_msg)  # wraps: FORCE_KEY_RESET flag set
+        assert reset_msg.SecurityHeader is not None
+        assert UadpSecurityFlags.FORCE_KEY_RESET in reset_msg.SecurityHeader.SecurityFlags
+        assert con._protocol is not None
+        con._protocol.datagram_received(reset_msg.Sealed, ("127.0.0.1", 4843))
+        await _wait_for_condition(lambda: len(client.calls) >= 2)
+        assert client.calls == ["grp", "grp"]
+    finally:
+        await con.stop()
+
+
+class _FakeSksChannelClient:
+    """Minimal SKS Client stub exposing the application-configured channel policy."""
+
+    def __init__(self, policy_uri: str) -> None:
+        self.security_policy = Mock(URI=policy_uri)
+        self.state = UaClientState.DISCONNECTED
+
+    async def connect(self) -> None:
+        raise UadpKeyServiceError("no SKS reachable")
+
+
+async def test_start_rejects_a_key_service_channel_policy_mismatch() -> None:
+    # Part 14 Table 40: an explicit SecurityKeyServices SecurityPolicyUri is
+    # the policy to use to connect to the SKS; the client channel must use it.
+    con, _group = await _secured_udp_connection("Policy mismatch", "grp")
+    explicit = "http://opcfoundation.org/UA/SecurityPolicy#Aes256-Sha256-RsaPss"
+    con._reader_groups[0]._cfg.SecurityKeyServices = [_sks_endpoint(security_policy_uri=explicit)]
+    con._key_service_client = UadpKeyServiceClient(
+        cast("Client", _FakeSksChannelClient("http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256"))
+    )
+    with pytest.raises(UadpKeyServiceError, match="channel security policy"):
+        await con.start()
+    assert con._transport is None
+
+
+async def test_start_accepts_a_matching_key_service_channel_policy() -> None:
+    # The client channel uses the explicit SecurityPolicyUri of the endpoint;
+    # the failing pull leaves the reader group PreOperational (Part 14
+    # 5.4.5.3).
+    con, group = await _secured_udp_connection("Policy match", "grp")
+    con._reader_groups[0]._cfg.SecurityKeyServices = [
+        _sks_endpoint(security_policy_uri=DEFAULT_SKS_SECURITY_POLICY_URI)
+    ]
+    con._key_service_client = UadpKeyServiceClient(
+        cast("Client", _FakeSksChannelClient(DEFAULT_SKS_SECURITY_POLICY_URI))
+    )
+    await con.start()
+    try:
+        assert await group.get_state() == ua.PubSubState.PreOperational
     finally:
         await con.stop()

@@ -35,6 +35,7 @@ from ..ua.uaprotocol_auto import (
     JsonDataSetMessageContentMask,
     JsonDataSetReaderMessageDataType,
     JsonNetworkMessageContentMask,
+    MessageSecurityMode,
     PubSubState,
     ReaderGroupDataType,
     SubscribedDataSetMirrorDataType,
@@ -73,6 +74,7 @@ from .uadp import (
     UadpDataSetSkipped,
     UadpDataSetVariant,
     UadpNetworkMessage,
+    UadpSecurityFlags,
 )
 from .utils import browse_name
 
@@ -83,6 +85,23 @@ logger = logging.getLogger(__name__)
 
 _SEQ_MODULUS_UADP = 0x10000
 _SEQ_MODULUS_JSON = 0x100000000
+
+
+def _message_security_rank(msg: UadpNetworkMessage) -> int:
+    """
+    SecurityMode rank of a received UADP NetworkMessage (Part 14 §7.2.4.3):
+    a message without SecurityHeader was sent unsecured (None_), a
+    SecurityHeader without the ENCRYPTED flag is signed (Sign) and with the
+    flag encrypted (SignAndEncrypt); the ranks match the MessageSecurityMode
+    numbers, so a lower rank means weaker security.
+    """
+    if msg.SecurityHeader is None:
+        return int(MessageSecurityMode.None_)
+    if UadpSecurityFlags.ENCRYPTED in msg.SecurityHeader.SecurityFlags:
+        return int(MessageSecurityMode.SignAndEncrypt)
+    return int(MessageSecurityMode.Sign)
+
+
 _REJECTS_BEFORE_SEQ_RESET = 16
 
 
@@ -628,11 +647,25 @@ class ReaderGroup(PubSubInformationModel):
             # by their DataSetOffset.
             # FIXME: For now, wildcard readers get everything.
             ds_writer_ids = [UInt16(0)] * len(payload)
+        # Part 14 §7.2.4.3: a Subscriber shall drop messages whose received
+        # SecurityMode is below the configured SecurityMode; messages with a
+        # higher SecurityMode may be processed.
+        received_rank = _message_security_rank(msg)
         found_reader = False
         for reader in self._reader:
             # Check if the message is for this reader
             # NOTE: WriterGroupId = 0 and DataSetWriterId = 0 are wildcards
             if reader._cfg.Enabled:
+                # Part 14 9.1.8.2: the DataSetReader SecurityMode overwrites
+                # the setting of the ReaderGroup unless it is Invalid.
+                reader_security_mode = int(reader._cfg.SecurityMode)
+                required_rank = reader_security_mode if reader_security_mode else int(self._cfg.SecurityMode)
+                if received_rank < required_rank:
+                    logger.debug(
+                        "Dropping UADP message below the configured SecurityMode for DataSetReader %s",
+                        reader._cfg.Name,
+                    )
+                    continue
                 if reader._cfg.PublisherId == pubid:
                     if reader._cfg.WriterGroupId == 0 or reader._cfg.WriterGroupId == writer_group_id:
                         for i, ds_w_id in enumerate(ds_writer_ids):

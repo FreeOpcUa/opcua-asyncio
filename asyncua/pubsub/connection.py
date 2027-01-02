@@ -14,9 +14,11 @@ from ..common.event_objects import PubSubTransportLimitsExceedEvent
 from ..common.instantiate_util import instantiate
 from ..common.methods import uamethod
 from ..common.node import Node
+from ..common.utils import Buffer
 from ..pubsub.information_model import PubSubInformationModel
 from ..ua import (
     Byte,
+    EndpointDescription,
     Int32,
     LocalizedText,
     NodeId,
@@ -45,6 +47,15 @@ from ..ua.uaprotocol_auto import (
     WriterGroupDataType,
 )
 from .json_message import JsonMetaDataMsg, JsonNetworkMsg
+from .key_service import (
+    UadpKeyPullResult,
+    UadpKeyPullSession,
+    UadpKeyServiceClient,
+    UadpKeyServiceCredentials,
+    UadpKeyServiceEndpoint,
+    UadpKeyServiceError,
+    validate_security_key_services,
+)
 from .mqtt import (
     MQTT_JSON_PROFILE,
     TYPE_APPLICATION,
@@ -63,6 +74,12 @@ from .mqtt import (
 from .mqtt_json import MqttJsonTransport
 from .protocols import IPubSub, PubSubReceiver
 from .reader import DataSetReader, ReaderGroup
+from .security import (
+    UadpKeyStore,
+    UadpMessageProtector,
+    UadpSecurityContext,
+    UadpUnknownSecurityTokenError,
+)
 from .uadp import (
     UADP_ANNOUNCEMENT_TYPE_CONNECTION_CONFIG,
     UadpDiscoveryAnnouncement,
@@ -75,6 +92,7 @@ from .utils import browse_name
 from .writer import WriterGroup
 
 if TYPE_CHECKING:
+    from ..client.client import Client
     from ..server.server import Server
 
 
@@ -122,9 +140,14 @@ class PubSubConnection(PubSubInformationModel):
             self._network_settings = UdpSettings.from_cfg(self._cfg)
         self._writer_groups = [WriterGroup(cfg) for cfg in self._cfg.WriterGroups]
         self._reader_groups = [ReaderGroup(cfg) for cfg in self._cfg.ReaderGroups]
+        self._validate_security_settings()
         self._receiver: PubSubReceiver = self
         self._transport: asyncio.DatagramTransport | None = None
         self._protocol: OpcUdp | None = None
+        self._security_key_store = UadpKeyStore()
+        self._reader_security: UadpSecurityContext | None = None
+        self._key_service_client: UadpKeyServiceClient | None = None
+        self._key_pull_sessions: dict[str, UadpKeyPullSession] = {}
         self._discovery_transport: asyncio.DatagramTransport | None = None
         self._mqtt_transport: MqttJsonTransport | None = None
         self._writer_tasks: asyncio.Future[list[None]] | None = None
@@ -197,6 +220,20 @@ class PubSubConnection(PubSubInformationModel):
         if settings is not None:
             self._network_settings = settings
 
+    def set_key_service_client(self, client: Client, credentials: UadpKeyServiceCredentials | None = None) -> None:
+        """
+        Registers the client used to pull UADP message keys from the Security
+        Key Service (Part 14 §8.3.2).
+
+        The client must point at the SKS server and use an encrypted channel
+        security policy: GetSecurityKeys shall return Bad_SecurityModeInsufficient
+        without encryption. Without credentials the SKS channel uses the
+        ANONYMOUS identity; UadpKeyServiceCredentials selects USERNAME. If the
+        client is not connected yet, start() connects it and applies the
+        credentials; disconnecting the client stays the application's task.
+        """
+        self._key_service_client = UadpKeyServiceClient(client, credentials)
+
     @classmethod
     def udp_uadp(
         cls,
@@ -225,6 +262,7 @@ class PubSubConnection(PubSubInformationModel):
             o._writer_groups = writer_groups
         if reader_groups is not None:
             o._reader_groups = reader_groups
+        o._validate_security_settings()
         return o
 
     async def get_name(self) -> String | None:
@@ -239,6 +277,13 @@ class PubSubConnection(PubSubInformationModel):
         """
         Adds a writer group
         """
+        self._validate_group_security(
+            "WriterGroup",
+            writer_group._cfg.Name,
+            writer_group._cfg.SecurityMode,
+            writer_group._cfg.SecurityGroupId,
+            writer_group._cfg.SecurityKeyServices,
+        )
         self._cfg.WriterGroups.append(writer_group._cfg)
         self._writer_groups.append(writer_group)
         if self._node is not None and self._server is not None:
@@ -248,10 +293,261 @@ class PubSubConnection(PubSubInformationModel):
         """
         Adds a reader group
         """
+        self._validate_reader_group_security(reader)
         self._cfg.ReaderGroups.append(reader._cfg)
         self._reader_groups.append(reader)
         if self._node is not None and self._server is not None:
             await reader._init_information_model(self._node, self._server)
+
+    def _validate_group_security(
+        self,
+        kind: str,
+        name: String | None,
+        security_mode: MessageSecurityMode,
+        security_group_id: String | None,
+        security_key_services: list[EndpointDescription],
+    ) -> None:
+        if security_mode in (MessageSecurityMode.Sign, MessageSecurityMode.SignAndEncrypt):
+            # Part 14 §6.2.5.4 Table 40: secured PubSub groups name their
+            # SecurityGroupId and describe the key services serving it.
+            if not security_group_id:
+                raise UaError(
+                    f"UADP message security ({security_mode.name}) in {kind} '{name}' requires a SecurityGroupId"
+                )
+            if not security_key_services:
+                raise UaError(
+                    f"UADP message security ({security_mode.name}) in {kind} '{name}' "
+                    "requires SecurityKeyServices (Part 14 Table 40)"
+                )
+            validate_security_key_services(kind, name, security_key_services)
+        elif security_group_id or security_key_services:
+            logger.warning(
+                "UADP %s '%s' sets SecurityGroupId/SecurityKeyServices with unsecured SecurityMode (%s)",
+                kind,
+                name,
+                security_mode.name,
+            )
+
+    def _validate_reader_group_security(self, group: ReaderGroup) -> None:
+        self._validate_group_security(
+            "ReaderGroup",
+            group._cfg.Name,
+            group._cfg.SecurityMode,
+            group._cfg.SecurityGroupId,
+            group._cfg.SecurityKeyServices,
+        )
+        for reader in group._reader:
+            self._validate_group_security(
+                "DataSetReader",
+                reader._cfg.Name,
+                reader._cfg.SecurityMode,
+                reader._cfg.SecurityGroupId,
+                reader._cfg.SecurityKeyServices,
+            )
+
+    def _validate_security_settings(self) -> None:
+        if self._cfg.TransportProfileUri == MQTT_JSON_PROFILE:
+            return
+        for writer_group in self._writer_groups:
+            self._validate_group_security(
+                "WriterGroup",
+                writer_group._cfg.Name,
+                writer_group._cfg.SecurityMode,
+                writer_group._cfg.SecurityGroupId,
+                writer_group._cfg.SecurityKeyServices,
+            )
+        for reader_group in self._reader_groups:
+            self._validate_reader_group_security(reader_group)
+
+    def _init_writer_group_security(self, writer_group: WriterGroup) -> None:
+        mode = writer_group._cfg.SecurityMode
+        if mode not in (MessageSecurityMode.Sign, MessageSecurityMode.SignAndEncrypt):
+            return
+        security_group_id = writer_group._cfg.SecurityGroupId
+        if not security_group_id:
+            raise UaError(
+                f"WriterGroup '{writer_group._cfg.Name}' uses UADP message security "
+                f"({mode.name}) without a SecurityGroupId"
+            )
+        writer_group._security_protector = UadpMessageProtector(
+            str(security_group_id),
+            mode,
+            self._security_key_store,
+            # Part 14 Table 154 bit 3: the FORCE_KEY_RESET grace period is at
+            # least five times the KeepAliveTime; the protector works in seconds.
+            keep_alive_time=float(writer_group._cfg.KeepAliveTime) / 1000.0,
+        )
+
+    def _secured_security_group_ids(self) -> list[str]:
+        """
+        SecurityGroupIds used by writer groups, reader groups and DataSetReaders
+        configured with UADP message security, in configuration order.
+        """
+        secured = (MessageSecurityMode.Sign, MessageSecurityMode.SignAndEncrypt)
+        group_ids: list[str] = []
+
+        def collect(security_mode: MessageSecurityMode, security_group_id: String | None) -> None:
+            if security_mode in secured and security_group_id:
+                group_id = str(security_group_id)
+                if group_id not in group_ids:
+                    group_ids.append(group_id)
+
+        for writer_group in self._writer_groups:
+            collect(writer_group._cfg.SecurityMode, writer_group._cfg.SecurityGroupId)
+        for reader_group in self._reader_groups:
+            collect(reader_group._cfg.SecurityMode, reader_group._cfg.SecurityGroupId)
+            for reader in reader_group._reader:
+                collect(reader._cfg.SecurityMode, reader._cfg.SecurityGroupId)
+        return group_ids
+
+    def _secured_key_service_endpoints(self) -> list[UadpKeyServiceEndpoint]:
+        """
+        The validated SecurityKeyServices endpoints of all secured writer
+        groups, reader groups and DataSetReaders, in configuration order.
+        """
+        secured = (MessageSecurityMode.Sign, MessageSecurityMode.SignAndEncrypt)
+        endpoints: list[UadpKeyServiceEndpoint] = []
+
+        def collect(
+            kind: str,
+            name: String | None,
+            security_mode: MessageSecurityMode,
+            security_key_services: list[EndpointDescription],
+        ) -> None:
+            if security_mode in secured:
+                endpoints.extend(validate_security_key_services(kind, name, security_key_services))
+
+        for writer_group in self._writer_groups:
+            collect(
+                "WriterGroup",
+                writer_group._cfg.Name,
+                writer_group._cfg.SecurityMode,
+                writer_group._cfg.SecurityKeyServices,
+            )
+        for reader_group in self._reader_groups:
+            collect(
+                "ReaderGroup",
+                reader_group._cfg.Name,
+                reader_group._cfg.SecurityMode,
+                reader_group._cfg.SecurityKeyServices,
+            )
+            for reader in reader_group._reader:
+                collect(
+                    "DataSetReader",
+                    reader._cfg.Name,
+                    reader._cfg.SecurityMode,
+                    reader._cfg.SecurityKeyServices,
+                )
+        return endpoints
+
+    def _check_key_service_channel_policy(self) -> None:
+        """
+        Part 14 Table 40: the SecurityPolicyUri of a SERVER SecurityKeyServices
+        endpoint is the policy to use to connect to the SKS; the channel
+        policy the application configured on the key service client must use
+        it. A null or empty URI leaves the choice to the pull client (the
+        best available policy it supports), so it is unconstrained.
+        """
+        if self._key_service_client is None:
+            return
+        explicit = {
+            endpoint.security_policy_uri
+            for endpoint in self._secured_key_service_endpoints()
+            if not endpoint.security_policy_is_default
+        }
+        if not explicit:
+            return
+        channel_uri = self._key_service_client.channel_security_policy_uri
+        if channel_uri not in explicit:
+            raise UadpKeyServiceError(
+                f"Key service client channel security policy '{channel_uri}' is not among the SecurityPolicyUri "
+                f"values of the SecurityKeyServices ({', '.join(sorted(explicit))}) (Part 14 Table 40)"
+            )
+
+    async def _start_key_pull_sessions(self) -> None:
+        """
+        Starts one key pull session per secured SecurityGroupId (Part 14
+        §5.4.5.3). The first GetSecurityKeys call is awaited inline so the
+        components start in the right state; failed pulls retry in the
+        background at a faster rate than the KeyLifetime.
+        """
+        group_ids = self._secured_security_group_ids()
+        if not group_ids:
+            return
+        if self._key_service_client is None:
+            raise UaError(
+                "UADP message security requires a key service client: call set_key_service_client() before start()"
+            )
+        self._check_key_service_channel_policy()
+        fetch = self._key_service_client.get_security_keys
+        for group_id in group_ids:
+            session = UadpKeyPullSession(group_id, self._security_key_store, fetch, on_result=self._on_key_pull_result)
+            self._key_pull_sessions[group_id] = session
+            await session.start()
+
+    async def _stop_key_pull_sessions(self) -> None:
+        for session in self._key_pull_sessions.values():
+            await session.stop()
+        self._key_pull_sessions.clear()
+
+    async def _mark_failed_key_pulls_preoperational(self) -> None:
+        """
+        Part 14 §5.4.5.3: reader groups whose initial key pull failed stay
+        PreOperational; a later successful pull recovers them.
+        """
+        for group_id, session in self._key_pull_sessions.items():
+            if session.last_pull_succeeded:
+                continue
+            for reader_group in self._reader_groups:
+                if self._reader_group_uses_security_group(reader_group, group_id):
+                    if await reader_group.get_state() == PubSubState.Operational:
+                        await reader_group._set_state(PubSubState.PreOperational)
+
+    async def _on_key_pull_result(self, security_group_id: str, result: UadpKeyPullResult | None) -> None:
+        """
+        Recovers reader groups from PreOperational once keys are installed
+        (Part 14 §5.4.5.3).
+        """
+        if result is None:
+            return
+        for reader_group in self._reader_groups:
+            if not self._reader_group_uses_security_group(reader_group, security_group_id):
+                continue
+            if await reader_group.get_state() == PubSubState.PreOperational:
+                await reader_group._set_state(PubSubState.Operational)
+
+    def _reader_group_uses_security_group(self, reader_group: ReaderGroup, security_group_id: str) -> bool:
+        security_mode = reader_group._cfg.SecurityMode
+        if security_mode not in (MessageSecurityMode.Sign, MessageSecurityMode.SignAndEncrypt):
+            return False
+        return str(reader_group._cfg.SecurityGroupId or "") == security_group_id
+
+    def _on_force_key_reset(self, token_id: int) -> None:
+        """
+        Part 14 Table 154 bit 3: a verified FORCE_KEY_RESET flag means the
+        publisher is rotating its keys; request fresh keys. The sessions
+        coalesce the requests.
+        """
+        logger.debug("UADP FORCE_KEY_RESET received with SecurityTokenId %s; requesting new keys", token_id)
+        for session in self._key_pull_sessions.values():
+            session.request_pull()
+
+    def _unprotect_uadp(self, msg: UadpNetworkMessage, data: Buffer) -> Buffer:
+        """
+        Unprotect hook installed on the protocol: verifies and decrypts
+        secured messages (Part 14 §7.2.4.4.3.2). An unknown SecurityTokenId
+        triggers a key re-pull (Part 14 §8.3.2); the message is dropped
+        either way and verified by a later pull.
+        """
+        context = self._reader_security
+        if context is None:
+            raise UaError("No UADP message security context installed")
+        try:
+            return context.unprotect(msg, data)
+        except UadpUnknownSecurityTokenError:
+            for session in self._key_pull_sessions.values():
+                session.request_pull()
+            raise
 
     def get_config(self) -> PubSubConnectionDataType:
         """
@@ -297,10 +593,7 @@ class PubSubConnection(PubSubInformationModel):
         """
         logging.info("Starting Connection %s", await self.get_name())
         is_json = self._cfg.TransportProfileUri == MQTT_JSON_PROFILE
-        if not is_json:
-            for group in self._writer_groups:
-                if group._cfg.SecurityMode in (MessageSecurityMode.Sign, MessageSecurityMode.SignAndEncrypt):
-                    raise UaError("UADP message security is not supported; use MessageSecurityMode.None_")
+        self._validate_security_settings()
         for group in self._writer_groups:
             msg_cfg = group.get_msg_cfg()
             if isinstance(msg_cfg, JsonWriterGroupMessageDataType) != is_json:
@@ -320,39 +613,64 @@ class PubSubConnection(PubSubInformationModel):
         if self._cfg.TransportProfileUri == MQTT_JSON_PROFILE:
             await self._start_mqtt()
             return
-        loop = asyncio.get_event_loop()
-        sock, _, _ = self._network_settings.create_socket()
-        discovery_group = self._shared_discovery_group(sock.getsockname()[1])
-        if discovery_group is not None:
-            try:
-                self._network_settings.join_multicast_group(sock, discovery_group)
-            except UaError:
-                logger.warning("Cannot join the discovery multicast group %s on the data socket", discovery_group)
-        transport, protocol = await loop.create_datagram_endpoint(
-            lambda: self._network_factory(self._network_settings, self._receiver, self._cfg.PublisherId),
-            sock=sock,
-        )
-        if not isinstance(protocol, OpcUdp):
-            raise UaError("UDP factory did not create an OpcUdp protocol")
-        self._transport = transport
-        self._protocol = protocol
-        if self._writer_groups:
-            app = self._app
-            if app is None:
-                raise UaError("Writer groups require the connection to be added to a PubSub application")
-            self._writer_tasks = asyncio.gather(*[writer.run(protocol, app) for writer in self._writer_groups])
-        else:
-            self._writer_tasks = None
-        reader_tasks = asyncio.gather(*[reader.start() for reader in self._reader_groups])
-        await reader_tasks
-        protocol.set_receiver(self._receiver)
-        await self._set_state(PubSubState.Operational)
-        await self._start_discovery_listener()
-        rate = getattr(self._network_settings, "DiscoveryRate", 0)
-        if rate > 0:
-            addr = self._network_settings.discovery_address()
-            self._send_discovery_announcement(addr)
-            self._announcement_task = asyncio.create_task(self._discover_loop(rate))
+        # Pull the UADP keys before opening the transport so secured groups
+        # start in the right state (Part 14 §5.4.5.3); failures retry in the
+        # background and leave the components PreOperational.
+        try:
+            await self._start_key_pull_sessions()
+            loop = asyncio.get_event_loop()
+            sock, _, _ = self._network_settings.create_socket()
+            discovery_group = self._shared_discovery_group(sock.getsockname()[1])
+            if discovery_group is not None:
+                try:
+                    self._network_settings.join_multicast_group(sock, discovery_group)
+                except UaError:
+                    logger.warning("Cannot join the discovery multicast group %s on the data socket", discovery_group)
+            transport, protocol = await loop.create_datagram_endpoint(
+                lambda: self._network_factory(self._network_settings, self._receiver, self._cfg.PublisherId),
+                sock=sock,
+            )
+            if not isinstance(protocol, OpcUdp):
+                raise UaError("UDP factory did not create an OpcUdp protocol")
+            self._transport = transport
+            self._protocol = protocol
+            # UADP message security (Part 14 §7.2.4.4.3): incoming SecurityHeader
+            # messages are verified/decrypted by the protocol hook before their
+            # payload is processed; secured writer groups seal their messages.
+            # Keys are pulled from the Security Key Service by the key pull
+            # sessions started above (Part 14 §8.3.2).
+            self._reader_security = UadpSecurityContext(
+                self._security_key_store, on_force_key_reset=self._on_force_key_reset
+            )
+            protocol.set_unprotect(self._unprotect_uadp)
+            for writer_group in self._writer_groups:
+                self._init_writer_group_security(writer_group)
+            if self._writer_groups:
+                app = self._app
+                if app is None:
+                    raise UaError("Writer groups require the connection to be added to a PubSub application")
+                self._writer_tasks = asyncio.gather(*[writer.run(protocol, app) for writer in self._writer_groups])
+            else:
+                self._writer_tasks = None
+            reader_tasks = asyncio.gather(*[reader.start() for reader in self._reader_groups])
+            await reader_tasks
+            # ReaderGroup.start() set Operational; reader groups whose initial key
+            # pull failed stay PreOperational until a later pull installs keys
+            # (Part 14 §5.4.5.3).
+            await self._mark_failed_key_pulls_preoperational()
+            protocol.set_receiver(self._receiver)
+            await self._set_state(PubSubState.Operational)
+            await self._start_discovery_listener()
+            rate = getattr(self._network_settings, "DiscoveryRate", 0)
+            if rate > 0:
+                addr = self._network_settings.discovery_address()
+                self._send_discovery_announcement(addr)
+                self._announcement_task = asyncio.create_task(self._discover_loop(rate))
+        except Exception:
+            # A failed start must not leave the key pull sessions running: a
+            # retry would replace the session entries and orphan the old tasks.
+            await self._stop_key_pull_sessions()
+            raise
 
     def _shared_discovery_group(self, data_port: int) -> str | None:
         """The multicast discovery group when it sits on the data socket's port.
@@ -610,6 +928,7 @@ class PubSubConnection(PubSubInformationModel):
                 self._announcement_task.cancel()
                 await asyncio.gather(self._announcement_task, return_exceptions=True)
                 self._announcement_task = None
+            await self._stop_key_pull_sessions()
             reader_results = await asyncio.gather(
                 *[reader.stop() for reader in self._reader_groups], return_exceptions=True
             )
@@ -715,6 +1034,15 @@ class PubSubConnection(PubSubInformationModel):
         """Handles a Uadp Message"""
         if isinstance(msg.Payload, UadpDiscoveryProbe):
             self._handle_discovery_probe(msg.Payload)
+            return
+        if msg.SecurityHeader is not None and self._reader_security is None:
+            # Part 14 §7.2.4.4.3.2: a Subscriber shall verify the signature
+            # before processing the payload and shall drop the NetworkMessage
+            # if verification fails. With a reader security context the OpcUdp
+            # protocol has already verified and decrypted every SecurityHeader
+            # message before delivery; without it we drop instead of processing
+            # an unverified payload (Part 14 §7.2.4.3).
+            logger.warning("Dropping UADP message with SecurityHeader: no UADP message security context installed")
             return
         for r in self._reader_groups:
             try:
