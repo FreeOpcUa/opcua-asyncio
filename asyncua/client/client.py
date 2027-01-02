@@ -887,12 +887,25 @@ class Client:
         if state is not UaClientState.RECONNECTING:
             return
         async with self.uaclient.subscribe_state() as sub:
-            try:
-                await sub.wait_for_state(UaClientState.CONNECTED, timeout=self._reconnect_request_timeout)
-            except TimeoutError:
-                raise ConnectionError(
-                    f"Timed out waiting for client to reconnect (state={self.uaclient.state.value})"
-                ) from None
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + self._reconnect_request_timeout
+            while True:
+                state = self.uaclient.state
+                if state is UaClientState.CONNECTED:
+                    return
+                if state is UaClientState.DISCONNECTED:
+                    raise ConnectionError("client is disconnected")
+                if state is UaClientState.DISCONNECTING:
+                    raise ConnectionError("client is disconnecting")
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    raise ConnectionError(f"Timed out waiting for client to reconnect (state={state.value})")
+                try:
+                    await sub.next_change(remaining)
+                except TimeoutError:
+                    raise ConnectionError(
+                        f"Timed out waiting for client to reconnect (state={self.uaclient.state.value})"
+                    ) from None
 
     # Kept as a back-compat alias for any external callers; the harness no longer registers it.
     check_connection = _wait_until_ready
