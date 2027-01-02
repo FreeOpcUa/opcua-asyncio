@@ -956,6 +956,34 @@ async def test_xml_ext_obj(opc, tmpdir):
     await opc.opc.delete_nodes([node, node2])
 
 
+async def test_xml_ext_obj_with_bracketed_strings(opc: Any, tmp_path: pathlib.Path) -> None:
+    await opc.opc.register_namespace("http://examples.freeopcua.github.io/bracketedstrings")
+    values = [
+        ua.EUInformation("[a]", 1, ua.LocalizedText("[mm]", "en"), ua.LocalizedText("[a, b]")),
+        ua.ServerOnNetwork(1, "[]", "[b", ["[a, b]", "c"]),
+    ]
+    node = await opc.opc.nodes.objects.add_variable(2, "xml_bracketed_strings", values, datatype=ua.NodeIds.Structure)
+    await opc.opc.export_xml([node], tmp_path / "bracketed_strings.xml", export_values=True)
+    await opc.opc.delete_nodes([node])
+    await opc.opc.import_xml(tmp_path / "bracketed_strings.xml")
+    imported = await node.read_value()
+    await opc.opc.delete_nodes([node])
+    assert imported == values
+
+
+async def test_xml_method_argument_with_bracketed_description(opc: Any, tmp_path: pathlib.Path) -> None:
+    await opc.opc.register_namespace("http://examples.freeopcua.github.io/bracketedstrings")
+    argument = ua.Argument("speed", ua.NodeIds.Double, Description=ua.LocalizedText("[rpm]"))
+    method = await opc.opc.nodes.objects.add_method(2, "xml_bracketed_description", func, [argument], [])
+    nodes = [method, *await method.get_children()]
+    await opc.opc.export_xml(nodes, tmp_path / "bracketed_description.xml", export_values=True)
+    await opc.opc.delete_nodes(nodes)
+    await opc.opc.import_xml(tmp_path / "bracketed_description.xml")
+    imported = await (await method.get_child_from_string("0:InputArguments")).read_value()
+    await opc.opc.delete_nodes(nodes)
+    assert imported[0].Description == ua.LocalizedText("[rpm]")
+
+
 async def test_xml_ext_obj_array(opc, tmpdir):
     arg = ua.Argument()
     arg.DataType = ua.NodeIds.Float
