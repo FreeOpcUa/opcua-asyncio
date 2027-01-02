@@ -34,6 +34,7 @@ async def call_method_with_variants(
     Call the OPC-UA method methodid on parent with variants as arguments and return the output variants.
     """
     result = await _call_method(parent.session, parent.nodeid, methodid, list(args))
+    result.StatusCode.check()
     return result.OutputArguments or []
 
 
@@ -41,9 +42,12 @@ async def call_method_full(parent: asyncua.Node, methodid: ua.NodeId, *args: Any
     """
     Call the OPC-UA method methodid on parent with python values as arguments.
     Return the CallMethodResult with its OutputArguments converted to python values.
+    Raise `ua.UaStatusCodeError` only for a Bad status: an Uncertain result is returned, so check its StatusCode.
     """
     arguments = [ua.Variant.from_python(arg) for arg in args]
     result = await _call_method(parent.session, parent.nodeid, methodid, arguments)
+    if result.StatusCode.is_bad():
+        raise ua.UaStatusCodeError(result.StatusCode.value)
     result.OutputArguments = [var.Value for var in result.OutputArguments or []]
     return result
 
@@ -60,9 +64,7 @@ async def _call_method(
     request.MethodId = methodid
     request.InputArguments = arguments
     results = await session.call([request])
-    res = results[0]
-    res.StatusCode.check()
-    return res
+    return results[0]
 
 
 def uamethod(func: Callable[_P, _R]) -> Callable[_P, _R]:
