@@ -2085,18 +2085,91 @@ async def test_connection_rejects_mismatched_message_encoding() -> None:
 
 
 @pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt])
-async def test_uadp_rejects_unsupported_security_modes_before_starting(mode: ua.MessageSecurityMode) -> None:
+def test_uadp_rejects_unsupported_security_modes_at_construction(mode: ua.MessageSecurityMode) -> None:
     group = WriterGroup.new_uadp(String("Writer"), UInt16(1))
     group._cfg.SecurityMode = mode
-    con = PubSubConnection.udp_uadp(
-        "Unsupported security", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+    with pytest.raises(ua.UaError, match="security"):
+        PubSubConnection.udp_uadp(
+            "Unsupported security", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+        )
+
+
+@pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt])
+def test_uadp_rejects_unsupported_security_modes_reader_group_at_construction(mode: ua.MessageSecurityMode) -> None:
+    group = ReaderGroup.new(name="ReaderGroup", enable=True)
+    group._cfg.SecurityMode = mode
+    with pytest.raises(ua.UaError, match="ReaderGroup"):
+        PubSubConnection.udp_uadp(
+            "Unsupported security", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), reader_groups=[group]
+        )
+
+
+@pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt])
+def test_uadp_rejects_secured_dataset_reader_override(mode: ua.MessageSecurityMode) -> None:
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(1)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(1),
+        name="Reader",
     )
+    reader._cfg.SecurityMode = mode
+    group = ReaderGroup.new(name="ReaderGroup", reader=[reader], enable=True)
+    with pytest.raises(ua.UaError, match="DataSetReader"):
+        PubSubConnection.udp_uadp(
+            "Unsupported security", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), reader_groups=[group]
+        )
+
+
+@pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt])
+async def test_uadp_rejects_late_secured_groups(mode: ua.MessageSecurityMode) -> None:
+    con = PubSubConnection.udp_uadp("Late groups", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"))
+    group = WriterGroup.new_uadp(String("Writer"), UInt16(1))
+    group._cfg.SecurityMode = mode
+    with pytest.raises(ua.UaError, match="security"):
+        await con.add_writer_group(group)
+    reader_group = ReaderGroup.new(name="ReaderGroup", enable=True)
+    reader_group._cfg.SecurityMode = mode
+    with pytest.raises(ua.UaError, match="security"):
+        await con.add_reader_group(reader_group)
+
+
+async def test_uadp_start_rejects_secured_reader_added_after_construction() -> None:
+    group = ReaderGroup.new(name="ReaderGroup", enable=True)
+    con = PubSubConnection.udp_uadp(
+        "Late reader", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), reader_groups=[group]
+    )
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(1)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(1),
+        name="Reader",
+    )
+    reader._cfg.SecurityMode = ua.MessageSecurityMode.SignAndEncrypt
+    await group.add_dataset_reader(reader)
     with pytest.raises(ua.UaError, match="security"):
         await con.start()
 
     assert con._transport is None
     assert con._protocol is None
     assert con._writer_tasks is None
+
+
+def test_uadp_warns_on_security_settings_with_unsecured_mode(caplog: pytest.LogCaptureFixture) -> None:
+    group = WriterGroup.new_uadp(String("Writer"), UInt16(1))
+    group._cfg.SecurityMode = ua.MessageSecurityMode.None_
+    group._cfg.SecurityGroupId = String("group-1")
+    with caplog.at_level(logging.WARNING):
+        PubSubConnection.udp_uadp(
+            "Inconsistent", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4842"), writer_groups=[group]
+        )
+    assert "SecurityGroupId" in caplog.text
+
+
+def test_mqtt_json_connection_ignores_uadp_security_mode() -> None:
+    group = WriterGroup.new_uadp(String("Writer"), UInt16(1))
+    group._cfg.SecurityMode = ua.MessageSecurityMode.SignAndEncrypt
+    con = PubSubConnection.mqtt_json("json", UInt16(1), writer_groups=[group])
+    assert con.get_writer_group(String("Writer")) is group
 
 
 @pytest.mark.parametrize("mode", [ua.MessageSecurityMode.Invalid, ua.MessageSecurityMode.None_])

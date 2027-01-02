@@ -17,6 +17,7 @@ from ..common.node import Node
 from ..pubsub.information_model import PubSubInformationModel
 from ..ua import (
     Byte,
+    EndpointDescription,
     Int32,
     LocalizedText,
     NodeId,
@@ -122,6 +123,7 @@ class PubSubConnection(PubSubInformationModel):
             self._network_settings = UdpSettings.from_cfg(self._cfg)
         self._writer_groups = [WriterGroup(cfg) for cfg in self._cfg.WriterGroups]
         self._reader_groups = [ReaderGroup(cfg) for cfg in self._cfg.ReaderGroups]
+        self._validate_security_settings()
         self._receiver: PubSubReceiver = self
         self._transport: asyncio.DatagramTransport | None = None
         self._protocol: OpcUdp | None = None
@@ -225,6 +227,7 @@ class PubSubConnection(PubSubInformationModel):
             o._writer_groups = writer_groups
         if reader_groups is not None:
             o._reader_groups = reader_groups
+        o._validate_security_settings()
         return o
 
     async def get_name(self) -> String | None:
@@ -239,6 +242,13 @@ class PubSubConnection(PubSubInformationModel):
         """
         Adds a writer group
         """
+        self._validate_group_security(
+            "WriterGroup",
+            writer_group._cfg.Name,
+            writer_group._cfg.SecurityMode,
+            writer_group._cfg.SecurityGroupId,
+            writer_group._cfg.SecurityKeyServices,
+        )
         self._cfg.WriterGroups.append(writer_group._cfg)
         self._writer_groups.append(writer_group)
         if self._node is not None and self._server is not None:
@@ -248,10 +258,63 @@ class PubSubConnection(PubSubInformationModel):
         """
         Adds a reader group
         """
+        self._validate_reader_group_security(reader)
         self._cfg.ReaderGroups.append(reader._cfg)
         self._reader_groups.append(reader)
         if self._node is not None and self._server is not None:
             await reader._init_information_model(self._node, self._server)
+
+    def _validate_group_security(
+        self,
+        kind: str,
+        name: String | None,
+        security_mode: MessageSecurityMode,
+        security_group_id: String | None,
+        security_key_services: list[EndpointDescription],
+    ) -> None:
+        if security_mode in (MessageSecurityMode.Sign, MessageSecurityMode.SignAndEncrypt):
+            raise UaError(
+                f"UADP message security ({security_mode.name}) is not supported in {kind} '{name}'; "
+                "use MessageSecurityMode.None_"
+            )
+        if security_group_id or security_key_services:
+            logger.warning(
+                "UADP %s '%s' sets SecurityGroupId/SecurityKeyServices with unsecured SecurityMode (%s)",
+                kind,
+                name,
+                security_mode.name,
+            )
+
+    def _validate_reader_group_security(self, group: ReaderGroup) -> None:
+        self._validate_group_security(
+            "ReaderGroup",
+            group._cfg.Name,
+            group._cfg.SecurityMode,
+            group._cfg.SecurityGroupId,
+            group._cfg.SecurityKeyServices,
+        )
+        for reader in group._reader:
+            self._validate_group_security(
+                "DataSetReader",
+                reader._cfg.Name,
+                reader._cfg.SecurityMode,
+                reader._cfg.SecurityGroupId,
+                reader._cfg.SecurityKeyServices,
+            )
+
+    def _validate_security_settings(self) -> None:
+        if self._cfg.TransportProfileUri == MQTT_JSON_PROFILE:
+            return
+        for writer_group in self._writer_groups:
+            self._validate_group_security(
+                "WriterGroup",
+                writer_group._cfg.Name,
+                writer_group._cfg.SecurityMode,
+                writer_group._cfg.SecurityGroupId,
+                writer_group._cfg.SecurityKeyServices,
+            )
+        for reader_group in self._reader_groups:
+            self._validate_reader_group_security(reader_group)
 
     def get_config(self) -> PubSubConnectionDataType:
         """
@@ -297,10 +360,7 @@ class PubSubConnection(PubSubInformationModel):
         """
         logging.info("Starting Connection %s", await self.get_name())
         is_json = self._cfg.TransportProfileUri == MQTT_JSON_PROFILE
-        if not is_json:
-            for group in self._writer_groups:
-                if group._cfg.SecurityMode in (MessageSecurityMode.Sign, MessageSecurityMode.SignAndEncrypt):
-                    raise UaError("UADP message security is not supported; use MessageSecurityMode.None_")
+        self._validate_security_settings()
         for group in self._writer_groups:
             msg_cfg = group.get_msg_cfg()
             if isinstance(msg_cfg, JsonWriterGroupMessageDataType) != is_json:
