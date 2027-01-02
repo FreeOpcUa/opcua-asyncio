@@ -10,10 +10,14 @@ from asyncua.crypto.uacrypto import hmac_sha256
 from asyncua.pubsub.security import (
     SECURITY_POLICY_PUBSUB_AES128_CTR,
     SECURITY_POLICY_PUBSUB_AES256_CTR,
+    UadpKeyExpiredError,
+    UadpKeyNotAvailableError,
+    UadpKeyStaleError,
     UadpKeyStore,
     UadpMessageProtector,
     UadpSecurityContext,
     UadpSecurityKey,
+    UadpUnknownSecurityTokenError,
     get_uadp_security_policy,
 )
 from asyncua.pubsub.uadp import (
@@ -329,3 +333,207 @@ def test_two_key_overlap_window() -> None:
     assert new.SecurityHeader.SecurityTokenId == UInt32(8)
     assert decoded_old.Payload == old.Payload
     assert decoded_new.Payload == new.Payload
+
+
+class _FakeClock:
+    def __init__(self, start: float = 1000.0) -> None:
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_missing_security_group_has_no_key_material() -> None:
+    store = UadpKeyStore()
+    with pytest.raises(UadpKeyNotAvailableError):
+        store.get_current_key("OtherGroup")
+    assert not store.has_keys("OtherGroup")
+
+
+def test_install_key_set_validity_windows() -> None:
+    # Part 14 8.3.2: the first pulled key is current until TimeToNextKey
+    # elapses, every following key for KeyLifetime.
+    clock = _FakeClock()
+    store = UadpKeyStore(clock=clock)
+    store.install_key_set(GROUP, [_key(7), _key(8)], first_token_id=7, time_to_next_key=10.0, key_lifetime=20.0)
+    assert store.get_current_key(GROUP).SecurityTokenId == 7
+    clock.now += 9.999
+    assert store.get_current_key(GROUP).SecurityTokenId == 7
+    clock.now += 0.001  # t0 + TimeToNextKey: the first key expires
+    assert store.get_current_key(GROUP).SecurityTokenId == 8
+    clock.now += 25.0  # the second key expires as well
+    with pytest.raises(UadpKeyExpiredError):
+        store.get_current_key(GROUP)
+    assert store.has_keys(GROUP)
+
+
+def test_install_key_set_merge_rules() -> None:
+    # Part 14 8.3.2: a known FirstTokenId replaces the list from that
+    # position on, the token following the last installed one appends, an
+    # unknown token discards and replaces the list.
+    store = UadpKeyStore()
+
+    def tokens() -> list[int]:
+        return [int(entry.key.SecurityTokenId) for entry in store._keys[GROUP]]
+
+    store.install_key_set(GROUP, [_key(7), _key(8)], first_token_id=7, time_to_next_key=10.0, key_lifetime=20.0)
+    assert tokens() == [7, 8]
+    # Known token 8: replace from that position on.
+    store.install_key_set(GROUP, [_key(8), _key(9)], first_token_id=8, time_to_next_key=10.0, key_lifetime=20.0)
+    assert tokens() == [7, 8, 9]
+    # Token 10 follows the last installed token 9: append.
+    store.install_key_set(GROUP, [_key(10), _key(11)], first_token_id=10, time_to_next_key=10.0, key_lifetime=20.0)
+    assert tokens() == [7, 8, 9, 10, 11]
+    # Unknown token 20: discard and replace.
+    store.install_key_set(GROUP, [_key(20), _key(21)], first_token_id=20, time_to_next_key=10.0, key_lifetime=20.0)
+    assert tokens() == [20, 21]
+
+
+def test_install_key_set_caps_the_installed_list() -> None:
+    store = UadpKeyStore()
+    keys = [_key(token) for token in range(1, 25)]
+    store.install_key_set(GROUP, keys, first_token_id=1, time_to_next_key=10.0, key_lifetime=20.0)
+    assert [int(entry.key.SecurityTokenId) for entry in store._keys[GROUP]] == list(range(9, 25))
+
+
+def test_protector_sequence_resets_on_windowed_key_rotation() -> None:
+    # Table 156: the sequence number resets when the key material changes;
+    # with pulled keys the current key changes at the validity window edge.
+    clock = _FakeClock()
+    store = UadpKeyStore(clock=clock)
+    store.install_key_set(GROUP, [_key(7), _key(8)], first_token_id=7, time_to_next_key=10.0, key_lifetime=20.0)
+    protector = UadpMessageProtector(GROUP, MessageSecurityMode.Sign, store, rng=_fixed_rng, clock=clock)
+    msg1 = _probe_msg()
+    protector.seal(msg1)
+    clock.now += 10.0  # rotate to the next key
+    msg2 = _probe_msg()
+    protector.seal(msg2)
+    assert msg1.SecurityHeader.SecurityTokenId == UInt32(7)
+    assert msg1.SecurityHeader.MessageNonce.endswith((1).to_bytes(4, "little"))
+    assert msg2.SecurityHeader.SecurityTokenId == UInt32(8)
+    assert msg2.SecurityHeader.MessageNonce.endswith((1).to_bytes(4, "little"))
+
+
+def test_force_key_reset_pins_key_for_the_grace_period() -> None:
+    # Table 154 bit 3: after the sequence space is exhausted the old key
+    # stays pinned for at least five times the KeepAliveTime; once the grace
+    # period elapsed, the new key is used and the flag clears.
+    clock = _FakeClock()
+    store = UadpKeyStore(clock=clock)
+    store.add_key(GROUP, _key(7))
+    protector = UadpMessageProtector(
+        GROUP, MessageSecurityMode.Sign, store, rng=_fixed_rng, keep_alive_time=2.0, clock=clock
+    )
+    protector.seal(_probe_msg())  # initializes the per-key sequence with 1
+    protector._sequence_number = 0xFFFFFFFF
+    protector.seal(_probe_msg())  # consumes the maximum sequence number
+    msg = _probe_msg()
+    protector.seal(msg)  # sequence wraps: flag set, key 7 pinned
+    store.add_key(GROUP, _key(8))
+    # Within the grace period (2 s * 5): keep the pinned key and the flag.
+    msg = _probe_msg()
+    protector.seal(msg)
+    assert msg.SecurityHeader.SecurityTokenId == UInt32(7)
+    assert UadpSecurityFlags.FORCE_KEY_RESET in msg.SecurityHeader.SecurityFlags
+    # Past the grace period: switch to the new key and clear the flag.
+    clock.now += 10.0
+    msg = _probe_msg()
+    protector.seal(msg)
+    assert msg.SecurityHeader.SecurityTokenId == UInt32(8)
+    assert UadpSecurityFlags.FORCE_KEY_RESET not in msg.SecurityHeader.SecurityFlags
+
+
+def test_force_key_reset_keeps_pinned_key_without_new_material() -> None:
+    # No new key arrived during the grace period: keep pinning the old key
+    # and keep the flag set until a key rotation happens.
+    clock = _FakeClock()
+    store = UadpKeyStore(clock=clock)
+    store.add_key(GROUP, _key(7))
+    protector = UadpMessageProtector(
+        GROUP, MessageSecurityMode.Sign, store, rng=_fixed_rng, keep_alive_time=1.0, clock=clock
+    )
+    protector.seal(_probe_msg())  # initializes the per-key sequence with 1
+    protector._sequence_number = 0xFFFFFFFF
+    protector.seal(_probe_msg())  # consumes the maximum sequence number
+    msg = _probe_msg()
+    protector.seal(msg)  # sequence wraps: flag set, key 7 pinned
+    clock.now += 60.0  # grace period elapsed, but no new key
+    msg = _probe_msg()
+    protector.seal(msg)
+    assert msg.SecurityHeader.SecurityTokenId == UInt32(7)
+    assert UadpSecurityFlags.FORCE_KEY_RESET in msg.SecurityHeader.SecurityFlags
+
+
+def test_unknown_security_token_raises_the_repull_error() -> None:
+    # Part 14 8.3.2: an unknown SecurityTokenId must be distinguishable so
+    # the application pulls new keys before the message can be verified.
+    store = UadpKeyStore()
+    store.add_key(GROUP, _key(7))
+    protector = UadpMessageProtector(GROUP, MessageSecurityMode.SignAndEncrypt, store, rng=_fixed_rng)
+    msg = _probe_msg()
+    protector.seal(msg)
+    context = UadpSecurityContext(UadpKeyStore())
+    with pytest.raises(UadpUnknownSecurityTokenError) as exc_info:
+        UadpNetworkMessage.from_binary(Buffer(msg.Sealed), unprotect=context.unprotect)
+    assert exc_info.value.token_id == 7
+    assert isinstance(exc_info.value, UaError)
+
+
+def test_force_key_reset_callback_fires_after_verification() -> None:
+    # Table 154 bit 3: the flag is authenticated like the rest of the
+    # SecurityHeader; act on it only once the message verified.
+    store = UadpKeyStore()
+    store.add_key(GROUP, _key(7))
+    protector = UadpMessageProtector(GROUP, MessageSecurityMode.Sign, store, rng=_fixed_rng)
+    protector.seal(_probe_msg())  # initializes the per-key sequence with 1
+    protector._sequence_number = 0xFFFFFFFF
+    protector.seal(_probe_msg())  # consumes the maximum sequence number
+    msg = _probe_msg()
+    protector.seal(msg)  # sequence wraps: FORCE_KEY_RESET flag set
+    assert UadpSecurityFlags.FORCE_KEY_RESET in msg.SecurityHeader.SecurityFlags
+    seen: list[int] = []
+    context = UadpSecurityContext(store, on_force_key_reset=seen.append)
+    decoded = UadpNetworkMessage.from_binary(Buffer(msg.Sealed), unprotect=context.unprotect)
+    assert decoded.SecurityHeader.SecurityFlags & UadpSecurityFlags.FORCE_KEY_RESET
+    assert seen == [7]
+    # A message that fails verification must not trigger the callback.
+    tampered = bytearray(msg.Sealed)
+    tampered[len(tampered) - 33] ^= 0x01  # a payload byte in front of the signature
+    seen.clear()
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(bytes(tampered)), unprotect=context.unprotect)
+    assert seen == []
+
+
+def test_subscriber_stops_processing_keys_older_than_two_key_lifetime() -> None:
+    # Part 14 6.2.12.2: a Subscriber receiving messages for a key longer
+    # than two times the KeyLifetime shall stop processing them.
+    clock = _FakeClock()
+    store = UadpKeyStore(clock=clock)
+    store.install_key_set(GROUP, [_key(7), _key(8)], first_token_id=7, time_to_next_key=10.0, key_lifetime=20.0)
+    protector = UadpMessageProtector(GROUP, MessageSecurityMode.Sign, store, rng=_fixed_rng, clock=clock)
+    msg = _probe_msg()
+    protector.seal(msg)
+    context = UadpSecurityContext(store)
+    UadpNetworkMessage.from_binary(Buffer(msg.Sealed), unprotect=context.unprotect)
+    clock.now += 39.0  # the key is still younger than two times the KeyLifetime (40 s)
+    UadpNetworkMessage.from_binary(Buffer(msg.Sealed), unprotect=context.unprotect)
+    clock.now += 1.0
+    with pytest.raises(UadpKeyStaleError) as exc_info:
+        UadpNetworkMessage.from_binary(Buffer(msg.Sealed), unprotect=context.unprotect)
+    assert exc_info.value.token_id == 7
+
+
+def test_keys_installed_without_timing_never_become_stale() -> None:
+    # Programmatically installed keys carry no KeyLifetime; the 6.2.12.2
+    # deadline does not apply to them.
+    clock = _FakeClock()
+    store = UadpKeyStore(clock=clock)
+    store.add_key(GROUP, _key(7))
+    protector = UadpMessageProtector(GROUP, MessageSecurityMode.Sign, store, rng=_fixed_rng, clock=clock)
+    msg = _probe_msg()
+    protector.seal(msg)
+    clock.now += 10_000.0
+    context = UadpSecurityContext(store)
+    decoded = UadpNetworkMessage.from_binary(Buffer(msg.Sealed), unprotect=context.unprotect)
+    assert decoded.Payload == msg.Payload
