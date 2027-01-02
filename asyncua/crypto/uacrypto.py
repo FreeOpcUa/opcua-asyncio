@@ -250,6 +250,20 @@ def cipher_decrypt(cipher: Cipher[modes.CBC], data: bytes) -> bytes:
     return decryptor.update(data) + decryptor.finalize()
 
 
+def cipher_aes_ctr(key: bytes, init_vec: bytes) -> Cipher[modes.CTR]:
+    """
+    AES in counter mode; a stream cipher, encryptor and decryptor are the
+    same operation. The full 128-bit init_vec is used as the initial counter
+    block and incremented big-endian per 16-byte block.
+    """
+    return Cipher(algorithms.AES(key), modes.CTR(init_vec), default_backend())
+
+
+def aes_ctr_crypt(key: bytes, init_vec: bytes, data: bytes) -> bytes:
+    encryptor = cipher_aes_ctr(key, init_vec).encryptor()
+    return encryptor.update(data) + encryptor.finalize()
+
+
 def hmac_sha1(key: bytes, message: bytes) -> bytes:
     hasher = hmac.HMAC(key, hashes.SHA1(), backend=default_backend())
     hasher.update(message)
