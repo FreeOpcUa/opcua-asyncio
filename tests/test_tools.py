@@ -37,7 +37,7 @@ def test_cli_tools(running_server):
 
     for tool in (uaread, uals, uawrite, uahistoryread, uaclient, uadiscover, uacall):
         # It's necessary to mock argv, else the tool is invoked with *pytest's* argv
-        with patch.object(sys, "argv", tool_opts[tool]):
+        with patch.object(sys, "argv", tool_opts[tool]), patch("asyncua.tools.start_ipython"):
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
                 result = executor.submit(tool)
                 for future in concurrent.futures.as_completed([result]):
@@ -45,6 +45,19 @@ def test_cli_tools(running_server):
                     # py3.6 returns SystemExit(0,)
                     str_exp = repr(exception).replace(",", "")
                     assert str_exp == "SystemExit(0)"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
+def test_uaclient_shell_provides_nodes(running_server):
+    proc = subprocess.run(
+        [sys.executable, "tools/uaclient", "-u", running_server, "-n", RW_NODE],
+        input="print([node.read_browse_name().Name for node in (root, objects, mynode)])\n",
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert "['Root', 'Objects', 'ProductUri']" in proc.stdout
+    assert proc.returncode == 0
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")

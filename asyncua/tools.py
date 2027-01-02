@@ -9,15 +9,15 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 try:
-    from IPython import embed
+    from IPython import start_ipython
 except ImportError:
     import code
 
-    def embed() -> None:
-        code.interact(local=dict(globals(), **locals()))
+    def start_ipython(argv: list[str] | None = None, **kwargs: Any) -> Any:
+        code.interact(local=kwargs["user_ns"])
 
 
-from asyncua import Client, Node, Server, ua, uamethod
+from asyncua import Client, Node, Server, sync, ua, uamethod
 from asyncua.ua.uaerrors import UaError, UaStatusCodeError
 
 
@@ -569,10 +569,6 @@ def endpoint_to_strings(ep: Any) -> list[tuple[str, Any]]:
 
 
 def uaclient() -> None:
-    asyncio.run(_uaclient())
-
-
-async def _uaclient() -> None:
     parser = argparse.ArgumentParser(
         description="Connect to server and start python shell. root and objects nodes are available."
         "Node specificed in command line is available as mynode variable"
@@ -582,19 +578,26 @@ async def _uaclient() -> None:
     parser.add_argument("-k", "--private_key", help="set client private key")
     args = parse_args(parser)
 
-    client = Client(args.url, timeout=args.timeout)
-    await _configure_client_with_args(client, args)
-    if args.certificate:
-        await client.load_client_certificate(args.certificate)
-    if args.private_key:
-        await client.load_private_key(args.private_key)
+    with sync.ThreadLoop() as tloop:
+        client = sync.Client(args.url, timeout=args.timeout, tloop=tloop)
+        tloop.post(_configure_client_with_args(client.aio_obj, args))
+        if args.certificate:
+            client.load_client_certificate(args.certificate)
+        if args.private_key:
+            client.load_private_key(args.private_key)
 
-    try:
-        async with client:
-            await get_node(client, args)
-    except (OSError, concurrent.futures.TimeoutError) as e:
-        print(e)
-        sys.exit(1)
+        try:
+            with client:
+                namespace = {
+                    "client": client,
+                    "root": client.nodes.root,
+                    "objects": client.nodes.objects,
+                    "mynode": sync.SyncNode(tloop, tloop.post(get_node(client.aio_obj, args))),
+                }
+                start_ipython(argv=[], user_ns=namespace)
+        except (OSError, concurrent.futures.TimeoutError) as e:
+            print(e)
+            sys.exit(1)
 
     sys.exit(0)
 
@@ -682,7 +685,7 @@ async def _uaserver() -> None:
     try:
         async with server:
             if args.shell:
-                embed()
+                start_ipython(argv=[], user_ns={**globals(), **locals()})
             elif args.populate:
                 count = 0
                 while True:
