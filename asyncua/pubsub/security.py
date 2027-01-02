@@ -394,8 +394,8 @@ class UadpSecurityContext:
     unknown SecurityTokenId raises UadpUnknownSecurityTokenError so the
     application can pull new keys first (Part 14 8.3.2). The FORCE_KEY_RESET
     flag is authenticated like the rest of the SecurityHeader; once the
-    message verified, the optional callback reports the SecurityTokenId so
-    the application can force a key pull (Table 154 bit 3).
+    message verified and was accepted, the optional callback reports the
+    SecurityTokenId so the application can force a key pull (Table 154 bit 3).
     """
 
     def __init__(
@@ -426,9 +426,6 @@ class UadpSecurityContext:
         prefix = data.consumed()
         key = self._find_key(prefix, region, signature, int(header.SecurityTokenId))
         policy = get_uadp_security_policy(key.SecurityPolicyUri)
-        if UadpSecurityFlags.FORCE_KEY_RESET in flags and self._on_force_key_reset is not None:
-            # Table 154 bit 3: act on the flag only once the message verified.
-            self._on_force_key_reset(int(header.SecurityTokenId))
         if UadpSecurityFlags.ENCRYPTED in flags:
             if int(header.NonceLength) != policy.MessageNonceSize:
                 raise UaError("UADP MessageNonce length does not match the security policy")
@@ -443,6 +440,10 @@ class UadpSecurityContext:
             raise UaError("UADP SecurityFooterSize exceeds the secured region")
         msg.SecurityFooter = region[len(region) - footer_size :] if footer_size else b""
         msg.Signature = signature
+        # Table 154 bit 3: act on the flag only once the message verified and
+        # was fully accepted; a later drop must not trigger a key pull.
+        if UadpSecurityFlags.FORCE_KEY_RESET in flags and self._on_force_key_reset is not None:
+            self._on_force_key_reset(int(header.SecurityTokenId))
         return Buffer(region[: len(region) - footer_size])
 
     def _find_key(self, prefix: bytes, region: bytes, signature: bytes, token_id: int) -> UadpSecurityKey:

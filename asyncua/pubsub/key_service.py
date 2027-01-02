@@ -257,6 +257,14 @@ def parse_get_security_keys(security_group_id: str, outputs: list[Variant]) -> U
     blobs = _variant_blobs(outputs[2], "Keys")
     time_to_next_key = _variant_duration_ms(outputs[3], "TimeToNextKey")
     key_lifetime = _variant_duration_ms(outputs[4], "KeyLifetime")
+    # Part 14 8.3.2: the validity windows anchor at these durations; a negative
+    # TimeToNextKey or non-positive KeyLifetime makes every key window
+    # degenerate (immediately stale or expired).
+    if time_to_next_key < 0 or key_lifetime <= 0:
+        raise UadpKeyServiceError(
+            f"GetSecurityKeys for SecurityGroupId '{security_group_id}' returned invalid durations: "
+            f"TimeToNextKey={time_to_next_key}s, KeyLifetime={key_lifetime}s"
+        )
     # Part 14 7.2.4.4.3.1 Table 155: SigningKey, EncryptingKey, KeyNonce.
     blob_size = UADP_SIGNING_KEY_SIZE + policy.EncryptingKeySize + UADP_KEY_NONCE_SIZE
     keys: list[UadpSecurityKey] = []
@@ -301,6 +309,7 @@ class UadpKeyServiceClient:
     def __init__(self, client: Client, credentials: UadpKeyServiceCredentials | None = None) -> None:
         self._client = client
         self._credentials = credentials
+        self._connect_lock = asyncio.Lock()
 
     @property
     def channel_security_policy_uri(self) -> str:
@@ -312,11 +321,12 @@ class UadpKeyServiceClient:
         return str(self._client.security_policy.URI)
 
     async def _ensure_connected(self) -> None:
-        if self._credentials is not None:
-            self._client.set_user(self._credentials.username)
-            self._client.set_password(self._credentials.password)
-        if self._client.state != UaClientState.CONNECTED:
-            await self._client.connect()
+        async with self._connect_lock:
+            if self._credentials is not None:
+                self._client.set_user(self._credentials.username)
+                self._client.set_password(self._credentials.password)
+            if self._client.state != UaClientState.CONNECTED:
+                await self._client.connect()
 
     async def get_security_keys(
         self,
@@ -417,22 +427,29 @@ class UadpKeyPullSession:
     async def _pull(self) -> None:
         result: UadpKeyPullResult | None = None
         try:
-            result = await self._fetch(self._security_group_id, _PULL_STARTING_TOKEN_ID)
+            pulled = await self._fetch(self._security_group_id, _PULL_STARTING_TOKEN_ID)
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("Key pull for SecurityGroupId '%s' failed", self._security_group_id)
             self._last_pull_succeeded = False
         else:
-            self._key_lifetime = result.key_lifetime
-            self._last_pull_succeeded = True
-            self._key_store.install_key_set(
-                self._security_group_id,
-                result.keys,
-                result.first_token_id,
-                result.time_to_next_key,
-                result.key_lifetime,
-            )
+            if pulled.keys:
+                self._key_lifetime = pulled.key_lifetime
+                self._last_pull_succeeded = True
+                self._key_store.install_key_set(
+                    self._security_group_id,
+                    pulled.keys,
+                    pulled.first_token_id,
+                    pulled.time_to_next_key,
+                    pulled.key_lifetime,
+                )
+                result = pulled
+            else:
+                # A response without keys installs nothing; the pull counts as
+                # failed so the components stay PreOperational (Part 14 §5.4.5.3).
+                logger.warning("GetSecurityKeys for SecurityGroupId '%s' returned no keys", self._security_group_id)
+                self._last_pull_succeeded = False
         if self._on_result is not None:
             try:
                 await self._on_result(self._security_group_id, result)

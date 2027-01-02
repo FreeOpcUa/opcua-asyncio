@@ -505,6 +505,32 @@ def test_force_key_reset_callback_fires_after_verification() -> None:
     assert seen == []
 
 
+def test_force_key_reset_callback_does_not_fire_when_message_is_dropped_after_verification() -> None:
+    # Table 154 bit 3: the message verified but is still dropped (here the
+    # NonceLength does not match the policy); the callback must not have fired.
+    store = UadpKeyStore()
+    key = _key(7)
+    store.add_key(GROUP, key)
+    msg = UadpNetworkMessage(
+        Payload=UadpDiscoveryProbe(ProbeType=Byte(2)),
+        SecurityHeader=UadpSecurityHeader(
+            SecurityFlags=UadpSecurityFlags.SIGNED | UadpSecurityFlags.ENCRYPTED | UadpSecurityFlags.FORCE_KEY_RESET,
+            SecurityTokenId=UInt32(7),
+            NonceLength=Byte(4),
+            MessageNonce=bytes(4),
+        ),
+    )
+    prefix = msg._pack_prefix()
+    region = msg._pack_payload_bytes()
+    msg.Signature = hmac_sha256(key.SigningKey, prefix + region)
+    msg.Sealed = prefix + region + msg.Signature
+    seen: list[int] = []
+    context = UadpSecurityContext(store, on_force_key_reset=seen.append)
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(msg.Sealed), unprotect=context.unprotect)
+    assert seen == []
+
+
 def test_subscriber_stops_processing_keys_older_than_two_key_lifetime() -> None:
     # Part 14 6.2.12.2: a Subscriber receiving messages for a key longer
     # than two times the KeyLifetime shall stop processing them.

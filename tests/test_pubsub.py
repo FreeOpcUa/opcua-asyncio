@@ -3770,6 +3770,15 @@ def test_parse_get_security_keys_rejects_malformed_outputs() -> None:
         )
 
 
+def test_parse_get_security_keys_rejects_invalid_durations() -> None:
+    # Part 14 8.3.2: a non-positive KeyLifetime or negative TimeToNextKey
+    # would make every validity window degenerate.
+    with pytest.raises(UadpKeyServiceError, match="TimeToNextKey"):
+        parse_get_security_keys("grp", _key_service_outputs(time_to_next_key_ms=-1000))
+    with pytest.raises(UadpKeyServiceError, match="KeyLifetime"):
+        parse_get_security_keys("grp", _key_service_outputs(key_lifetime_ms=0))
+
+
 def test_key_pull_session_delay_schedule() -> None:
     async def _unused(security_group_id: str, starting_token_id: int) -> UadpKeyPullResult:
         raise AssertionError("no pull expected")
@@ -3893,6 +3902,37 @@ async def test_key_service_client_applies_credentials_and_connects() -> None:
     assert events == ["user:user", "password", "connect", "user:user", "password"]
 
 
+async def test_key_service_client_serializes_concurrent_connects() -> None:
+    # Two pull sessions of one connection share the client; concurrent
+    # _ensure_connected calls must not start two connect() sequences.
+    connects_started = 0
+    release = asyncio.Event()
+
+    class _FakeClient:
+        state = UaClientState.DISCONNECTED
+
+        def set_user(self, username: str) -> None:
+            pass
+
+        def set_password(self, password: str) -> None:
+            pass
+
+        async def connect(self) -> None:
+            nonlocal connects_started
+            connects_started += 1
+            await release.wait()
+            self.state = UaClientState.CONNECTED
+
+    service = UadpKeyServiceClient(cast("Client", _FakeClient()))
+    first = asyncio.create_task(service._ensure_connected())
+    await asyncio.sleep(0)
+    second = asyncio.create_task(service._ensure_connected())
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(first, second)
+    assert connects_started == 1
+
+
 class _SwitchableKeyServiceClient(UadpKeyServiceClient):
     """Key service stub for connection wiring tests."""
 
@@ -3947,6 +3987,27 @@ async def test_reader_group_stays_preoperational_when_initial_pull_fails() -> No
             await asyncio.sleep(0.005)
         assert await group.get_state() == ua.PubSubState.Operational
         assert client.calls == ["grp", "grp"]  # the failed initial pull and the recovery pull
+    finally:
+        await con.stop()
+
+
+async def test_reader_group_stays_preoperational_when_pull_returns_no_keys() -> None:
+    # Part 14 §5.4.5.3: a response without keys installs nothing; the pull
+    # counts as failed and the reader group must not become Operational.
+    con, group = await _secured_udp_connection("No keys", "grp")
+    client = _SwitchableKeyServiceClient()
+    client.result = UadpKeyPullResult(
+        security_policy_uri=SECURITY_POLICY_PUBSUB_AES128_CTR,
+        first_token_id=7,
+        keys=[],
+        time_to_next_key=60.0,
+        key_lifetime=120.0,
+    )
+    con._key_service_client = client
+    await con.start()
+    try:
+        assert client.calls == ["grp"]
+        assert await group.get_state() == ua.PubSubState.PreOperational
     finally:
         await con.stop()
 
