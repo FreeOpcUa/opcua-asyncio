@@ -50,6 +50,12 @@ class SessionState(Enum):
 SessionActivationCallback = Callable[["UaSession"], Awaitable[ua.ActivateSessionParameters]]
 
 
+def _local_namespace_uri(nodeid: ua.NodeId) -> str | None:
+    if not isinstance(nodeid, ua.ExpandedNodeId) or nodeid.ServerIndex:
+        return None
+    return nodeid.NamespaceUri or None
+
+
 class UaSession(AbstractSession):
     """
     Owns the OPC-UA session: authentication token, publish loop, subscription
@@ -72,6 +78,7 @@ class UaSession(AbstractSession):
         self._state: SessionState = SessionState.NEW
         self._subscription_callbacks: dict[int, Callable[..., Any]] = {}
         self._publish_task: asyncio.Task[None] | None = None
+        self._namespace_array: list[str] = []
 
     @property
     def observer(self) -> Observer:
@@ -148,6 +155,7 @@ class UaSession(AbstractSession):
         self.session_id = response.Parameters.SessionId
         self.create_session_result = response.Parameters
         self._server_nonce = response.Parameters.ServerNonce
+        self._namespace_array = []
         self._set_state(SessionState.CREATED)
         return response.Parameters
 
@@ -296,6 +304,7 @@ class UaSession(AbstractSession):
         response = struct_from_binary(ua.BrowseResponse, data)
         self.logger.debug(response)
         response.ResponseHeader.ServiceResult.check()
+        await self._resolve_references(response.Results)
         return response.Results
 
     async def browse_next(self, parameters: ua.BrowseNextParameters) -> list[ua.BrowseResult]:
@@ -306,6 +315,7 @@ class UaSession(AbstractSession):
         response = struct_from_binary(ua.BrowseNextResponse, data)
         self.logger.debug(response)
         response.ResponseHeader.ServiceResult.check()
+        await self._resolve_references(response.Parameters.Results)
         return response.Parameters.Results
 
     async def translate_browsepaths_to_nodeids(self, parameters: list[ua.BrowsePath]) -> list[ua.BrowsePathResult]:
@@ -316,7 +326,39 @@ class UaSession(AbstractSession):
         response = struct_from_binary(ua.TranslateBrowsePathsToNodeIdsResponse, data)
         self.logger.debug(response)
         response.ResponseHeader.ServiceResult.check()
+        targets = [target for result in response.Results for target in result.Targets]
+        nodeids = await self._resolve_nodeids([target.TargetId for target in targets])
+        for target, nodeid in zip(targets, nodeids, strict=True):
+            target.TargetId = nodeid
         return response.Results
+
+    async def _resolve_references(self, results: list[ua.BrowseResult]) -> None:
+        references = [reference for result in results for reference in result.References]
+        nodeids = await self._resolve_nodeids([reference.NodeId for reference in references])
+        type_definitions = await self._resolve_nodeids([reference.TypeDefinition for reference in references])
+        for reference, nodeid, type_definition in zip(references, nodeids, type_definitions, strict=True):
+            reference.NodeId = nodeid
+            reference.TypeDefinition = type_definition
+
+    async def _resolve_nodeids(self, nodeids: list[ua.NodeId]) -> list[ua.NodeId]:
+        """
+        Replace the namespace URI of NodeIds of this server by its index in the server's NamespaceArray:
+        a request field of type NodeId cannot carry a URI. NodeIds with an unknown URI are returned unchanged.
+        """
+        uris = {uri for nodeid in nodeids if (uri := _local_namespace_uri(nodeid))}
+        if not uris.issubset(self._namespace_array):
+            self._namespace_array = await self._read_namespace_array()
+        return [self._resolve_nodeid(nodeid) for nodeid in nodeids]
+
+    def _resolve_nodeid(self, nodeid: ua.NodeId) -> ua.NodeId:
+        uri = _local_namespace_uri(nodeid)
+        if uri is None or uri not in self._namespace_array:
+            return nodeid
+        return ua.ExpandedNodeId(nodeid.Identifier, self._namespace_array.index(uri))
+
+    async def _read_namespace_array(self) -> list[str]:
+        [value] = await self.read_attributes([ua.NodeIds.Server_NamespaceArray], ua.AttributeIds.Value)
+        return value.Value.Value if value.Value is not None and value.Value.Value else []
 
     async def register_nodes(self, nodes: list[ua.NodeId]) -> list[ua.NodeId]:
         self.logger.info("register_nodes")
