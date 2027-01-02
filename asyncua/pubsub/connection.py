@@ -485,6 +485,11 @@ class PubSubConnection(PubSubInformationModel):
             self._key_pull_sessions[group_id] = session
             await session.start()
 
+    async def _stop_key_pull_sessions(self) -> None:
+        for session in self._key_pull_sessions.values():
+            await session.stop()
+        self._key_pull_sessions.clear()
+
     async def _mark_failed_key_pulls_preoperational(self) -> None:
         """
         Part 14 §5.4.5.3: reader groups whose initial key pull failed stay
@@ -611,55 +616,61 @@ class PubSubConnection(PubSubInformationModel):
         # Pull the UADP keys before opening the transport so secured groups
         # start in the right state (Part 14 §5.4.5.3); failures retry in the
         # background and leave the components PreOperational.
-        await self._start_key_pull_sessions()
-        loop = asyncio.get_event_loop()
-        sock, _, _ = self._network_settings.create_socket()
-        discovery_group = self._shared_discovery_group(sock.getsockname()[1])
-        if discovery_group is not None:
-            try:
-                self._network_settings.join_multicast_group(sock, discovery_group)
-            except UaError:
-                logger.warning("Cannot join the discovery multicast group %s on the data socket", discovery_group)
-        transport, protocol = await loop.create_datagram_endpoint(
-            lambda: self._network_factory(self._network_settings, self._receiver, self._cfg.PublisherId),
-            sock=sock,
-        )
-        if not isinstance(protocol, OpcUdp):
-            raise UaError("UDP factory did not create an OpcUdp protocol")
-        self._transport = transport
-        self._protocol = protocol
-        # UADP message security (Part 14 §7.2.4.4.3): incoming SecurityHeader
-        # messages are verified/decrypted by the protocol hook before their
-        # payload is processed; secured writer groups seal their messages.
-        # Keys are pulled from the Security Key Service by the key pull
-        # sessions started above (Part 14 §8.3.2).
-        self._reader_security = UadpSecurityContext(
-            self._security_key_store, on_force_key_reset=self._on_force_key_reset
-        )
-        protocol.set_unprotect(self._unprotect_uadp)
-        for writer_group in self._writer_groups:
-            self._init_writer_group_security(writer_group)
-        if self._writer_groups:
-            app = self._app
-            if app is None:
-                raise UaError("Writer groups require the connection to be added to a PubSub application")
-            self._writer_tasks = asyncio.gather(*[writer.run(protocol, app) for writer in self._writer_groups])
-        else:
-            self._writer_tasks = None
-        reader_tasks = asyncio.gather(*[reader.start() for reader in self._reader_groups])
-        await reader_tasks
-        # ReaderGroup.start() set Operational; reader groups whose initial key
-        # pull failed stay PreOperational until a later pull installs keys
-        # (Part 14 §5.4.5.3).
-        await self._mark_failed_key_pulls_preoperational()
-        protocol.set_receiver(self._receiver)
-        await self._set_state(PubSubState.Operational)
-        await self._start_discovery_listener()
-        rate = getattr(self._network_settings, "DiscoveryRate", 0)
-        if rate > 0:
-            addr = self._network_settings.discovery_address()
-            self._send_discovery_announcement(addr)
-            self._announcement_task = asyncio.create_task(self._discover_loop(rate))
+        try:
+            await self._start_key_pull_sessions()
+            loop = asyncio.get_event_loop()
+            sock, _, _ = self._network_settings.create_socket()
+            discovery_group = self._shared_discovery_group(sock.getsockname()[1])
+            if discovery_group is not None:
+                try:
+                    self._network_settings.join_multicast_group(sock, discovery_group)
+                except UaError:
+                    logger.warning("Cannot join the discovery multicast group %s on the data socket", discovery_group)
+            transport, protocol = await loop.create_datagram_endpoint(
+                lambda: self._network_factory(self._network_settings, self._receiver, self._cfg.PublisherId),
+                sock=sock,
+            )
+            if not isinstance(protocol, OpcUdp):
+                raise UaError("UDP factory did not create an OpcUdp protocol")
+            self._transport = transport
+            self._protocol = protocol
+            # UADP message security (Part 14 §7.2.4.4.3): incoming SecurityHeader
+            # messages are verified/decrypted by the protocol hook before their
+            # payload is processed; secured writer groups seal their messages.
+            # Keys are pulled from the Security Key Service by the key pull
+            # sessions started above (Part 14 §8.3.2).
+            self._reader_security = UadpSecurityContext(
+                self._security_key_store, on_force_key_reset=self._on_force_key_reset
+            )
+            protocol.set_unprotect(self._unprotect_uadp)
+            for writer_group in self._writer_groups:
+                self._init_writer_group_security(writer_group)
+            if self._writer_groups:
+                app = self._app
+                if app is None:
+                    raise UaError("Writer groups require the connection to be added to a PubSub application")
+                self._writer_tasks = asyncio.gather(*[writer.run(protocol, app) for writer in self._writer_groups])
+            else:
+                self._writer_tasks = None
+            reader_tasks = asyncio.gather(*[reader.start() for reader in self._reader_groups])
+            await reader_tasks
+            # ReaderGroup.start() set Operational; reader groups whose initial key
+            # pull failed stay PreOperational until a later pull installs keys
+            # (Part 14 §5.4.5.3).
+            await self._mark_failed_key_pulls_preoperational()
+            protocol.set_receiver(self._receiver)
+            await self._set_state(PubSubState.Operational)
+            await self._start_discovery_listener()
+            rate = getattr(self._network_settings, "DiscoveryRate", 0)
+            if rate > 0:
+                addr = self._network_settings.discovery_address()
+                self._send_discovery_announcement(addr)
+                self._announcement_task = asyncio.create_task(self._discover_loop(rate))
+        except Exception:
+            # A failed start must not leave the key pull sessions running: a
+            # retry would replace the session entries and orphan the old tasks.
+            await self._stop_key_pull_sessions()
+            raise
 
     def _shared_discovery_group(self, data_port: int) -> str | None:
         """The multicast discovery group when it sits on the data socket's port.
@@ -917,9 +928,7 @@ class PubSubConnection(PubSubInformationModel):
                 self._announcement_task.cancel()
                 await asyncio.gather(self._announcement_task, return_exceptions=True)
                 self._announcement_task = None
-            for session in self._key_pull_sessions.values():
-                await session.stop()
-            self._key_pull_sessions.clear()
+            await self._stop_key_pull_sessions()
             reader_results = await asyncio.gather(
                 *[reader.stop() for reader in self._reader_groups], return_exceptions=True
             )

@@ -174,6 +174,24 @@ def test_protect_unprotect_roundtrip(policy_uri: str, mode: MessageSecurityMode)
     assert decoded.SecurityFooter == b""
 
 
+def test_from_binary_rejects_security_header_without_unprotect_hook() -> None:
+    # Part 14 7.2.4.4.3.2: a Subscriber shall verify the signature before
+    # processing the payload. A protocol without an unprotect hook (e.g. the
+    # discovery listener) must fail closed instead of parsing an unverified
+    # payload; the hook path keeps parsing. Sign mode keeps the payload
+    # cleartext, so only the missing verification — not a parse error — can
+    # stop the hookless parse.
+    store = UadpKeyStore()
+    store.add_key(GROUP, _key(7))
+    protector = UadpMessageProtector(GROUP, MessageSecurityMode.Sign, store, rng=_fixed_rng)
+    msg = _probe_msg()
+    protector.seal(msg)
+    with pytest.raises(UaError):
+        UadpNetworkMessage.from_binary(Buffer(msg.to_binary()))
+    decoded = UadpNetworkMessage.from_binary(Buffer(msg.to_binary()), unprotect=UadpSecurityContext(store).unprotect)
+    assert decoded.Payload == msg.Payload
+
+
 def test_encrypted_sign_mode_keeps_payload_cleartext() -> None:
     # In Sign mode only the signature is added; the payload stays cleartext.
     store = UadpKeyStore()

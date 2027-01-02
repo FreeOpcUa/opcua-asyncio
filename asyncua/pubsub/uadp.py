@@ -849,6 +849,11 @@ class UadpNetworkMessage:
             # Verify and decrypt the secured region before any of its content
             # is processed; raises UaError when verification fails.
             data = unprotect(msg, data)
+        elif msg.SecurityHeader is not None:
+            # Part 14 7.2.4.4.3.2: the signature shall be verified before the
+            # payload is processed; without a verification hook fail closed
+            # instead of parsing unverified bytes.
+            raise UaError("UADP NetworkMessage with a SecurityHeader requires an unprotect hook")
         message_type = (flags & MessageHeaderFlags.NETWORK_MESSAGE_TYPE_MASK) >> UADP_NETWORK_MESSAGE_TYPE_SHIFT
         if message_type == UADP_NETWORK_MESSAGE_TYPE_DISCOVERY_PROBE:
             msg.Payload = UadpDiscoveryProbe.from_binary(data)
@@ -877,13 +882,4 @@ class UadpNetworkMessage:
             # to reference that configuration (via WriterGroupId/NetworkMessageNumber).
             # We do not support this yet, and assume count=1.
             msg.Payload = _unpack_payload(data, count)
-        if msg.SecurityHeader is not None and unprotect is None:
-            # With an unprotect hook the SecurityFooter and the Signature were
-            # already consumed and set while the secured region was verified.
-            if UadpSecurityFlags.SECURITY_FOOTER in msg.SecurityHeader.SecurityFlags:
-                footer_size = msg.SecurityHeader.SecurityFooterSize
-                if footer_size is not None:
-                    msg.SecurityFooter = data.read(int(footer_size))
-            if UadpSecurityFlags.SIGNED in msg.SecurityHeader.SecurityFlags:
-                msg.Signature = data.read(len(data))
         return msg
