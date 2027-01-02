@@ -29,7 +29,7 @@ SECURITY_POLICY_PUBSUB_AES256_CTR = "http://opcfoundation.org/UA/SecurityPolicy#
 
 _UADP_SIGNING_KEY_SIZE = 32  # HMAC-SHA256 signing key for both CTR policies
 _UADP_KEY_NONCE_SIZE = 4  # Part 14 7.2.4.4.3.2 Table 157: KeyNonce
-_UADP_MESSAGE_RANDOM_SIZE = 4  # Part 14 7.2.4.4.3.1 Table 156: Random part of the MessageNonce
+_UADP_MESSAGE_RANDOM_SIZE = 4  # Part 14 7.2.4.4.3.2 Table 156: Random part of the MessageNonce
 _UADP_SEQUENCE_SIZE = 4  # Part 14 Table 156: SequenceNumber part of the MessageNonce
 _UADP_SIGNATURE_SIZE = 32  # HMAC-SHA256 tag length
 _UADP_BLOCK_COUNTER_START = 1  # Part 14 Table 157: the BlockCounter starts at 1

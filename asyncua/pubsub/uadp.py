@@ -713,7 +713,7 @@ class UadpUnprotect(Protocol):
     has been parsed and before any payload is processed. ``data`` is
     positioned at the first byte after the SecurityHeader and still contains
     the (possibly encrypted) payload, the optional SecurityFooter and the
-    trailing Signature. Part 14 7.2.4.4.3.1: the signature covers every byte
+    trailing Signature. Part 14 7.2.4.4.3.2: the signature covers every byte
     from the start of the NetworkMessage up to, but excluding, the trailing
     Signature; the bytes consumed so far are available via ``data.consumed()``.
     The hook must verify the signature (raising UaError on any failure so the
