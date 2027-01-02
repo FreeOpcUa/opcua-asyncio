@@ -18,7 +18,7 @@ HISTORIZED_NODE = "ns=2;s=Historized"
 def test_cli_tools(running_server):
     # admin privileges are only needed for uawrite
     url = running_server.replace("//", "//admin@")
-    default_opts = ["mock_func", "-u", f"{url}"]
+    default_opts = ["mock_func", "-u", f"{url}", "--timeout", "10"]
     rw_node = ["-n", RW_NODE]
     call_node = ["-n", ROOT_NODE]
     write_val = ["val_to_write"]
