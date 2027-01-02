@@ -1748,7 +1748,10 @@ async def test_user_can_write_imported_variable_with_write_access(server, client
 
 
 @pytest.mark.parametrize(("access_level", "user_access_level"), [(1, 1), (3, 3), (3, 1), (3, 0), (1, 0)])
-async def test_xml_export_keeps_access_levels(opc, tmp_path, access_level: int, user_access_level: int) -> None:
+async def test_xml_export_does_not_keep_user_restrictions(
+    opc, tmp_path, access_level: int, user_access_level: int
+) -> None:
+    """UserAccessLevel depends on the user, so a NodeSet only carries the AccessLevel (OPC 10000-6 F.8)."""
     idx = await opc.opc.register_namespace("http://examples.freeopcua.github.io/export_access_levels")
     node = await opc.opc.nodes.objects.add_variable(idx, "access_levels", 1.0)
     levels = {ua.AttributeIds.AccessLevel: access_level, ua.AttributeIds.UserAccessLevel: user_access_level}
@@ -1760,8 +1763,8 @@ async def test_xml_export_keeps_access_levels(opc, tmp_path, access_level: int, 
 
     nodes = [opc.opc.get_node(nodeid) for nodeid in await opc.opc.import_xml(path)]
     try:
-        for attribute, level in levels.items():
-            assert (await nodes[0].read_attribute(attribute)).to_python() == level
+        for attribute in levels:
+            assert (await nodes[0].read_attribute(attribute)).to_python() == access_level
     finally:
         await opc.opc.delete_nodes(nodes)
 

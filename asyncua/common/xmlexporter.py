@@ -359,7 +359,7 @@ class XmlExporter:
         # Not sure where default is defined....
         if accesslevel not in (0, ua.AccessLevel.CurrentRead.mask):
             var_el.attrib["AccessLevel"] = str(accesslevel)
-        if useraccesslevel != accesslevel or useraccesslevel not in (0, ua.AccessLevel.CurrentRead.mask):
+        if useraccesslevel not in (0, ua.AccessLevel.CurrentRead.mask):
             var_el.attrib["UserAccessLevel"] = str(useraccesslevel)
 
         min_sampling = (
