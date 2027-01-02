@@ -73,6 +73,7 @@ class NodeData:
 
         # datatype
         self.definitions: list[Field] = []
+        self.has_definition = False
         self.struct_type = ""
 
     def __str__(self) -> str:
@@ -263,6 +264,7 @@ class XMLParser:
         elif tag == "InverseName":
             obj.inversename = el.text
         elif tag == "Definition":
+            obj.has_definition = True
             if _to_bool(el.attrib.get("IsUnion", "false")):
                 obj.struct_type = "IsUnion"
             elif _to_bool(el.attrib.get("IsOptional", "false")):

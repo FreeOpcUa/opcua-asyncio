@@ -765,7 +765,7 @@ class XmlImporter:
             attrs.IsAbstract = obj.abstract
         else:
             attrs.IsAbstract = False
-        if not obj.definitions:
+        if not obj.definitions and not (obj.has_definition and await self._is_structure(obj)):
             is_alias = True
         else:
             if obj.parent == self.session.nodes.enum_data_type.nodeid:
@@ -825,6 +825,10 @@ class XmlImporter:
             ref.TargetNodeId = _require(data.target, ua.NodeId)
             refs.append(ref)
         await self._add_references(refs)
+
+    async def _is_structure(self, obj: NodeData) -> bool:
+        path = await self.session.get_node(_require(obj.parent, ua.NodeId)).get_path()
+        return self.session.nodes.base_structure_type in path and self.session.nodes.option_set_type not in path
 
     def _get_edef(self, obj: NodeData) -> ua.EnumDefinition:
         edef = ua.EnumDefinition()
