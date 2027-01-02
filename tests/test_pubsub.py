@@ -16,7 +16,7 @@ from asyncua.common.node import Node
 from asyncua.common.utils import Buffer
 from asyncua.pubsub.connection import PubSubConnection
 from asyncua.pubsub.dataset import DataSetMeta, PublishedDataSet
-from asyncua.pubsub.reader import DataSetReader, ReaderGroup
+from asyncua.pubsub.reader import _CHUNK_TOTAL_SIZE_LIMIT, DataSetReader, ReaderGroup
 from asyncua.pubsub.uadp import (
     DeltaVariant,
     MessageDataSetFlags,
@@ -36,6 +36,7 @@ from asyncua.pubsub.uadp import (
     UadpGroupHeader,
     UadpHeader,
     UadpNetworkMessage,
+    _unpack_payload,
 )
 from asyncua.pubsub.udp import OpcUdp, UdpSettings
 from asyncua.pubsub.writer import DataSetWriter, WriterGroup
@@ -818,6 +819,7 @@ async def test_uadp_group_skips_network_message_when_nothing_to_send() -> None:
     pds = _delta_test_dataset("Idle", [("A", 1)])
     group = WriterGroup.new_uadp(name=String("Idle group"), writer_group_id=UInt16(1), writer=[writer])
     sender = Mock()
+    sender.get_publisher_id.return_value = UInt16(7)
     ps = Mock()
     ps.get_published_dataset.return_value = pds
 
@@ -3148,3 +3150,389 @@ async def test_uadp_discovery_loop_survives_announcement_failures() -> None:
         assert not con._announcement_task.done()
     finally:
         await con.stop()
+
+
+def _chunk_test_data_value(i: int) -> DataValue:
+    return DataValue(Variant.from_python(Int32(i)), StatusCode(UInt32(StatusCodes.Good)), None, None)
+
+
+def _chunk_test_pds(name: String, field_count: int) -> pubsub.PublishedDataSet:
+    meta = DataSetMeta.Create(
+        name,
+        dataset_fields=[
+            pubsub.DataSetField.CreateScalar(String(f"F{i}"), VariantType.Int32) for i in range(field_count)
+        ],
+    )
+    pds = pubsub.PublishedDataSet.Create(name, meta)
+    pds.get_source().datasources[str(name)] = {f"F{i}": _chunk_test_data_value(i) for i in range(field_count)}
+    return pds
+
+
+async def test_uadp_writer_chunks_dataset_messages_that_exceed_max_network_message_size() -> None:
+    """A DataSetMessage that does not fit into a single NetworkMessage must be
+    split into chunks (Part 14 7.2.4.4.4, Tables 158/159): every NetworkMessage
+    carries one UadpChunk whose payload header references the DataSetWriter."""
+    sender = Mock()
+    sender.get_publisher_id.return_value = UInt16(7)
+    group = WriterGroup.new_uadp(
+        name=String("Chunking group"),
+        writer_group_id=UInt16(1),
+        max_network_message_size=UInt32(48),
+        writer=[DataSetWriter.new_uadp(String("CW"), String("Chunked"), UInt16(1), datavalue=True)],
+    )
+    pds = _chunk_test_pds(String("Chunked"), 4)
+    ps = Mock()
+    ps.get_published_dataset.return_value = pds
+
+    await group._generate_uadp(sender, ps)
+
+    msgs: list[UadpNetworkMessage] = sender.send_uadp.call_args[0][0]
+    assert len(msgs) > 1
+    chunks: list[tuple[int, bytes]] = []
+    total_size: int | None = None
+    message_numbers: list[int] = []
+    for msg in msgs:
+        assert isinstance(msg.Payload, UadpChunk)
+        assert msg.DataSetPayloadHeader == [UInt16(1)]
+        assert len(msg.to_binary()) <= 48
+        assert msg.GroupHeader is not None
+        assert msg.GroupHeader.NetworkMessageNo is not None
+        message_numbers.append(int(msg.GroupHeader.NetworkMessageNo))
+        if total_size is None:
+            total_size = int(msg.Payload.TotalSize)
+        else:
+            assert int(msg.Payload.TotalSize) == total_size
+        chunks.append((int(msg.Payload.ChunkOffset), msg.Payload.ChunkData))
+    # NetworkMessageNumbers increment within the PublishingInterval (6.3.1.3.4)
+    assert message_numbers == sorted(message_numbers)
+    assert message_numbers[0] == 1
+    # All chunks except the last one have the same size (Table 159)
+    sizes = {len(data) for _, data in chunks[:-1]}
+    assert len(sizes) == 1
+    chunks.sort()
+    offsets = [offset for offset, _ in chunks]
+    size = len(chunks[0][1])
+    # Offsets are the cumulative byte offsets of the fixed-size chunks
+    assert offsets == [i * size for i in range(len(chunks))]
+    data = b"".join(chunk for _, chunk in chunks)
+    assert len(data) == total_size
+    payload = _unpack_payload(Buffer(data), 1)
+    assert isinstance(payload[0], UadpDataSetDataValue)
+    assert [d.Value.Value for d in payload[0].Data] == [Int32(i) for i in range(4)]
+
+
+def test_uadp_writer_splits_dataset_messages_across_network_messages() -> None:
+    """DataSetMessages are packed into NetworkMessages up to
+    MaxNetworkMessageSize; a message that does not fit into the current
+    NetworkMessage starts the next one (Part 14 6.2.5.5)."""
+    group = WriterGroup.new_uadp(name=String("Split group"), writer_group_id=UInt16(1))
+    sender = Mock()
+    sender.get_publisher_id.return_value = UInt16(7)
+    msg_cfg = group.get_msg_cfg()
+    assert isinstance(msg_cfg, ua.UadpWriterGroupMessageDataType)
+    big = UadpDataSetDataValue(UadpDataSetMessageHeader(), [_chunk_test_data_value(i) for i in range(8)])
+    small = UadpDataSetDataValue(UadpDataSetMessageHeader(), [_chunk_test_data_value(1)])
+    # Measure the NetworkMessage overhead so that "big" fits into an empty
+    # NetworkMessage but "big" + "small" provably does not.
+    probe, _, _ = group._init_msg(sender, msg_cfg, 1)
+    probe.Payload = [big]
+    probe.DataSetPayloadHeader = [UInt16(1)]
+    overhead = len(probe.to_binary()) - len(big.message_to_binary())
+    group._cfg.MaxNetworkMessageSize = UInt32(overhead + len(big.message_to_binary()) + len(small.message_to_binary()))
+
+    msgs = group._pack_uadp_messages(sender, msg_cfg, 1, [(UInt16(1), big), (UInt16(2), small)], False)
+
+    assert len(msgs) == 2
+    assert msgs[0].Payload == [big]
+    assert msgs[1].Payload == [small]
+    assert msgs[0].DataSetPayloadHeader == [UInt16(1)]
+    assert msgs[1].DataSetPayloadHeader == [UInt16(2)]
+    assert msgs[0].GroupHeader.NetworkMessageNo == UInt16(1)
+    assert msgs[1].GroupHeader.NetworkMessageNo == UInt16(2)
+    for msg in msgs:
+        assert len(msg.to_binary()) <= int(group._cfg.MaxNetworkMessageSize)
+
+
+def test_uadp_chunk_network_message_wire_format() -> None:
+    """Hand-built wire vector for a chunked NetworkMessage (Part 14 Table 158,
+    Table 159): the payload header is a single DataSetWriterId without the
+    Count byte of the DataSetMessage payload header (Table 156); the chunk
+    payload is MessageSequenceNumber, ChunkOffset, TotalSize, ChunkData."""
+    msg = UadpNetworkMessage(
+        Header=UadpHeader(PublisherId=UInt16(7)),
+        DataSetPayloadHeader=[UInt16(3)],
+        Payload=UadpChunk(
+            MessageSequenceNo=UInt16(2),
+            ChunkOffset=UInt32(4),
+            TotalSize=UInt32(16),
+            ChunkData=b"\xaa\xbb",
+        ),
+    )
+    data = msg.to_binary()
+    assert data == bytes.fromhex("d1 81 01 07 00 03 00 02 00 04 00 00 00 10 00 00 00 aa bb".replace(" ", ""))
+    parsed = UadpNetworkMessage.from_binary(Buffer(data))
+    assert isinstance(parsed.Payload, UadpChunk)
+    assert parsed.Payload.MessageSequenceNo == UInt16(2)
+    assert parsed.Payload.ChunkOffset == UInt32(4)
+    assert parsed.Payload.TotalSize == UInt32(16)
+    assert parsed.Payload.ChunkData == b"\xaa\xbb"
+    assert parsed.DataSetPayloadHeader == [UInt16(3)]
+    assert parsed.Header.PublisherId == UInt16(7)
+
+
+async def test_uadp_reader_reassembles_chunked_dataset_messages() -> None:
+    """A reader must reassemble chunks received across multiple NetworkMessages,
+    possibly out of order, and discard an incomplete payload when the next
+    MessageSequenceNumber arrives (Part 14 Table 159)."""
+
+    class Recorder:
+        values: ClassVar[list[pubsub.DataSetValue]] = []
+
+        async def on_dataset_received(self, meta, fields):
+            Recorder.values = fields
+
+        async def on_state_change(self, meta, state):
+            pass
+
+    writer = DataSetWriter.new_uadp(String("Chunk source"), String("Chunked source"), UInt16(1), datavalue=True)
+    pds = _chunk_test_pds(String("Chunked source"), 2)
+    ds = await writer.generate_uadp_dataset(pds)
+    assert isinstance(ds, UadpDataSetDataValue)
+    payload = ds.message_to_binary()
+    split = len(payload) // 2
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(7)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(1),
+        meta=pds.dataset,
+        subscribed=Recorder(),
+        enabled=True,
+    )
+    group = ReaderGroup.new(name="Chunk reader group", reader=[reader])
+
+    def chunk_msg(offset: int, data: bytes, total: int, sequence: int = 0) -> UadpNetworkMessage:
+        return UadpNetworkMessage(
+            Header=UadpHeader(PublisherId=UInt16(7)),
+            GroupHeader=UadpGroupHeader(WriterGroupId=UInt16(1)),
+            DataSetPayloadHeader=[UInt16(1)],
+            Payload=UadpChunk(
+                MessageSequenceNo=UInt16(sequence),
+                ChunkOffset=UInt32(offset),
+                TotalSize=UInt32(total),
+                ChunkData=data,
+            ),
+        )
+
+    # The second chunk arrives first and must not be dispatched on its own.
+    second = UadpNetworkMessage.from_binary(Buffer(chunk_msg(split, payload[split:], len(payload)).to_binary()))
+    await group.handle_msg(second)
+    assert Recorder.values == []
+    first = UadpNetworkMessage.from_binary(Buffer(chunk_msg(0, payload[:split], len(payload)).to_binary()))
+    await group.handle_msg(first)
+    assert [f.Value.Value.Value for f in Recorder.values] == [Int32(0), Int32(1)]
+
+    # A new MessageSequenceNumber discards an incomplete previous payload.
+    await group.handle_msg(chunk_msg(0, b"\x01\x02", 10))
+    await group.handle_msg(chunk_msg(0, payload[:split], len(payload), sequence=1))
+    assert len(Recorder.values) == 2  # no new dispatch, payload still incomplete
+    await group.handle_msg(chunk_msg(split, payload[split:], len(payload), sequence=1))
+    assert [f.Value.Value.Value for f in Recorder.values] == [Int32(0), Int32(1)]
+
+
+def _chunk_group(subscribed_writer_id: int = 1) -> tuple[ReaderGroup, list[pubsub.DataSetValue]]:
+    received: list[pubsub.DataSetValue] = []
+
+    class Recorder:
+        async def on_dataset_received(self, meta, fields):
+            received.extend(fields)
+
+        async def on_state_change(self, meta, state):
+            pass
+
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(7)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(subscribed_writer_id),
+        meta=DataSetMeta.Create(String("Chunk bounds")),
+        subscribed=Recorder(),
+        enabled=True,
+    )
+    group = ReaderGroup.new(name="Chunk bounds group", reader=[reader])
+    return group, received
+
+
+def _bounds_chunk_msg(
+    offset: int, data: bytes, total: int, writer_id: int = 1, sequence: int = 0
+) -> UadpNetworkMessage:
+    return UadpNetworkMessage(
+        Header=UadpHeader(PublisherId=UInt16(7)),
+        GroupHeader=UadpGroupHeader(WriterGroupId=UInt16(1)),
+        DataSetPayloadHeader=[UInt16(writer_id)],
+        Payload=UadpChunk(
+            MessageSequenceNo=UInt16(sequence),
+            ChunkOffset=UInt32(offset),
+            TotalSize=UInt32(total),
+            ChunkData=data,
+        ),
+    )
+
+
+async def test_uadp_reader_ignores_chunks_of_unsubscribed_dataset_writer() -> None:
+    group, _ = _chunk_group()
+    await group.handle_msg(_bounds_chunk_msg(0, b"\x01\x02", 10, writer_id=2))
+    assert group._chunk_buffers == {}
+
+
+async def test_uadp_reader_discards_chunk_with_invalid_total_size() -> None:
+    group, _ = _chunk_group()
+    await group.handle_msg(_bounds_chunk_msg(0, b"\x01\x02", 0))
+    await group.handle_msg(_bounds_chunk_msg(0, b"\x01\x02", _CHUNK_TOTAL_SIZE_LIMIT + 1))
+    assert group._chunk_buffers == {}
+
+
+async def test_uadp_reader_discards_chunk_beyond_announced_total_size() -> None:
+    group, _ = _chunk_group()
+    await group.handle_msg(_bounds_chunk_msg(8, b"\x01\x02\x03\x04", 10))
+    assert group._chunk_buffers == {}
+
+
+async def test_uadp_reader_restarts_reassembly_when_total_size_changes() -> None:
+    group, _ = _chunk_group()
+    await group.handle_msg(_bounds_chunk_msg(0, b"\x01\x02", 10))
+    await group.handle_msg(_bounds_chunk_msg(2, b"\x03\x04", 12))
+    pending = next(iter(group._chunk_buffers.values()))
+    assert pending.total_size == 12
+    assert pending.parts == {2: b"\x03\x04"}
+
+
+async def test_uadp_reader_bounds_pending_chunk_sets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("asyncua.pubsub.reader._CHUNK_PENDING_LIMIT", 2)
+    group, _ = _chunk_group(0)
+    for writer_id in range(1, 6):
+        await group.handle_msg(_bounds_chunk_msg(0, b"\x01\x02", 10, writer_id=writer_id))
+    assert len(group._chunk_buffers) == 2
+    assert max(group._chunk_buffers, key=lambda key: key[2])[2] == UInt16(5)
+
+
+async def test_uadp_reader_drops_incomplete_chunk_set_after_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("asyncua.pubsub.reader._CHUNK_TIMEOUT", 30.0)
+    clock = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    group, _ = _chunk_group()
+    await group.handle_msg(_bounds_chunk_msg(0, b"\x01\x02", 10))
+    assert len(group._chunk_buffers) == 1
+    clock[0] += 31.0
+    await group.handle_msg(_bounds_chunk_msg(2, b"\x03\x04", 10))
+    pending = next(iter(group._chunk_buffers.values()))
+    assert pending.parts == {2: b"\x03\x04"}
+
+
+async def test_uadp_chunks_carry_writer_id_without_group_payload_header() -> None:
+    """A chunk NetworkMessage must reference the DataSetWriter in its payload
+    header even when the group does not send payload headers (Part 14 Table
+    158); a reader drops chunks without a payload header, so nothing would be
+    delivered otherwise."""
+    sender = Mock()
+    sender.get_publisher_id.return_value = UInt16(7)
+    group = WriterGroup.new_uadp(
+        name=String("NoPayloadHeader group"),
+        writer_group_id=UInt16(1),
+        max_network_message_size=UInt32(48),
+        writer=[DataSetWriter.new_uadp(String("CW"), String("Chunked"), UInt16(1), datavalue=True)],
+        payload_header=False,
+    )
+    pds = _chunk_test_pds(String("Chunked"), 4)
+    ps = Mock()
+    ps.get_published_dataset.return_value = pds
+
+    await group._generate_uadp(sender, ps)
+
+    msgs: list[UadpNetworkMessage] = sender.send_uadp.call_args[0][0]
+    assert len(msgs) > 1
+    received: list[pubsub.DataSetValue] = []
+
+    class Recorder:
+        async def on_dataset_received(self, meta, fields):
+            received.extend(fields)
+
+        async def on_state_change(self, meta, state):
+            pass
+
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(7)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(1),
+        meta=pds.dataset,
+        subscribed=Recorder(),
+        enabled=True,
+    )
+    reader_group = ReaderGroup.new(name="NoPayloadHeader reader group", reader=[reader])
+    for msg in msgs:
+        assert msg.DataSetPayloadHeader == [UInt16(1)]
+        await reader_group.handle_msg(UadpNetworkMessage.from_binary(Buffer(msg.to_binary())))
+    assert [f.Value.Value.Value for f in received] == [Int32(i) for i in range(4)]
+
+
+async def test_uadp_chunked_publish_replaces_stale_chunks_without_message_sequence_number() -> None:
+    """Without a SequenceNumber in the DataSetMessage content mask, the writer
+    must still give each publish its own chunk MessageSequenceNumber (Part 14
+    Table 159); otherwise an incomplete first publish of the same size mixes
+    with the second one and the subscriber receives stale values."""
+    sender = Mock()
+    sender.get_publisher_id.return_value = UInt16(7)
+    writer = DataSetWriter.new_uadp(String("CW"), String("Chunked"), UInt16(1), datavalue=True)
+    msg_settings = writer._cfg.MessageSettings
+    assert isinstance(msg_settings, ua.UadpDataSetWriterMessageDataType)
+    msg_settings.DataSetMessageContentMask &= ~ua.UadpDataSetMessageContentMask.SequenceNumber
+    group = WriterGroup.new_uadp(
+        name=String("NoSeqNo group"),
+        writer_group_id=UInt16(1),
+        max_network_message_size=UInt32(48),
+        writer=[writer],
+    )
+    pds = _chunk_test_pds(String("Chunked"), 4)
+    ps = Mock()
+    ps.get_published_dataset.return_value = pds
+    received: list[pubsub.DataSetValue] = []
+
+    class Recorder:
+        async def on_dataset_received(self, meta, fields):
+            received.extend(fields)
+
+        async def on_state_change(self, meta, state):
+            pass
+
+    reader = DataSetReader.new(
+        publisherId=Variant.from_python(UInt16(7)),
+        writer_group_id=UInt16(1),
+        dataset_writer_id=UInt16(1),
+        meta=pds.dataset,
+        subscribed=Recorder(),
+        enabled=True,
+    )
+    reader_group = ReaderGroup.new(name="NoSeqNo reader group", reader=[reader])
+
+    await group._generate_uadp(sender, ps)
+    msgs: list[UadpNetworkMessage] = sender.send_uadp.call_args[0][0]
+    assert len(msgs) > 1
+    # Lose the last chunk of the first publish.
+    for msg in msgs[:-1]:
+        await reader_group.handle_msg(UadpNetworkMessage.from_binary(Buffer(msg.to_binary())))
+    assert received == []
+
+    # A second publish of the same size delivers all of its chunks.
+    pds.get_source().datasources["Chunked"] = {f"F{i}": _chunk_test_data_value(100 + i) for i in range(4)}
+    await group._generate_uadp(sender, ps)
+    msgs = sender.send_uadp.call_args[0][0]
+    assert len(msgs) > 1
+    for msg in msgs:
+        await reader_group.handle_msg(UadpNetworkMessage.from_binary(Buffer(msg.to_binary())))
+    assert [f.Value.Value.Value for f in received] == [Int32(100 + i) for i in range(4)]
+
+
+async def test_uadp_reader_stop_clears_pending_chunks() -> None:
+    group, _ = _chunk_group()
+    await group.handle_msg(_bounds_chunk_msg(0, b"\x01\x02", 10))
+    assert len(group._chunk_buffers) == 1
+    await group.stop()
+    assert group._chunk_buffers == {}

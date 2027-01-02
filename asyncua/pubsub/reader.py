@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import TYPE_CHECKING, Literal, Self
 
 from ..common import instantiate_util
@@ -63,6 +64,7 @@ from .subscribed_dataset import (
     SubScribedTargetVariables,
 )
 from .uadp import (
+    UadpChunk,
     UadpDataSetDataValue,
     UadpDataSetDeltaDataValue,
     UadpDataSetDeltaVariant,
@@ -73,6 +75,7 @@ from .uadp import (
     UadpDataSetSkipped,
     UadpDataSetVariant,
     UadpNetworkMessage,
+    _unpack_payload,
 )
 from .utils import browse_name
 
@@ -535,6 +538,22 @@ class DataSetReader(PubSubInformationModel):
         # remove_r = await self._node.get_child("0:CreateDataSetMirror")
 
 
+_CHUNK_TOTAL_SIZE_LIMIT = 1 << 20
+_CHUNK_PENDING_LIMIT = 16
+_CHUNK_TIMEOUT = 30.0
+
+
+class _PendingChunks:
+    """Buffers the chunks of a chunked NetworkMessage payload (Part 14 7.2.4.4.4)."""
+
+    def __init__(self, sequence: UInt16, total_size: int, updated: float) -> None:
+        self.sequence = sequence
+        self.total_size = total_size
+        self.parts: dict[int, bytes] = {}
+        self.received = 0
+        self.updated = updated
+
+
 class ReaderGroup(PubSubInformationModel):
     """
     Manages different reader
@@ -547,6 +566,7 @@ class ReaderGroup(PubSubInformationModel):
         self._cfg = cfg
         self._reader = [DataSetReader(r) for r in cfg.DataSetReaders]
         self._tasks = None
+        self._chunk_buffers: dict[tuple[str, UInt16 | None, UInt16], _PendingChunks] = {}
 
     @classmethod
     def new(
@@ -598,6 +618,11 @@ class ReaderGroup(PubSubInformationModel):
         return True
 
     async def handle_msg(self, msg: UadpNetworkMessage) -> None:
+        if isinstance(msg.Payload, UadpChunk):
+            assembled = self._collect_chunk(msg)
+            if assembled is None:
+                return
+            msg.Payload = assembled
         pubid = Variant.from_python(msg.Header.PublisherId)
         if msg.GroupHeader is not None:
             writer_group_id = msg.GroupHeader.WriterGroupId
@@ -643,6 +668,71 @@ class ReaderGroup(PubSubInformationModel):
         if not found_reader:
             logger.info("Got Message with no matching reader: %s %s!", msg.Header.PublisherId, msg)
 
+    def _collect_chunk(self, msg: UadpNetworkMessage) -> list[UadpDataSetMessage] | None:
+        """Buffer a chunk of a chunked NetworkMessage payload (Part 14 7.2.4.4.4)
+        and return the reassembled DataSetMessages once the payload is complete.
+        Chunks may arrive out of order; a new MessageSequenceNumber supersedes an
+        incomplete previous payload."""
+        if not isinstance(msg.Payload, UadpChunk):
+            return None
+        chunk = msg.Payload
+        if not msg.DataSetPayloadHeader:
+            logger.debug("Skipping UADP chunk without a payload header")
+            return None
+        writer_id = msg.DataSetPayloadHeader[0]
+        if not self._is_dataset_writer_subscribed(writer_id):
+            logger.debug("Skipping UADP chunk for unsubscribed DataSetWriterId %s", writer_id)
+            return None
+        total_size = int(chunk.TotalSize)
+        if total_size <= 0 or total_size > _CHUNK_TOTAL_SIZE_LIMIT:
+            logger.warning("Discarding UADP chunk with an invalid TotalSize %s", total_size)
+            return None
+        offset = int(chunk.ChunkOffset)
+        if offset + len(chunk.ChunkData) > total_size:
+            logger.warning("Discarding UADP chunk beyond the announced TotalSize")
+            return None
+        key = (
+            str(Variant.from_python(msg.Header.PublisherId)),
+            msg.GroupHeader.WriterGroupId if msg.GroupHeader is not None else None,
+            writer_id,
+        )
+        now = time.monotonic()
+        self._expire_chunk_buffers(now)
+        pending = self._chunk_buffers.get(key)
+        if pending is None or pending.sequence != chunk.MessageSequenceNo or pending.total_size != total_size:
+            while len(self._chunk_buffers) >= _CHUNK_PENDING_LIMIT:
+                oldest = min(self._chunk_buffers, key=lambda k: self._chunk_buffers[k].updated)
+                del self._chunk_buffers[oldest]
+            pending = _PendingChunks(sequence=chunk.MessageSequenceNo, total_size=total_size, updated=now)
+            self._chunk_buffers[key] = pending
+        if offset not in pending.parts:
+            pending.parts[offset] = chunk.ChunkData
+            pending.received += len(chunk.ChunkData)
+        pending.updated = now
+        if pending.received < pending.total_size:
+            return None
+        del self._chunk_buffers[key]
+        data = bytearray()
+        next_offset = 0
+        for chunk_offset in sorted(pending.parts):
+            if chunk_offset != next_offset:
+                logger.warning("Discarding UADP chunk payload with a gap or inconsistent size")
+                return None
+            data += pending.parts[chunk_offset]
+            next_offset = chunk_offset + len(pending.parts[chunk_offset])
+        if next_offset != pending.total_size:
+            logger.warning("Discarding UADP chunk payload with an inconsistent size")
+            return None
+        return _unpack_payload(Buffer(bytes(data)), 1)
+
+    def _is_dataset_writer_subscribed(self, writer_id: UInt16) -> bool:
+        return any(reader._cfg.Enabled and reader._cfg.DataSetWriterId in (0, writer_id) for reader in self._reader)
+
+    def _expire_chunk_buffers(self, now: float) -> None:
+        expired = [key for key, pending in self._chunk_buffers.items() if now - pending.updated > _CHUNK_TIMEOUT]
+        for key in expired:
+            del self._chunk_buffers[key]
+
     async def start(self) -> None:
         await self._set_state(PubSubState.Operational)
         try:
@@ -654,6 +744,7 @@ class ReaderGroup(PubSubInformationModel):
 
     async def stop(self) -> None:
         await self._set_state(PubSubState.Disabled)
+        self._chunk_buffers.clear()
         for reader in self._reader:
             await reader.stop()
 
