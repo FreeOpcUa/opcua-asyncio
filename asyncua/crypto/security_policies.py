@@ -1104,6 +1104,19 @@ _RSA_SECURITY_POLICIES: tuple[type[_RsaSecurityPolicy], ...] = (
 )
 
 
+def security_policy_from_uri(policy_uri: str | None) -> type[SecurityPolicy]:
+    """
+    Find the security policy class of policy_uri.
+    An empty policy_uri means no security.
+    """
+    if not policy_uri or policy_uri == SecurityPolicyNone.URI:
+        return SecurityPolicyNone
+    for cls in _RSA_SECURITY_POLICIES:
+        if policy_uri == cls.URI:
+            return cls
+    raise UaError(f"Unsupported security policy `{policy_uri}`")
+
+
 def encrypt_asymmetric(pubkey: rsa.RSAPublicKey, data: bytes, policy_uri: str) -> tuple[bytes, str]:
     """
     Encrypt data with pubkey using an asymmetric algorithm.
