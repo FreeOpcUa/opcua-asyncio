@@ -113,8 +113,8 @@ class HistorySQLite(HistoryStorageInterface):
             # ensure that no more than count records are stored for the specified node
             validate_table_name(table)
             await self.execute_sql_delete(
-                "SourceTimestamp = (SELECT CASE WHEN COUNT(*) > ? "
-                f'THEN MIN(SourceTimestamp) ELSE NULL END FROM "{table}")',
+                f'_Id IN (SELECT _Id FROM "{table}" ORDER BY SourceTimestamp, _Id '
+                f'LIMIT MAX(0, (SELECT COUNT(*) FROM "{table}") - ?))',
                 (count,),
                 table,
                 node_id,
