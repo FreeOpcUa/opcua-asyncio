@@ -125,7 +125,8 @@ class UadpMessageProtector:
     Every message gets a fresh MessageNonce: four pseudo-random bytes plus a
     per-key sequence number that starts at 1 and resets when the
     SecurityTokenId changes (Table 156). When the sequence space is exhausted
-    the FORCE_KEY_RESET flag asks the peer to force a key reset.
+    the FORCE_KEY_RESET flag is set and stays set until a new key is used
+    (Table 154 bit 3), asking the peer to force a key reset.
     """
 
     def __init__(
@@ -185,9 +186,7 @@ class UadpMessageProtector:
             seq = 1
             self._force_key_reset = True
         self._sequence_number = seq + 1
-        force = self._force_key_reset
-        self._force_key_reset = False
-        return seq, force
+        return seq, self._force_key_reset
 
 
 class UadpSecurityContext:

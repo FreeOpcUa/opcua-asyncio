@@ -136,6 +136,16 @@ def test_force_key_reset_on_sequence_wrap() -> None:
     protector.seal(msg)
     assert msg.SecurityHeader.MessageNonce.endswith((1).to_bytes(4, "little"))
     assert UadpSecurityFlags.FORCE_KEY_RESET in msg.SecurityHeader.SecurityFlags
+    # Table 154 bit 3: the flag stays set until the new key is used.
+    msg = _probe_msg()
+    protector.seal(msg)
+    assert msg.SecurityHeader.MessageNonce.endswith((2).to_bytes(4, "little"))
+    assert UadpSecurityFlags.FORCE_KEY_RESET in msg.SecurityHeader.SecurityFlags
+    store.add_key(GROUP, _key(8))
+    msg = _probe_msg()
+    protector.seal(msg)
+    assert msg.SecurityHeader.SecurityTokenId == UInt32(8)
+    assert UadpSecurityFlags.FORCE_KEY_RESET not in msg.SecurityHeader.SecurityFlags
 
 
 @pytest.mark.parametrize("policy_uri", [SECURITY_POLICY_PUBSUB_AES128_CTR, SECURITY_POLICY_PUBSUB_AES256_CTR])
