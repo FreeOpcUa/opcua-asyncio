@@ -64,6 +64,7 @@ from .mqtt import (
 from .mqtt_json import MqttJsonTransport
 from .protocols import IPubSub, PubSubReceiver
 from .reader import DataSetReader, ReaderGroup
+from .security import UadpKeyStore, UadpMessageProtector, UadpSecurityContext
 from .uadp import (
     UADP_ANNOUNCEMENT_TYPE_CONNECTION_CONFIG,
     UadpDiscoveryAnnouncement,
@@ -127,6 +128,8 @@ class PubSubConnection(PubSubInformationModel):
         self._receiver: PubSubReceiver = self
         self._transport: asyncio.DatagramTransport | None = None
         self._protocol: OpcUdp | None = None
+        self._security_key_store = UadpKeyStore()
+        self._reader_security: UadpSecurityContext | None = None
         self._discovery_transport: asyncio.DatagramTransport | None = None
         self._mqtt_transport: MqttJsonTransport | None = None
         self._writer_tasks: asyncio.Future[list[None]] | None = None
@@ -316,6 +319,18 @@ class PubSubConnection(PubSubInformationModel):
         for reader_group in self._reader_groups:
             self._validate_reader_group_security(reader_group)
 
+    def _init_writer_group_security(self, writer_group: WriterGroup) -> None:
+        mode = writer_group._cfg.SecurityMode
+        if mode not in (MessageSecurityMode.Sign, MessageSecurityMode.SignAndEncrypt):
+            return
+        security_group_id = writer_group._cfg.SecurityGroupId
+        if not security_group_id:
+            raise UaError(
+                f"WriterGroup '{writer_group._cfg.Name}' uses UADP message security "
+                f"({mode.name}) without a SecurityGroupId"
+            )
+        writer_group._security_protector = UadpMessageProtector(str(security_group_id), mode, self._security_key_store)
+
     def get_config(self) -> PubSubConnectionDataType:
         """
         Returns the PubSubConnection configuration.
@@ -396,6 +411,15 @@ class PubSubConnection(PubSubInformationModel):
             raise UaError("UDP factory did not create an OpcUdp protocol")
         self._transport = transport
         self._protocol = protocol
+        # UADP message security (Part 14 §7.2.4.4.3): incoming SecurityHeader
+        # messages are verified/decrypted by the protocol hook before their
+        # payload is processed; secured writer groups seal their messages.
+        # Secured configurations are rejected until the SKS key pull (S4)
+        # lifts the rejection, so the key store stays empty in production.
+        self._reader_security = UadpSecurityContext(self._security_key_store)
+        protocol.set_unprotect(self._reader_security.unprotect)
+        for writer_group in self._writer_groups:
+            self._init_writer_group_security(writer_group)
         if self._writer_groups:
             app = self._app
             if app is None:
@@ -776,13 +800,14 @@ class PubSubConnection(PubSubInformationModel):
         if isinstance(msg.Payload, UadpDiscoveryProbe):
             self._handle_discovery_probe(msg.Payload)
             return
-        if msg.SecurityHeader is not None:
+        if msg.SecurityHeader is not None and self._reader_security is None:
             # Part 14 §7.2.4.4.3.2: a Subscriber shall verify the signature
             # before processing the payload and shall drop the NetworkMessage
-            # if verification fails. Verification and decryption arrive with
-            # UADP message security support; until then drop secured messages
-            # instead of processing an unverified payload (Part 14 §7.2.4.3).
-            logger.warning("Dropping UADP message with SecurityHeader: message security is not supported yet")
+            # if verification fails. With a reader security context the OpcUdp
+            # protocol has already verified and decrypted every SecurityHeader
+            # message before delivery; without it we drop instead of processing
+            # an unverified payload (Part 14 §7.2.4.3).
+            logger.warning("Dropping UADP message with SecurityHeader: no UADP message security context installed")
             return
         for r in self._reader_groups:
             try:

@@ -74,6 +74,7 @@ from .json_message import (
     mask_for_encoding,
 )
 from .protocols import IPubSub, JsonPubSubSender, PubSubSender, UadpPubSubSender
+from .security import UadpMessageProtector
 from .uadp import (
     DeltaDataValue,
     DeltaVariant,
@@ -620,6 +621,7 @@ class WriterGroup(PubSubInformationModel):
         self._status = PubSubState.Disabled
         self._ps: IPubSub | None = None
         self._sequence_number = 0  # UInt16
+        self._security_protector: UadpMessageProtector | None = None
 
     @classmethod
     def new_uadp(
@@ -852,6 +854,9 @@ class WriterGroup(PubSubInformationModel):
                 msg.PromotedFields = entries[-1][0].generate_promoted_fields()
             msg_no += 1  # NOTE: There is no need to split unless payload size > 65535
             msgs.append(msg)
+        if self._security_protector is not None:
+            for msg in msgs:
+                self._security_protector.seal(msg)
         sender.send_uadp(msgs)
 
     async def _generate_json(

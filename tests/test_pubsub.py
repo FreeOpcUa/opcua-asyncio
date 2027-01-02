@@ -17,6 +17,13 @@ from asyncua.common.utils import Buffer
 from asyncua.pubsub.connection import PubSubConnection
 from asyncua.pubsub.dataset import DataSetMeta, PublishedDataSet
 from asyncua.pubsub.reader import DataSetReader, ReaderGroup
+from asyncua.pubsub.security import (
+    SECURITY_POLICY_PUBSUB_AES128_CTR,
+    UadpKeyStore,
+    UadpMessageProtector,
+    UadpSecurityContext,
+    UadpSecurityKey,
+)
 from asyncua.pubsub.uadp import (
     DeltaVariant,
     MessageDataSetFlags,
@@ -1173,6 +1180,100 @@ async def test_got_uadp_drops_messages_with_security_header(caplog: pytest.LogCa
             await con.got_uadp(UadpNetworkMessage())
             handle_msg.assert_called_once()
     assert "SecurityHeader" in caplog.text
+
+
+def _uadp_security_key(token: int) -> UadpSecurityKey:
+    return UadpSecurityKey(
+        SecurityTokenId=token,
+        SecurityPolicyUri=SECURITY_POLICY_PUBSUB_AES128_CTR,
+        SigningKey=bytes([token]) * 32,
+        EncryptingKey=bytes([token + 1]) * 16,
+        KeyNonce=bytes([token + 2]) * 4,
+    )
+
+
+async def test_uadp_writer_group_seals_messages_when_protector_attached() -> None:
+    group, sender, app = _enabled_flag_publisher(True)
+    store = UadpKeyStore()
+    store.add_key("Secured group", _uadp_security_key(7))
+    group._cfg.SecurityMode = ua.MessageSecurityMode.SignAndEncrypt
+    group._cfg.SecurityGroupId = String("Secured group")
+    group._security_protector = UadpMessageProtector("Secured group", group._cfg.SecurityMode, store)
+    await group._generate_uadp(sender, app)
+    sent = sender.send_uadp.call_args[0][0]
+    assert len(sent) == 1
+    msg = sent[0]
+    assert msg.SecurityHeader is not None
+    assert msg.SecurityHeader.SecurityFlags == (UadpSecurityFlags.SIGNED | UadpSecurityFlags.ENCRYPTED)
+    assert msg.Sealed
+    context = UadpSecurityContext(store)
+    decoded = UadpNetworkMessage.from_binary(Buffer(msg.Sealed), unprotect=context.unprotect)
+    assert isinstance(decoded.Payload, list)
+    assert len(decoded.Payload) == 1
+    assert decoded.Payload[0].Data == msg.Payload[0].Data
+
+
+async def test_uadp_connection_verifies_secured_message_before_delivery() -> None:
+    # S1 rejects secured configurations until S4 lifts the rejection together
+    # with the SKS key pull; the wiring test mutates the configuration and
+    # skips the construction-time validation.
+    con = PubSubConnection.udp_uadp("Secured e2e", UInt16(1), UdpSettings(Url="opc.udp://127.0.0.1:4843"))
+    group = ReaderGroup.new(name="Secured reader", enable=True)
+    await con.add_reader_group(group)
+    group._cfg.SecurityMode = ua.MessageSecurityMode.SignAndEncrypt
+    group._cfg.SecurityGroupId = String("Secured group")
+    key = _uadp_security_key(7)
+    store = UadpKeyStore()
+    store.add_key("Secured group", key)
+    con._security_key_store.add_key("Secured group", key)
+    protector = UadpMessageProtector("Secured group", ua.MessageSecurityMode.SignAndEncrypt, store)
+    msg = UadpNetworkMessage(Payload=[UadpDataSetVariant(UadpDataSetMessageHeader(), [Variant.from_python(42)])])
+    protector.seal(msg)
+    tampered = bytearray(msg.Sealed)
+    tampered[len(tampered) // 2] ^= 0x01
+    with (
+        patch.object(con, "_validate_security_settings"),
+        patch.object(ReaderGroup, "handle_msg") as handle_msg,
+    ):
+        await con.start()
+        try:
+            assert con._protocol is not None
+            assert con._reader_security is not None
+            con._protocol.datagram_received(msg.Sealed, ("127.0.0.1", 4843))
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            handle_msg.assert_called_once()
+            delivered = handle_msg.call_args[0][0]
+            assert delivered.Payload[0].Data == [Variant.from_python(42)]
+            # A tampered message fails signature verification in the protocol
+            # hook and never reaches the reader groups.
+            con._protocol.datagram_received(bytes(tampered), ("127.0.0.1", 4843))
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            handle_msg.assert_called_once()
+        finally:
+            await con.stop()
+
+
+def test_init_writer_group_security_requires_security_group_id() -> None:
+    con = _udp_connection("Security wiring")
+    group = WriterGroup(ua.WriterGroupDataType(SecurityMode=ua.MessageSecurityMode.SignAndEncrypt))
+    with pytest.raises(UaError):
+        con._init_writer_group_security(group)
+
+
+def test_init_writer_group_security_skips_unsecured_mode() -> None:
+    con = _udp_connection("Security wiring")
+    group = WriterGroup(ua.WriterGroupDataType())
+    con._init_writer_group_security(group)
+    assert group._security_protector is None
+
+
+def test_init_writer_group_security_builds_protector() -> None:
+    con = _udp_connection("Security wiring")
+    group = WriterGroup(ua.WriterGroupDataType(SecurityMode=ua.MessageSecurityMode.Sign, SecurityGroupId=String("grp")))
+    con._init_writer_group_security(group)
+    assert group._security_protector is not None
 
 
 def test_action_header_is_rejected() -> None:
