@@ -9,8 +9,10 @@ import logging
 import shelve
 import subprocess
 import sys
+import threading
 from datetime import datetime, timedelta
 from enum import EnumMeta
+from importlib.abc import MetaPathFinder
 from pathlib import Path
 from unittest.mock import Mock
 from urllib.parse import urlparse
@@ -30,6 +32,7 @@ from asyncua.common.event_objects import (
 )
 from asyncua.common.statemachine import FiniteStateMachine, State, StateMachine, Transition
 from asyncua.common.utils import Buffer
+from asyncua.server import standard_address_space
 from asyncua.server.address_space import AddressSpace, NodeData
 from asyncua.server.internal_server import InternalServer, SockName
 from asyncua.server.uaprocessor import UaProcessor
@@ -1121,6 +1124,26 @@ async def test_existing_shelf_is_loaded(tmp_path: Path, monkeypatch: pytest.Monk
     make_shelf.assert_not_called()
     assert iserver.aspace[nodeid].nodeid == nodeid
     assert list(iserver.aspace.keys()) == [nodeid]
+
+
+async def test_standard_address_space_is_imported_in_a_worker_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    module_name = f"{standard_address_space.__name__}.standard_address_space"
+    importing_threads: list[int] = []
+
+    class RecordingFinder(MetaPathFinder):
+        def find_spec(self, fullname: str, path: object, target: object = None) -> None:
+            if fullname == module_name:
+                importing_threads.append(threading.get_ident())
+
+    monkeypatch.setattr(sys, "meta_path", [RecordingFinder(), *sys.meta_path])
+    monkeypatch.delitem(sys.modules, module_name, raising=False)
+    monkeypatch.delattr(standard_address_space, "standard_address_space", raising=False)
+    iserver = InternalServer()
+    await iserver.load_standard_address_space()
+
+    assert len(importing_threads) == 1
+    assert importing_threads != [threading.get_ident()]
+    assert ua.NodeId(ua.ObjectIds.RootFolder) in iserver.aspace
 
 
 async def test_null_auth(server):
