@@ -43,6 +43,10 @@ TYPE_STATUS = "status"
 TYPE_CONNECTION = "connection"
 TYPE_APPLICATION = "application"
 TYPE_ENDPOINTS = "endpoints"
+TYPE_ACTION_REQUEST = "action-request"
+TYPE_ACTION_RESPONSE = "action-response"
+TYPE_ACTION_METADATA = "action-metadata"
+TYPE_ACTION_RESPONDER = "action-responder"
 RETAINED_TYPES = frozenset(
     {
         TYPE_METADATA,
@@ -50,6 +54,8 @@ RETAINED_TYPES = frozenset(
         TYPE_CONNECTION,
         TYPE_APPLICATION,
         TYPE_ENDPOINTS,
+        TYPE_ACTION_METADATA,
+        TYPE_ACTION_RESPONDER,
     }
 )
 
@@ -418,6 +424,40 @@ def metadata_topic(
     if isinstance(writer_transport, BrokerDataSetWriterTransportDataType) and writer_transport.MetaDataQueueName:
         return validate_topic_name(writer_transport.MetaDataQueueName)
     return build_topic(settings, TYPE_METADATA, publisher_id, writer_group, writer)
+
+
+def action_request_topic(
+    settings: MqttSettings,
+    responder_id: str,
+    writer_group: str,
+    group_transport: object | None = None,
+) -> str:
+    """Topic of action requests, a QueueName overrides the default topic (§7.3.4.7.9)"""
+    if isinstance(group_transport, BrokerWriterGroupTransportDataType) and group_transport.QueueName:
+        return validate_topic_name(group_transport.QueueName)
+    return build_topic(settings, TYPE_ACTION_REQUEST, responder_id, writer_group)
+
+
+def action_response_topic(settings: MqttSettings, responder_id: str, writer_group: str) -> str:
+    """Default topic of action responses, ResponseAddress of the request overrides it"""
+    return build_topic(settings, TYPE_ACTION_RESPONSE, responder_id, writer_group)
+
+
+def action_metadata_topic(
+    settings: MqttSettings,
+    publisher_id: str,
+    writer_group: str,
+    writer: str,
+    writer_transport: object | None = None,
+) -> str:
+    """Topic of action metadata, a MetaDataQueueName overrides the default topic"""
+    if isinstance(writer_transport, BrokerDataSetWriterTransportDataType) and writer_transport.MetaDataQueueName:
+        return validate_topic_name(writer_transport.MetaDataQueueName)
+    return build_topic(settings, TYPE_ACTION_METADATA, publisher_id, writer_group, writer)
+
+
+def action_responder_topic(settings: MqttSettings, publisher_id: str) -> str:
+    return build_topic(settings, TYPE_ACTION_RESPONDER, publisher_id)
 
 
 def reader_data_filter(settings: MqttSettings, publisher_id: str, transport: object | None) -> str:

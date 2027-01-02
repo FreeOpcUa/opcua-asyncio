@@ -12,6 +12,11 @@ from asyncua.common.events import Event
 from asyncua.common.structures104 import make_structure
 from asyncua.pubsub.json_message import (
     DATASET_KEYFRAME,
+    JsonActionMetaDataMsg,
+    JsonActionNetworkMsg,
+    JsonActionRequestMsg,
+    JsonActionResponderMsg,
+    JsonActionResponseMsg,
     JsonApplicationMsg,
     JsonConnectionMsg,
     JsonDataSetMsg,
@@ -20,6 +25,9 @@ from asyncua.pubsub.json_message import (
     JsonNetworkMsg,
     decode_message,
     decode_payload,
+    encode_action_metadata_message,
+    encode_action_network_message,
+    encode_action_responder_message,
     encode_application_message,
     encode_connection_message,
     encode_endpoints_message,
@@ -2064,3 +2072,1029 @@ async def test_json_reader_resets_the_sequence_record_after_repeated_rejects() -
     # the record was discarded, so the next message is accepted again
     await reader.handle_json_message(_seq_message(1, 16))
     assert sink.deliveries == 2
+
+
+def _action_metadata() -> JsonActionMetaDataMsg:
+    request_field = ua.FieldMetaData(
+        Name="Value", BuiltInType=int(ua.VariantType.Int32), DataType=ua.NodeId(ua.ObjectIds.Int32), ValueRank=-1
+    )
+    response_field = ua.FieldMetaData(
+        Name="Result", BuiltInType=int(ua.VariantType.Int32), DataType=ua.NodeId(ua.ObjectIds.Int32), ValueRank=-1
+    )
+    return JsonActionMetaDataMsg(
+        PublisherId="Responder",
+        DataSetWriterId=2,
+        DataSetWriterName="ActionWriter",
+        ActionTargets=[ua.ActionTargetDataType(ActionTargetId=3, Name="Double")],
+        Request=ua.DataSetMetaDataType(Name="Action", Fields=[request_field]),
+        Response=ua.DataSetMetaDataType(Name="Action", Fields=[response_field]),
+    )
+
+
+async def _double_action(_network: JsonActionNetworkMsg, request: JsonActionRequestMsg) -> JsonActionResponseMsg:
+    value = request.Payload["Value"]
+    assert isinstance(value, ua.Variant)
+    return JsonActionResponseMsg(
+        DataSetWriterId=2,
+        ActionTargetId=request.ActionTargetId,
+        RequestId=request.RequestId,
+        ActionState=ua.ActionState.Done,
+        Payload={"Result": ua.Variant(value.Value * 2, ua.VariantType.Int32)},
+        Status=ua.StatusCode(),
+    )
+
+
+async def _wait_action_responder_idle(responder: pubsub.MqttActionResponder, timeout: float = 2.0) -> None:
+    tasks = list(responder._request_tasks)
+    if tasks:
+        await asyncio.wait_for(asyncio.gather(*tasks), timeout)
+    # Let pending done callbacks remove the finished tasks from the set.
+    await asyncio.sleep(0)
+    assert not responder._request_tasks
+
+
+def test_action_request_and_response_message_mappings_roundtrip() -> None:
+    fields = {
+        "Setpoint": ua.FieldMetaData(
+            Name="Setpoint",
+            BuiltInType=int(ua.VariantType.Double),
+            DataType=ua.NodeId(ua.ObjectIds.Double),
+            ValueRank=-1,
+        )
+    }
+    mask = DS.FieldEncoding1 | DS.FieldEncoding2 | DS.DataSetWriterName | DS.MessageType
+    request = JsonActionNetworkMsg(
+        PublisherId="Responder",
+        RequestorId="Requestor",
+        ResponseAddress="plant/json/action-response/Responder/Actions",
+        TimeoutHint=5000.0,
+        CorrelationData=b"correlation",
+        Messages=[
+            JsonActionRequestMsg(
+                DataSetWriterId=12,
+                ActionTargetId=3,
+                RequestId=9,
+                ActionState=ua.ActionState.Executing,
+                Payload={"Setpoint": ua.Variant(12.5, ua.VariantType.Double)},
+                fields=fields,
+                DataSetWriterName="ActionsWriter",
+            )
+        ],
+    )
+    encoded_request = encode_action_network_message(request, mask)
+    decoded_request = decode_message(to_bytes(encoded_request))
+
+    assert isinstance(decoded_request, JsonActionNetworkMsg)
+    assert decoded_request.PublisherId == "Responder"
+    assert decoded_request.RequestorId == "Requestor"
+    assert decoded_request.ResponseAddress == request.ResponseAddress
+    assert decoded_request.CorrelationData == b"correlation"
+    assert decoded_request.Messages[0].Payload["Setpoint"] == 12.5
+
+    response = JsonActionNetworkMsg(
+        PublisherId="Responder",
+        RequestorId="Requestor",
+        CorrelationData=b"correlation",
+        Messages=[
+            JsonActionResponseMsg(
+                DataSetWriterId=12,
+                ActionTargetId=3,
+                RequestId=9,
+                ActionState=ua.ActionState.Done,
+                Payload={"Setpoint": ua.Variant(12.5, ua.VariantType.Double)},
+                fields=fields,
+                Status=ua.StatusCode(),
+            )
+        ],
+    )
+    encoded_response = encode_action_network_message(response, mask)
+    decoded_response = decode_message(to_bytes(encoded_response))
+    assert isinstance(decoded_response, JsonActionNetworkMsg)
+    assert isinstance(decoded_response.Messages[0], JsonActionResponseMsg)
+    assert decoded_response.Messages[0].Status == ua.StatusCode()
+    assert "ResponseAddress" not in encoded_response
+
+
+def test_action_discovery_messages_roundtrip_and_sanitize_configuration() -> None:
+    metadata = ua.DataSetMetaDataType(Name="Action", Fields=[])
+    action_metadata = JsonActionMetaDataMsg(
+        PublisherId="Responder",
+        DataSetWriterId=12,
+        DataSetWriterName="ActionsWriter",
+        ActionTargets=[ua.ActionTargetDataType(ActionTargetId=3, Name="Reset")],
+        Request=metadata,
+        Response=metadata,
+    )
+    decoded_metadata = decode_message(to_bytes(encode_action_metadata_message(action_metadata)))
+
+    assert isinstance(decoded_metadata, JsonActionMetaDataMsg)
+    assert decoded_metadata.ActionTargets == action_metadata.ActionTargets
+    assert decoded_metadata.Request == metadata
+
+    connection = ua.PubSubConnectionDataType(
+        Name="ResponderConnection",
+        PublisherId=ua.Variant("Responder", ua.VariantType.String),
+        ConnectionProperties=[
+            ua.KeyValuePair(ua.QualifiedName("secret", 0), ua.Variant("ignored", ua.VariantType.String))
+        ],
+        ReaderGroups=[ua.ReaderGroupDataType(Name="IgnoredReaderGroup")],
+        WriterGroups=[
+            ua.WriterGroupDataType(
+                Name="Actions",
+                GroupProperties=[
+                    ua.KeyValuePair(ua.QualifiedName("secret", 0), ua.Variant("ignored", ua.VariantType.String))
+                ],
+                DataSetWriters=[
+                    ua.DataSetWriterDataType(
+                        Name="ActionsWriter",
+                        DataSetWriterProperties=[
+                            ua.KeyValuePair(ua.QualifiedName("secret", 0), ua.Variant("ignored", ua.VariantType.String))
+                        ],
+                    )
+                ],
+            )
+        ],
+    )
+    encoded_responder = encode_action_responder_message(JsonActionResponderMsg("Responder", connection))
+    decoded_responder = decode_message(to_bytes(encoded_responder))
+
+    assert isinstance(decoded_responder, JsonActionResponderMsg)
+    assert decoded_responder.Connection.ReaderGroups == []
+    assert decoded_responder.Connection.ConnectionProperties == []
+    assert decoded_responder.Connection.WriterGroups[0].GroupProperties == []
+    assert decoded_responder.Connection.WriterGroups[0].DataSetWriters[0].DataSetWriterProperties == []
+
+
+def test_action_wire_vectors_match_spec_tables() -> None:
+    # Table 195: the request NetworkMessage carries ResponseAddress, TimeoutHint and
+    # CorrelationData; PublisherId is the Responder and RequestorId the Requestor.
+    request = JsonActionNetworkMsg(
+        PublisherId="Responder",
+        RequestorId="Requestor",
+        ResponseAddress="plant/json/action-response/Responder/Actions",
+        TimeoutHint=250.0,
+        CorrelationData=b"\x01\x02",
+        Messages=[
+            JsonActionRequestMsg(
+                DataSetWriterId=7,
+                ActionTargetId=3,
+                RequestId=42,
+                ActionState=ua.ActionState.Executing,
+                Payload={},
+            )
+        ],
+    )
+    encoded = encode_action_network_message(request, DS.MessageType)
+    assert encoded["MessageType"] == "ua-action-request"
+    assert encoded["PublisherId"] == "Responder"
+    assert encoded["RequestorId"] == "Requestor"
+    assert encoded["ResponseAddress"] == "plant/json/action-response/Responder/Actions"
+    assert encoded["TimeoutHint"] == 250.0
+    assert encoded["CorrelationData"] == "AQI="
+    message = encoded["Message"][0]
+    assert message["MessageType"] == "ua-action-request"
+    assert message["DataSetWriterId"] == 7
+    assert message["ActionTargetId"] == 3
+    assert message["RequestId"] == 42
+    assert message["ActionState"] == int(ua.ActionState.Executing)
+    assert message["Payload"] == {}
+
+    response = JsonActionNetworkMsg(
+        PublisherId="Responder",
+        RequestorId="Requestor",
+        CorrelationData=b"\x01\x02",
+        Messages=[
+            JsonActionResponseMsg(
+                DataSetWriterId=7,
+                ActionTargetId=3,
+                RequestId=42,
+                ActionState=ua.ActionState.Done,
+                Payload={},
+                Status=ua.StatusCode(),
+            )
+        ],
+    )
+    encoded_response = encode_action_network_message(response, DS.MessageType)
+    assert encoded_response["MessageType"] == "ua-action-response"
+    assert "ResponseAddress" not in encoded_response
+    assert "TimeoutHint" not in encoded_response
+    assert encoded_response["Message"][0]["MessageType"] == "ua-action-response"
+    assert encoded_response["Message"][0]["Status"] == {}
+
+    with pytest.raises(UaError):
+        encode_action_network_message(
+            JsonActionNetworkMsg(
+                PublisherId="Responder",
+                RequestorId="Requestor",
+                Messages=[
+                    JsonActionRequestMsg(
+                        DataSetWriterId=7,
+                        ActionTargetId=3,
+                        RequestId=1,
+                        ActionState=ua.ActionState.Executing,
+                        Payload={},
+                    )
+                ],
+            ),
+            DS.MessageType,
+        )
+    with pytest.raises(UaError):
+        encode_action_network_message(
+            JsonActionNetworkMsg(
+                PublisherId="Responder",
+                RequestorId="Requestor",
+                Messages=[
+                    JsonActionRequestMsg(
+                        DataSetWriterId=7,
+                        ActionTargetId=3,
+                        RequestId=1,
+                        ActionState=ua.ActionState.Executing,
+                        Payload={},
+                    ),
+                    JsonActionResponseMsg(
+                        DataSetWriterId=7,
+                        ActionTargetId=3,
+                        RequestId=1,
+                        ActionState=ua.ActionState.Done,
+                        Payload={},
+                        Status=ua.StatusCode(),
+                    ),
+                ],
+            ),
+            DS.MessageType,
+        )
+
+
+def test_action_metadata_wire_vector_and_validation() -> None:
+    # Table 193: ActionMetaData announces targets and the Request/Response DataSetMetaData.
+    request_metadata = ua.DataSetMetaDataType(Name="Action")
+    encoded = encode_action_metadata_message(
+        JsonActionMetaDataMsg(
+            PublisherId="Responder",
+            DataSetWriterId=7,
+            DataSetWriterName="ActionWriter",
+            ActionTargets=[ua.ActionTargetDataType(ActionTargetId=3, Name="Reset")],
+            Request=request_metadata,
+            Response=request_metadata,
+        )
+    )
+    assert encoded["MessageType"] == "ua-action-metadata"
+    assert encoded["PublisherId"] == "Responder"
+    assert encoded["DataSetWriterId"] == 7
+    assert encoded["DataSetWriterName"] == "ActionWriter"
+    assert [target["ActionTargetId"] for target in encoded["ActionTargets"]] == [3]
+    # Table 193: ActionMethods is optional and omitted when no Action sources are configured
+    assert "ActionMethods" not in encoded
+    with_methods = encode_action_metadata_message(
+        JsonActionMetaDataMsg(
+            PublisherId="Responder",
+            DataSetWriterId=7,
+            ActionTargets=[ua.ActionTargetDataType(ActionTargetId=3, Name="Reset")],
+            Request=request_metadata,
+            Response=request_metadata,
+            ActionMethods=[ua.ActionMethodDataType(ObjectId=ua.NodeId(1001), MethodId=ua.NodeId(1002))],
+        )
+    )
+    decoded_methods = decode_message(to_bytes(with_methods))
+    assert isinstance(decoded_methods, JsonActionMetaDataMsg)
+    assert len(decoded_methods.ActionMethods) == 1
+    assert decoded_methods.ActionMethods[0].ObjectId == ua.NodeId(1001)
+    assert decoded_methods.ActionMethods[0].MethodId == ua.NodeId(1002)
+
+    with pytest.raises(UaError):
+        encode_action_metadata_message(
+            JsonActionMetaDataMsg(
+                PublisherId="Responder",
+                DataSetWriterId=7,
+                ActionTargets=[],
+                Request=ua.DataSetMetaDataType(Name="Action"),
+                Response=ua.DataSetMetaDataType(Name="Other"),
+            )
+        )
+    with pytest.raises(UaError):
+        encode_action_metadata_message(
+            JsonActionMetaDataMsg(
+                PublisherId="Responder",
+                DataSetWriterId=7,
+                ActionTargets=[ua.ActionTargetDataType(ActionTargetId=3, Name="Reset")],
+                Request=ua.DataSetMetaDataType(Name="Action"),
+                Response=ua.DataSetMetaDataType(Name="Action", ConfigurationVersion=ua.ConfigurationVersionDataType(9)),
+            )
+        )
+
+
+def test_decode_connection_preserves_broker_queue_names() -> None:
+    connection = ua.PubSubConnectionDataType(
+        Name="c",
+        PublisherId=ua.Variant("Pub", ua.VariantType.String),
+        WriterGroups=[
+            ua.WriterGroupDataType(
+                Name="G",
+                TransportSettings=ua.BrokerWriterGroupTransportDataType(QueueName="custom/request"),
+                DataSetWriters=[
+                    ua.DataSetWriterDataType(
+                        Name="W",
+                        TransportSettings=ua.BrokerDataSetWriterTransportDataType(MetaDataQueueName="custom/meta"),
+                    )
+                ],
+            )
+        ],
+    )
+    decoded = decode_message(to_bytes(encode_connection_message(JsonConnectionMsg("Pub", connection))))
+
+    assert isinstance(decoded, JsonConnectionMsg)
+    group = decoded.Connection.WriterGroups[0]
+    assert isinstance(group.TransportSettings, ua.BrokerWriterGroupTransportDataType)
+    assert group.TransportSettings.QueueName == "custom/request"
+    writer = group.DataSetWriters[0]
+    assert isinstance(writer.TransportSettings, ua.BrokerDataSetWriterTransportDataType)
+    assert writer.TransportSettings.MetaDataQueueName == "custom/meta"
+
+
+async def test_mqtt_action_requestor_and_responder_roundtrip() -> None:
+    broker = FakeBroker()
+    settings = MqttSettings(prefix="plant")
+    responder_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Responder")
+    requestor_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Requestor")
+    action_metadata = _action_metadata()
+
+    responder = pubsub.MqttActionResponder(
+        responder_transport,
+        "Responder",
+        "Actions",
+        action_metadata,
+        _double_action,
+        DS.FieldEncoding1 | DS.FieldEncoding2,
+    )
+    requestor = pubsub.MqttActionRequestor(
+        requestor_transport,
+        "Requestor",
+        action_metadata,
+        DS.FieldEncoding1 | DS.FieldEncoding2,
+    )
+
+    await responder_transport.start()
+    await requestor_transport.start()
+    await responder.start()
+    try:
+        response = await requestor.request(
+            "Responder",
+            "Actions",
+            JsonActionRequestMsg(
+                DataSetWriterId=2,
+                ActionTargetId=3,
+                RequestId=0,
+                ActionState=ua.ActionState.Executing,
+                Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
+            ),
+            timeout=1,
+        )
+        assert response.Payload["Result"] == ua.Variant(42, ua.VariantType.Int32)
+    finally:
+        await responder.stop()
+        await requestor_transport.stop()
+        await responder_transport.stop()
+
+
+async def test_mqtt_transport_routes_action_request_and_response_topics() -> None:
+    broker = FakeBroker()
+    transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), MqttSettings(prefix="plant"), "Requestor")
+    request = JsonActionNetworkMsg(
+        PublisherId="Responder",
+        RequestorId="Requestor",
+        ResponseAddress="plant/json/action-response/Responder/Actions",
+        TimeoutHint=5000.0,
+        Messages=[
+            JsonActionRequestMsg(
+                DataSetWriterId=2,
+                ActionTargetId=1,
+                RequestId=4,
+                ActionState=ua.ActionState.Executing,
+                Payload={},
+            )
+        ],
+    )
+    response = JsonActionNetworkMsg(
+        PublisherId="Responder",
+        RequestorId="Requestor",
+        CorrelationData=b"corr",
+        Messages=[
+            JsonActionResponseMsg(
+                DataSetWriterId=2,
+                ActionTargetId=1,
+                RequestId=4,
+                ActionState=ua.ActionState.Done,
+                Payload={},
+            )
+        ],
+    )
+
+    await transport.send_json_action_request(request, "Responder", "Actions", DS.MessageType)
+    await transport.send_json_action_response(response, "Responder", "Actions", request.ResponseAddress, DS.MessageType)
+
+    assert broker.published[0].topic == "plant/json/action-request/Responder/Actions"
+    assert broker.published[1].topic == request.ResponseAddress
+    assert json.loads(broker.published[0].payload)["MessageType"] == "ua-action-request"
+    assert json.loads(broker.published[1].payload)["MessageType"] == "ua-action-response"
+
+
+async def test_action_topic_overrides_are_resolved_from_responder_announcement() -> None:
+    broker = FakeBroker()
+    settings = MqttSettings(prefix="plant")
+    responder_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Responder")
+    requestor_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Requestor")
+    group_transport = ua.BrokerWriterGroupTransportDataType(QueueName="custom/request")
+    writer_transport = ua.BrokerDataSetWriterTransportDataType(MetaDataQueueName="custom/meta")
+    action_metadata = _action_metadata()
+    responder_message = JsonActionResponderMsg(
+        PublisherId="Responder",
+        Connection=ua.PubSubConnectionDataType(
+            Name="ResponderConnection",
+            PublisherId=ua.Variant("Responder", ua.VariantType.String),
+            WriterGroups=[
+                ua.WriterGroupDataType(
+                    Name="Actions",
+                    TransportSettings=group_transport,
+                    DataSetWriters=[ua.DataSetWriterDataType(Name="ActionWriter", TransportSettings=writer_transport)],
+                )
+            ],
+        ),
+    )
+
+    responder = pubsub.MqttActionResponder(
+        responder_transport,
+        "Responder",
+        "Actions",
+        action_metadata,
+        _double_action,
+        DS.FieldEncoding1 | DS.FieldEncoding2,
+        responder_message=responder_message,
+        group_transport=group_transport,
+        writer_transport=writer_transport,
+    )
+    requestor = pubsub.MqttActionRequestor(
+        requestor_transport,
+        "Requestor",
+        action_metadata,
+        DS.FieldEncoding1 | DS.FieldEncoding2,
+    )
+
+    await responder_transport.start()
+    await requestor_transport.start()
+    await responder.start()
+    try:
+        connection = await requestor.discover("Responder", timeout=1)
+        announced_transport = connection.WriterGroups[0].TransportSettings
+        assert isinstance(announced_transport, ua.BrokerWriterGroupTransportDataType)
+        assert announced_transport.QueueName == "custom/request"
+
+        metadata = await requestor.discover_metadata("Responder", "Actions", timeout=1)
+        assert metadata.DataSetWriterName == "ActionWriter"
+
+        response = await requestor.request(
+            "Responder",
+            "Actions",
+            JsonActionRequestMsg(
+                DataSetWriterId=2,
+                ActionTargetId=3,
+                RequestId=0,
+                ActionState=ua.ActionState.Executing,
+                Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
+            ),
+            timeout=1,
+        )
+        assert response.Payload["Result"] == ua.Variant(42, ua.VariantType.Int32)
+    finally:
+        await responder.stop()
+        await requestor_transport.stop()
+        await responder_transport.stop()
+
+    topics = [message.topic for message in broker.published]
+    assert "plant/json/action-responder/Responder" in topics
+    assert "custom/request" in topics
+    assert "custom/meta" in topics
+
+
+class _ActionQoSDowngradingClient(FakeMqttClient):
+    """Grants QoS 0 only for action topics to exercise the action subscription QoS checks"""
+
+    async def subscribe(self, topic: str, qos: int, handler: MqttHandler) -> int:
+        granted = await super().subscribe(topic, qos, handler)
+        return 0 if "action-" in topic else granted
+
+
+async def test_action_request_qos_downgrade_raises() -> None:
+    broker = FakeBroker()
+    requestor_transport = pubsub.MqttJsonTransport(_ActionQoSDowngradingClient(broker), MqttSettings(), "Requestor")
+    requestor = pubsub.MqttActionRequestor(
+        requestor_transport, "Requestor", _action_metadata(), DS.FieldEncoding1 | DS.FieldEncoding2
+    )
+    await requestor_transport.start()
+    try:
+        with pytest.raises(UaError):
+            await requestor.request(
+                "Responder",
+                "Actions",
+                JsonActionRequestMsg(
+                    DataSetWriterId=2,
+                    ActionTargetId=3,
+                    RequestId=0,
+                    ActionState=ua.ActionState.Executing,
+                    Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
+                ),
+                timeout=1,
+            )
+    finally:
+        await requestor_transport.stop()
+
+
+async def test_action_responder_qos_downgrade_raises() -> None:
+    broker = FakeBroker()
+    responder_transport = pubsub.MqttJsonTransport(_ActionQoSDowngradingClient(broker), MqttSettings(), "Responder")
+    responder = pubsub.MqttActionResponder(
+        responder_transport,
+        "Responder",
+        "Actions",
+        _action_metadata(),
+        _double_action,
+        DS.FieldEncoding1 | DS.FieldEncoding2,
+    )
+    await responder_transport.start()
+    try:
+        with pytest.raises(UaError):
+            await responder.start()
+        assert not [message for message in broker.published if "action-metadata" in message.topic]
+    finally:
+        await responder_transport.stop()
+
+
+async def test_action_timeout_hint_expires_without_response() -> None:
+    broker = FakeBroker()
+    settings = MqttSettings(prefix="plant")
+    responder_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Responder")
+    requestor_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Requestor")
+    handler_started = asyncio.Event()
+
+    async def slow_action(_network: JsonActionNetworkMsg, request: JsonActionRequestMsg) -> JsonActionResponseMsg:
+        handler_started.set()
+        await asyncio.Event().wait()
+        return JsonActionResponseMsg(
+            DataSetWriterId=2,
+            ActionTargetId=request.ActionTargetId,
+            RequestId=request.RequestId,
+            ActionState=ua.ActionState.Done,
+            Payload={"Result": ua.Variant(42, ua.VariantType.Int32)},
+            Status=ua.StatusCode(),
+        )
+
+    responder = pubsub.MqttActionResponder(
+        responder_transport,
+        "Responder",
+        "Actions",
+        _action_metadata(),
+        slow_action,
+        DS.FieldEncoding1 | DS.FieldEncoding2,
+    )
+    requestor = pubsub.MqttActionRequestor(
+        requestor_transport, "Requestor", _action_metadata(), DS.FieldEncoding1 | DS.FieldEncoding2
+    )
+
+    await responder_transport.start()
+    await requestor_transport.start()
+    await responder.start()
+    try:
+        request_task = asyncio.create_task(
+            requestor.request(
+                "Responder",
+                "Actions",
+                JsonActionRequestMsg(
+                    DataSetWriterId=2,
+                    ActionTargetId=3,
+                    RequestId=0,
+                    ActionState=ua.ActionState.Executing,
+                    Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
+                ),
+                timeout=0.1,
+            )
+        )
+        await asyncio.wait_for(handler_started.wait(), timeout=2.0)
+        with pytest.raises(TimeoutError):
+            await request_task
+        await _wait_action_responder_idle(responder)
+        response_topics = [message.topic for message in broker.published]
+        assert "plant/json/action-response/Responder/Actions" not in response_topics
+    finally:
+        await responder.stop()
+        await requestor_transport.stop()
+        await responder_transport.stop()
+
+
+async def test_action_requestor_drops_malformed_response() -> None:
+    broker = FakeBroker()
+    settings = MqttSettings(prefix="plant")
+    requestor_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Requestor")
+    requestor = pubsub.MqttActionRequestor(
+        requestor_transport, "Requestor", _action_metadata(), DS.FieldEncoding1 | DS.FieldEncoding2
+    )
+
+    await requestor_transport.start()
+    try:
+        request_task = asyncio.create_task(
+            requestor.request(
+                "Responder",
+                "Actions",
+                JsonActionRequestMsg(
+                    DataSetWriterId=2,
+                    ActionTargetId=3,
+                    RequestId=0,
+                    ActionState=ua.ActionState.Executing,
+                    Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
+                ),
+                timeout=0.5,
+            )
+        )
+        request_topic = "plant/json/action-request/Responder/Actions"
+        request_published = asyncio.Event()
+
+        async def watch_request(message: MqttMessage) -> None:
+            if message.topic == request_topic:
+                request_published.set()
+
+        broker.subscriptions.append((request_topic, watch_request))
+        await asyncio.wait_for(request_published.wait(), 2)
+        request_message = next(message for message in broker.published if message.topic == request_topic)
+        sent = json.loads(request_message.payload)
+        malformed_response = {
+            "MessageId": "malformed",
+            "MessageType": "ua-action-response",
+            "PublisherId": "Responder",
+            "Timestamp": sent["Timestamp"],
+            "RequestorId": "Requestor",
+            "CorrelationData": sent["CorrelationData"],
+            "Message": [
+                {
+                    "MessageType": "ua-action-response",
+                    "DataSetWriterId": 2,
+                    "ActionTargetId": 3,
+                    "RequestId": sent["Message"][0]["RequestId"],
+                    "ActionState": int(ua.ActionState.Done),
+                    "Payload": {"Result": "not-a-number"},
+                    "Status": {},
+                }
+            ],
+        }
+        await broker.deliver(
+            MqttMessage(
+                "plant/json/action-response/Responder/Actions",
+                to_bytes(malformed_response),
+                content_type=CONTENT_TYPE_JSON,
+                user_properties={"UAMessageType": "ua-action-response"},
+            )
+        )
+        with pytest.raises(TimeoutError):
+            await request_task
+    finally:
+        await requestor_transport.stop()
+
+
+async def test_action_request_rejects_non_finite_timeout() -> None:
+    broker = FakeBroker()
+    settings = MqttSettings(prefix="plant")
+    requestor_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Requestor")
+    requestor = pubsub.MqttActionRequestor(requestor_transport, "Requestor", _action_metadata())
+    await requestor_transport.start()
+    published_after_start = len(broker.published)
+    subscriptions_after_start = len(broker.subscriptions)
+
+    def action_request() -> JsonActionRequestMsg:
+        return JsonActionRequestMsg(
+            DataSetWriterId=2,
+            ActionTargetId=3,
+            RequestId=0,
+            ActionState=ua.ActionState.Executing,
+            Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
+        )
+
+    try:
+        for bad_timeout in [float("inf"), float("nan")]:
+            with pytest.raises(ValueError, match="positive and finite"):
+                await asyncio.wait_for(
+                    requestor.request("Responder", "Actions", action_request(), timeout=bad_timeout),
+                    timeout=2,
+                )
+        with pytest.raises(ValueError, match="positive and finite"):
+            await asyncio.wait_for(
+                requestor.request("Responder", "Actions", action_request(), timeout=1e306),
+                timeout=2,
+            )
+        assert len(broker.published) == published_after_start
+        assert len(broker.subscriptions) == subscriptions_after_start
+    finally:
+        await requestor_transport.stop()
+
+
+async def test_action_responder_rejects_invalid_requests() -> None:
+    broker = FakeBroker()
+    settings = MqttSettings(prefix="plant")
+    responder_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Responder")
+    executed: list[int] = []
+
+    async def handler(_network: JsonActionNetworkMsg, request: JsonActionRequestMsg) -> JsonActionResponseMsg:
+        executed.append(request.RequestId)
+        return JsonActionResponseMsg(
+            DataSetWriterId=2,
+            ActionTargetId=request.ActionTargetId,
+            RequestId=999 if request.RequestId == 2 else request.RequestId,
+            ActionState=ua.ActionState.Done,
+            Payload={},
+            Status=ua.StatusCode(),
+        )
+
+    responder = pubsub.MqttActionResponder(
+        responder_transport, "Responder", "Actions", _action_metadata(), handler, DS.FieldEncoding1 | DS.FieldEncoding2
+    )
+    await responder_transport.start()
+    await responder.start()
+    try:
+        unknown_target = MqttMessage(
+            "plant/json/action-request/Responder/Actions",
+            to_bytes(
+                encode_action_network_message(
+                    JsonActionNetworkMsg(
+                        PublisherId="Responder",
+                        RequestorId="Requestor",
+                        ResponseAddress="plant/json/action-response/Responder/Actions",
+                        TimeoutHint=1000.0,
+                        Messages=[
+                            JsonActionRequestMsg(
+                                DataSetWriterId=2,
+                                ActionTargetId=99,
+                                RequestId=1,
+                                ActionState=ua.ActionState.Executing,
+                                Payload={},
+                            )
+                        ],
+                    ),
+                    DS.MessageType,
+                )
+            ),
+            content_type=CONTENT_TYPE_JSON,
+            user_properties={"UAMessageType": "ua-action-request"},
+        )
+        await broker.deliver(unknown_target)
+
+        mismatched_response = MqttMessage(
+            "plant/json/action-request/Responder/Actions",
+            to_bytes(
+                encode_action_network_message(
+                    JsonActionNetworkMsg(
+                        PublisherId="Responder",
+                        RequestorId="Requestor",
+                        ResponseAddress="plant/json/action-response/Responder/Actions",
+                        TimeoutHint=1000.0,
+                        Messages=[
+                            JsonActionRequestMsg(
+                                DataSetWriterId=2,
+                                ActionTargetId=3,
+                                RequestId=2,
+                                ActionState=ua.ActionState.Executing,
+                                Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
+                            )
+                        ],
+                    ),
+                    DS.FieldEncoding1 | DS.FieldEncoding2 | DS.MessageType,
+                )
+            ),
+            content_type=CONTENT_TYPE_JSON,
+            user_properties={"UAMessageType": "ua-action-request"},
+        )
+        await broker.deliver(mismatched_response)
+        await _wait_action_responder_idle(responder)
+        assert executed == [2]
+        response_topics = [message.topic for message in broker.published]
+        assert "plant/json/action-response/Responder/Actions" not in response_topics
+    finally:
+        await responder.stop()
+        await responder_transport.stop()
+
+
+async def test_action_responder_drops_invalid_timeout_hint() -> None:
+    broker = FakeBroker()
+    settings = MqttSettings(prefix="plant")
+    responder_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Responder")
+    executed: list[int] = []
+
+    async def handler(network: JsonActionNetworkMsg, request: JsonActionRequestMsg) -> JsonActionResponseMsg:
+        executed.append(request.RequestId)
+        return await _double_action(network, request)
+
+    responder = pubsub.MqttActionResponder(
+        responder_transport,
+        "Responder",
+        "Actions",
+        _action_metadata(),
+        handler,
+        DS.FieldEncoding1 | DS.FieldEncoding2,
+    )
+    await responder_transport.start()
+    await responder.start()
+    try:
+        for timeout_hint in [float("nan"), float("inf"), 0.0, -1.0]:
+            await broker.deliver(
+                MqttMessage(
+                    "plant/json/action-request/Responder/Actions",
+                    to_bytes(
+                        encode_action_network_message(
+                            JsonActionNetworkMsg(
+                                PublisherId="Responder",
+                                RequestorId="Requestor",
+                                ResponseAddress="plant/json/action-response/Responder/Actions",
+                                TimeoutHint=timeout_hint,
+                                Messages=[
+                                    JsonActionRequestMsg(
+                                        DataSetWriterId=2,
+                                        ActionTargetId=3,
+                                        RequestId=1,
+                                        ActionState=ua.ActionState.Executing,
+                                        Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
+                                    )
+                                ],
+                            ),
+                            DS.FieldEncoding1 | DS.FieldEncoding2 | DS.MessageType,
+                        )
+                    ),
+                    content_type=CONTENT_TYPE_JSON,
+                    user_properties={"UAMessageType": "ua-action-request"},
+                )
+            )
+        await _wait_action_responder_idle(responder)
+        assert executed == []
+        response_topics = [message.topic for message in broker.published]
+        assert "plant/json/action-response/Responder/Actions" not in response_topics
+    finally:
+        await responder.stop()
+        await responder_transport.stop()
+
+
+async def test_action_responder_stop_cleans_up_when_unsubscribe_fails() -> None:
+    broker = FakeBroker()
+    settings = MqttSettings(prefix="plant")
+
+    class UnsubscribeFailingClient(FakeMqttClient):
+        async def unsubscribe(self, topic: str) -> None:
+            raise RuntimeError("broker unavailable")
+
+    responder_transport = pubsub.MqttJsonTransport(UnsubscribeFailingClient(broker), settings, "Responder")
+    handler_started = asyncio.Event()
+    handler_cancelled = asyncio.Event()
+
+    async def handler(_network: JsonActionNetworkMsg, request: JsonActionRequestMsg) -> JsonActionResponseMsg:
+        handler_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            handler_cancelled.set()
+            raise
+        raise AssertionError("handler should not complete")
+
+    responder = pubsub.MqttActionResponder(
+        responder_transport,
+        "Responder",
+        "Actions",
+        _action_metadata(),
+        handler,
+        DS.FieldEncoding1 | DS.FieldEncoding2,
+    )
+    await responder_transport.start()
+    await responder.start()
+    try:
+        await broker.deliver(
+            MqttMessage(
+                "plant/json/action-request/Responder/Actions",
+                to_bytes(
+                    encode_action_network_message(
+                        JsonActionNetworkMsg(
+                            PublisherId="Responder",
+                            RequestorId="Requestor",
+                            ResponseAddress="plant/json/action-response/Responder/Actions",
+                            TimeoutHint=5000.0,
+                            Messages=[
+                                JsonActionRequestMsg(
+                                    DataSetWriterId=2,
+                                    ActionTargetId=3,
+                                    RequestId=1,
+                                    ActionState=ua.ActionState.Executing,
+                                    Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
+                                )
+                            ],
+                        ),
+                        DS.FieldEncoding1 | DS.FieldEncoding2 | DS.MessageType,
+                    )
+                ),
+                content_type=CONTENT_TYPE_JSON,
+                user_properties={"UAMessageType": "ua-action-request"},
+            )
+        )
+        await asyncio.wait_for(handler_started.wait(), 2)
+        with pytest.raises(RuntimeError, match="broker unavailable"):
+            await responder.stop()
+        await asyncio.wait_for(handler_cancelled.wait(), 2)
+        assert not responder._request_tasks
+    finally:
+        await responder_transport.stop()
+
+
+def test_action_responder_rejects_mismatched_responder_id() -> None:
+    broker = FakeBroker()
+    transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), MqttSettings(), "Responder")
+    with pytest.raises(UaError):
+        pubsub.MqttActionResponder(
+            transport,
+            "OtherResponder",
+            "Actions",
+            _action_metadata(),
+            _double_action,
+            DS.FieldEncoding1 | DS.FieldEncoding2,
+        )
+
+
+async def test_action_metadata_cache_is_per_writer_group() -> None:
+    broker = FakeBroker()
+    settings = MqttSettings(prefix="plant")
+    responder_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Responder")
+    requestor_transport = pubsub.MqttJsonTransport(FakeMqttClient(broker), settings, "Requestor")
+    announced = JsonActionResponderMsg(
+        PublisherId="Responder",
+        Connection=ua.PubSubConnectionDataType(
+            Name="ResponderConnection",
+            PublisherId=ua.Variant("Responder", ua.VariantType.String),
+            WriterGroups=[
+                ua.WriterGroupDataType(Name="GroupA", DataSetWriters=[ua.DataSetWriterDataType(Name="WriterA")]),
+                ua.WriterGroupDataType(Name="GroupB", DataSetWriters=[ua.DataSetWriterDataType(Name="WriterB")]),
+            ],
+        ),
+    )
+    seen: list[int] = []
+
+    async def handler(_network: JsonActionNetworkMsg, request: JsonActionRequestMsg) -> JsonActionResponseMsg:
+        seen.append(request.DataSetWriterId)
+        return JsonActionResponseMsg(
+            DataSetWriterId=request.DataSetWriterId,
+            ActionTargetId=request.ActionTargetId,
+            RequestId=request.RequestId,
+            ActionState=ua.ActionState.Done,
+            Payload={"Result": ua.Variant(42, ua.VariantType.Int32)},
+            Status=ua.StatusCode(),
+        )
+
+    metadata_a = _action_metadata()
+    metadata_a.DataSetWriterId = 1
+    metadata_a.DataSetWriterName = "WriterA"
+    metadata_a.ActionTargets = [ua.ActionTargetDataType(ActionTargetId=1, Name="Double")]
+    metadata_b = _action_metadata()
+    metadata_b.DataSetWriterId = 2
+    metadata_b.DataSetWriterName = "WriterB"
+    metadata_b.ActionTargets = [ua.ActionTargetDataType(ActionTargetId=2, Name="Double")]
+    content_mask = DS.FieldEncoding1 | DS.FieldEncoding2
+    responder_a = pubsub.MqttActionResponder(
+        responder_transport,
+        "Responder",
+        "GroupA",
+        metadata_a,
+        handler,
+        content_mask,
+        responder_message=announced,
+    )
+    responder_b = pubsub.MqttActionResponder(
+        responder_transport, "Responder", "GroupB", metadata_b, handler, content_mask
+    )
+    requestor = pubsub.MqttActionRequestor(requestor_transport, "Requestor", content_mask=content_mask)
+
+    await responder_transport.start()
+    await requestor_transport.start()
+    await responder_a.start()
+    await responder_b.start()
+    try:
+        await requestor.discover("Responder", timeout=1)
+        await requestor.discover_metadata("Responder", "GroupA", timeout=1)
+        await requestor.discover_metadata("Responder", "GroupB", timeout=1)
+        response = await requestor.request(
+            "Responder",
+            "GroupA",
+            JsonActionRequestMsg(
+                DataSetWriterId=0,
+                ActionTargetId=1,
+                RequestId=0,
+                ActionState=ua.ActionState.Executing,
+                Payload={"Value": ua.Variant(21, ua.VariantType.Int32)},
+            ),
+            timeout=1,
+        )
+        assert response.Payload["Result"] == ua.Variant(42, ua.VariantType.Int32)
+        # the request must carry GroupA's DataSetWriterId even though GroupB was discovered last
+        assert seen == [1]
+    finally:
+        await responder_a.stop()
+        await responder_b.stop()
+        await requestor_transport.stop()
+        await responder_transport.stop()
